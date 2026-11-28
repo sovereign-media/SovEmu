@@ -192,6 +192,10 @@ held 59.93 fps over 300 frames with no resyncs.
 - [x] Cheats per user and game (stored in SQLite, applied by the worker at start and on every change)
 - [x] Controller remapping, keyboard and gamepad, per browser
 - [x] Display filters on a WebGL canvas: sharp pixels, smooth, CRT (scanlines + aperture mask)
+- [ ] Display filters per user and system, on every client from one shader
+      ([DISPLAY_FILTERS.md](DISPLAY_FILTERS.md)): Sharp pixels, Smooth, Scanlines, CRT, Handheld
+      LCD, Composite, each one pass with at most five reads per pixel. Chosen in the in-game menu
+      or the account menu. Measured on a Fire TV Stick before it is ticked
 - [x] A home screen in Sovereign's style: a hero carousel of featured games (a new pick each day,
       games with artwork and descriptions first) over rows of continue playing (the auto save's
       screenshot), systems and recently added, from one `GET /api/home`

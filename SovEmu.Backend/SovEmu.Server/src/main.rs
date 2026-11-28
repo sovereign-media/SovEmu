@@ -25,6 +25,7 @@ mod controls;
 mod cores;
 mod db;
 mod decode_times;
+mod display_filters;
 mod error;
 mod failures;
 mod graphql;

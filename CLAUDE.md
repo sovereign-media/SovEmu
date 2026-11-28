@@ -30,8 +30,9 @@ The detail for each part loads from `.claude/rules/` when you work on its files 
 - **Never commit secrets, cores, ROMs or BIOS files.** Secrets come from the environment or
   BuildKit secrets; the ROM library is mounted read-only and never written.
 - **The API is GraphQL, and only GraphQL**; files it hands out are signed URLs. A schema change,
-  the input wire format and the controller definitions ([docs/CONTROLLERS.md](docs/CONTROLLERS.md))
-  are shared by every client: change the server and all three clients together.
+  the input wire format, the controller definitions ([docs/CONTROLLERS.md](docs/CONTROLLERS.md))
+  and the display filters ([docs/DISPLAY_FILTERS.md](docs/DISPLAY_FILTERS.md)) are shared by
+  every client: change the server and all three clients together.
 - **Every setting is an environment variable** (`SovEmu__<Area>__<Name>`); UI buttons are
   shortcuts, never the only way.
 - **One image** (`SovEmu.Backend/Dockerfile`), Debian x86_64, the same for every host.

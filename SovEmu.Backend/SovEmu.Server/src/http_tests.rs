@@ -2167,6 +2167,33 @@ async fn client_events_are_kept_for_signed_in_users_within_their_allowance() {
 }
 
 #[tokio::test]
+async fn display_filters_are_kept_per_user_and_system() {
+    const LIST: &str = "{ displayFilters { system filter } }";
+    const SET: &str = "mutation($s: ID!, $f: DisplayFilter!) {
+        setDisplayFilter(system: $s, filter: $f) { system filter } }";
+    let mut h = Harness::new("display-filters", false).await;
+    assert_eq!(h.err(LIST, json!({})).await.0, "UNAUTHENTICATED");
+    h.sign_up_admin().await;
+    assert_eq!(h.ok(LIST, json!({})).await["displayFilters"], json!([]));
+
+    let set = h.ok(SET, json!({"s": "snes", "f": "CRT"})).await;
+    assert_eq!(set["setDisplayFilter"], json!({"system": "snes", "filter": "CRT"}));
+    h.ok(SET, json!({"s": "gba", "f": "LCD"})).await;
+    h.ok(SET, json!({"s": "snes", "f": "SCANLINES"})).await;
+    assert_eq!(
+        h.ok(LIST, json!({})).await["displayFilters"],
+        json!([{"system": "gba", "filter": "LCD"}, {"system": "snes", "filter": "SCANLINES"}])
+    );
+    // Sharp is the default: choosing it forgets the choice.
+    h.ok(SET, json!({"s": "gba", "f": "SHARP"})).await;
+    assert_eq!(
+        h.ok(LIST, json!({})).await["displayFilters"],
+        json!([{"system": "snes", "filter": "SCANLINES"}])
+    );
+    assert_eq!(h.err(SET, json!({"s": "atari", "f": "CRT"})).await.0, "BAD_REQUEST");
+}
+
+#[tokio::test]
 async fn controller_mappings_are_kept_per_user_and_model() {
     const LIST: &str = "{ controllerMappings { controller name bindings { input button } } }";
     const SAVE: &str = "mutation($c: String!, $n: String!, $b: [BindingInput!]!) {

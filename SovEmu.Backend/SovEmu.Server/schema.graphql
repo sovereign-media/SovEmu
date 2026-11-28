@@ -1135,6 +1135,36 @@ type Display {
 }
 
 """
+A way of drawing the game's picture. A system without a choice is drawn `SHARP`.
+"""
+enum DisplayFilter {
+	"""
+	Crisp square pixels, each the same width at any scale.
+	"""
+	SHARP
+	"""
+	Bilinear: soft edges.
+	"""
+	SMOOTH
+	"""
+	Dark gaps between the lines, nothing else.
+	"""
+	SCANLINES
+	"""
+	A television: beams that bloom with brightness, and an aperture grille.
+	"""
+	CRT
+	"""
+	A handheld's panel: a fine grid between the pixels.
+	"""
+	LCD
+	"""
+	A composite signal: colour bleeds along each line, dithering blends.
+	"""
+	COMPOSITE
+}
+
+"""
 The screen a client shows games on.
 """
 input DisplayInput {
@@ -2303,6 +2333,12 @@ type Mutation {
 	"""
 	resetControllerMapping(controller: String!, system: ID): Boolean!
 	"""
+	Chooses this user's display filter for a system, on every client they sign in to.
+	`SHARP` is the default, so choosing it forgets the choice. `BAD_REQUEST` for a system
+	that is not one.
+	"""
+	setDisplayFilter(system: ID!, filter: DisplayFilter!): SystemDisplayFilter!
+	"""
 	Admins: the background for everyone: a background's id, `random` or `none`. `CONFLICT`
 	while `SovEmu__Appearance__Background` sets it; `NOT_FOUND` for a background that is not there.
 	"""
@@ -2847,6 +2883,11 @@ type Query {
 	missing here uses the clients' built-in defaults.
 	"""
 	controllerMappings(system: ID): [ControllerMapping!]!
+	"""
+	The display filter this user chose for each system they chose one for. A system missing
+	here is drawn `SHARP`.
+	"""
+	displayFilters: [SystemDisplayFilter!]!
 	"""
 	The background to draw behind every screen now: the one chosen, or one at random each
 	time it is asked (`random`); null for none.
@@ -3541,6 +3582,14 @@ type SystemDecoration {
 	or a set that isn't there.
 	"""
 	preview: Decoration
+}
+
+"""
+A system's filter for the user.
+"""
+type SystemDisplayFilter {
+	system: ID!
+	filter: DisplayFilter!
 }
 
 """

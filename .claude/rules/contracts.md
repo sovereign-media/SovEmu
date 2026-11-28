@@ -7,6 +7,8 @@ paths:
   - "SovEmu.Android/core/**"
   - "SovEmu.iOS/Packages/SovEmuKit/**"
   - "docs/CONTROLLERS.md"
+  - "docs/DISPLAY_FILTERS.md"
+  - "docs/display-filters.glsl"
 ---
 
 # What every client shares
@@ -44,6 +46,15 @@ defaults, hotkeys and players. The web client (`src/lib/controllers.ts`), Androi
 (`Controllers.kt`) and iOS (`Controllers.swift`) each implement it, and the server
 (`controllers.rs`) stores each user's mappings per controller ID and checks them against it.
 Change the document and every implementation together.
+
+## Display filters
+
+Described once, in [docs/DISPLAY_FILTERS.md](../../docs/DISPLAY_FILTERS.md), with the shader
+itself in [docs/display-filters.glsl](../../docs/display-filters.glsl): the filters, their order
+and labels, and the cost every filter has to fit (one pass, at most five reads per pixel, no
+render target or frame history). The web client and Android use the shader as it is (a
+byte-for-byte copy); iOS translates it to Metal. The server (`display_filters.rs`) only keeps
+each user's choice per system. A filter that cannot be drawn that cheaply is not added.
 
 ## Admin screens are web-only
 
