@@ -19,7 +19,7 @@ licensed homebrew games to try it with.
 | `brand/` | The logo: its sources and the generator that writes every client's icons ([brand/README.md](brand/README.md)) |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md) |
 | `scripts/` | `fetch-cores.sh` downloads libretro cores for local testing |
-| `SovEmu.Web/` | The web client: Vite + React + TanStack Router, Tailwind, Radix UI and Lucide icons, served by the Rust server |
+| `SovEmu.Web/` | The web client: Vite + React + TanStack Router, Tailwind, Radix UI and Lucide icons, served by the Rust server. It has its own repository, [SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web), released by tag; this copy is frozen until the image takes that release (#308) |
 | `SovEmu.Android/`, `SovEmu.iOS/` | Native clients, as submodules (`git submodule update --init --remote`) |
 | `SovEmu.Docs/` | The documentation site (Starlight), as a submodule |
 
@@ -698,8 +698,10 @@ target/release/sovemu-server --data-dir ../data --cores-dir ../cores --web-dir .
 Turn on the pre-push hook once per clone: `git config core.hooksPath .githooks`. Before a push
 leaves your machine, it runs the checks for whatever the push changes:
 - **`SovEmu.Backend/`:** `cargo fmt --check`, clippy with `-D warnings`, and the tests.
-- **`SovEmu.Web/`, or the server's `schema.graphql`:** the schema types check, lint, the
-  tests and the build (which checks every GraphQL document against the schema).
+- **`SovEmu.Web/`:** refused. It is a frozen copy: make web changes in
+  [SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web).
+- **The server's `schema.graphql`:** that copy's tests and build, which checks every GraphQL
+  document the image's web client sends against the schema.
 - **Docs or CI:** nothing.
 
 Test coverage: `scripts/coverage.sh` (needs `cargo-llvm-cov`: `rustup component add

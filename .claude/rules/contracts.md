@@ -4,10 +4,6 @@ paths:
   - "SovEmu.Backend/SovEmu.Server/schema.graphql"
   - "SovEmu.Backend/SovEmu.Server/src/graphql/**"
   - "SovEmu.Backend/SovEmu.Server/src/controllers.rs"
-  - "SovEmu.Web/src/lib/protocol.ts"
-  - "SovEmu.Web/src/lib/controllers.ts"
-  - "SovEmu.Web/src/lib/queries.ts"
-  - "SovEmu.Web/src/graphql-env.d.ts"
   - "SovEmu.Android/core/**"
   - "SovEmu.iOS/Packages/SovEmuKit/**"
   - "docs/CONTROLLERS.md"
@@ -23,8 +19,10 @@ them changes all four together: a PR in each repository it touches.
 `SovEmu.Backend/SovEmu.Server/schema.graphql` is checked in; a test fails when it drifts
 (`UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file`). Then:
 
-- **Web**: `npm run schema` in `SovEmu.Web` writes `src/graphql-env.d.ts` (committed); the build
-  checks every document against it.
+- **Web** ([sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web)):
+  `npm run schema:sync` there copies it to its `schema.graphql` and writes
+  `src/graphql-env.d.ts` (both committed); the build checks every document against it. The
+  in-tree `SovEmu.Web/` is a frozen copy: its CI build fails on a change it cannot take.
 - **Android**: `./gradlew :core:syncSchema` copies it to `core/src/main/graphql/schema.graphqls`;
   Apollo checks every operation.
 - **iOS**: `scripts/sync-schema.sh` copies it to `SovEmuKit/GraphQL/schema.graphqls` and runs
@@ -32,7 +30,7 @@ them changes all four together: a PR in each repository it touches.
 
 ## The input wire format
 
-`SovEmu.Protocol/src/input.rs`, `SovEmu.Web/src/lib/protocol.ts`, Android's `core/.../Protocol.kt`
+`SovEmu.Protocol/src/input.rs`, the web client's `src/lib/protocol.ts`, Android's `core/.../Protocol.kt`
 and iOS's `SovEmuKit/Protocol.swift`: input `0x01`, hotkeys `0x02`, analog `0x03`, stats `0x04`,
 ack `0x81`, pipeline `0x82`, link check `0x83`, each tested against the same byte vectors. Bump
 `INPUT_VERSION` if an old client would misread the new format.

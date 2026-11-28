@@ -54,9 +54,12 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 The repository mirrors `sovereign-media/sovereign`. The backend is in-tree under
 `SovEmu.Backend/`, one directory per crate. Each client is a separate project at the root. The
 native clients will be separate repositories checked out as unpinned submodules, so the
-server/client boundary is also a git boundary. `SovEmu.Web`, the first client, lives in-tree
-for now. It is self-contained (its own package.json, tests and build), so it can move to its own
-repository later.
+server/client boundary is also a git boundary. `SovEmu.Web`, the first client, has its own
+repository too, [sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web),
+released as Sovereign.React is: a merge to its `main` refreshes a rolling `bleeding` bundle, and
+`vX.Y.Z-rc.N` and `vX.Y.Z` tags cut versioned ones. The server's bleeding image will take
+`bleeding`, and a server release the version it pins (#308). Until then the image builds the
+frozen in-tree copy at `SovEmu.Web/`.
 
 ```
 SovEmu/
@@ -69,6 +72,7 @@ SovEmu/
     SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
   SovEmu.Web/                Vite + React + TanStack Router (Radix UI), static; served by Rust [Phase 1]
+                             (its own repository now; this copy is frozen, #308)
   SovEmu.Android/            submodule: Kotlin + Compose, Stream libwebrtc, gamepad + touch
   SovEmu.iOS/                submodule: SwiftUI + XcodeGen, stasel/WebRTC, GameController + touch
   docs/  scripts/  .claude/  .github/

@@ -3,8 +3,9 @@
 # formatting, clippy or the tests on the developer's own platform:
 #
 #   SovEmu.Backend/  cargo fmt --check, clippy -D warnings, cargo nextest run --workspace
-#   SovEmu.Web/      npm run schema:check, npm run lint, npm test, npm run build
-#                    (also when the server's schema.graphql changes)
+#   SovEmu.Web/      refused: a frozen copy, the web client moved to sovereign-media/SovEmu.Web
+#                    (#308), whose own hook checks it
+#   schema.graphql   npm test and npm run build of that copy, which the image still ships
 #
 # Anything else (docs, CI) runs nothing. The checks run on the commit being pushed: in
 # this checkout when that is HEAD with nothing uncommitted under the folder checked, else in a
@@ -44,7 +45,12 @@ files=$(printf '%s\n' "$changed" | grep -v '^commit:' || true)
 backend=false
 web=false
 grep -q '^SovEmu.Backend/' <<<"$files" && backend=true
-grep -qE '^SovEmu.Web/|^SovEmu.Backend/SovEmu.Server/schema.graphql$' <<<"$files" && web=true
+if grep -q '^SovEmu.Web/' <<<"$files"; then
+  echo "pre-push: SovEmu.Web/ is a frozen copy: the web client moved to" >&2
+  echo "          https://github.com/sovereign-media/SovEmu.Web (#308). Make the change there." >&2
+  exit 1
+fi
+grep -q '^SovEmu.Backend/SovEmu.Server/schema.graphql$' <<<"$files" && web=true
 if ! $backend && ! $web; then
   exit 0
 fi
@@ -113,8 +119,6 @@ for commit in $commits; do
       fi
     fi
     w="$dir/SovEmu.Web"
-    step "$commit" "$w" "GraphQL schema types match the schema" npm run --silent schema:check
-    step "$commit" "$w" "lint and format (Biome)" npm run --silent lint
     step "$commit" "$w" "npm test" npm test --silent
     step "$commit" "$w" "npm run build" npm run --silent build
   fi

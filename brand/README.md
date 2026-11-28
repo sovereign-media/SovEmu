@@ -34,5 +34,9 @@ node generate.mjs                    # the clients are this repository's submodu
 node generate.mjs --clients <dir>    # or checkouts of them in <dir>
 ```
 
+Until the image takes the web client's release (#308), `SovEmu.Web/` here is a frozen copy that
+CI refuses a change to: pass `--clients` a folder with a checkout of
+[SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web) in it.
+
 Then commit each client's changes in its own repository, with a PR there, as for any change that
 spans the repositories.

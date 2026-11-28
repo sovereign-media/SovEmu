@@ -13,8 +13,11 @@ repositories, checked out as **unpinned submodules** (`branch = main`, `ignore =
 `SovEmu.iOS` (SwiftUI + XcodeGen, iPhone and iPad), and the documentation site, `SovEmu.Docs`
 (Starlight, built and written the way Sovereign's documentation is). Each has its own README,
 `.claude/rules/`, CI and PRs. A change here that changes what the docs say (a setting, a default,
-a screen) gets a PR in `SovEmu.Docs` too. `SovEmu.Web` (Vite + React + TanStack Router, Tailwind) stays in-tree because the image
-builds it from source.
+a screen) gets a PR in `SovEmu.Docs` too. `SovEmu.Web` (Vite + React + TanStack Router, Tailwind)
+has its own repository too, [sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web),
+which releases its bundle by tag (`bleeding` on every merge, `vX.Y.Z-rc.N`, `vX.Y.Z`). Until the
+image takes that release (#308), the in-tree `SovEmu.Web/` is a frozen copy the image builds: CI
+and the pre-push hook refuse a change to it, so make web changes in that repository.
 
 ## Rules that apply everywhere
 
@@ -48,7 +51,7 @@ The detail for each part loads from `.claude/rules/` when you work on its files 
 | `settings.md` | `Config`, `.env.example`, compose: how a setting is added |
 | `container.md` | Dockerfile, bake, compose, CI, hooks, scripts |
 | `contracts.md` | schema, wire format, controllers, in every client |
-| `web.md`, `react.md`, `web-tests.md` | `SovEmu.Web/`: architecture, React/TS style, tests |
+| `web.md` | `SovEmu.Web/`: the frozen copy (the web rules live in its repository) |
 | `test-roms.md` | the free ROMs, capture clips, the encoder bench and `docs/research/`: Artemio's 240p Test Suite first |
 
 ## Projects
@@ -70,7 +73,7 @@ All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
 | `SovEmu.Worker` | `sovemu-worker` | The per-session binary (`session`, `serve`, `headless`, `probe`, `gpu`, `encoders`, `connection-test`). |
 | `SovEmu.Sessions` | `sovemu-sessions` | Starts and drives workers; GPU and encoder reports; the connection test. Never links a core or a codec. |
 | `SovEmu.Server` | `sovemu-server` | The process the container runs: axum, the GraphQL API, SQLite, sign-in, the web client's files. |
-| `SovEmu.Web` | (npm `sovemu-web`) | The web client: a static Vite SPA the server serves. |
+| `SovEmu.Web` | (npm `sovemu-web`) | The web client: a static Vite SPA the server serves. Its own repository now; this copy is frozen. |
 
 ```
 LibretroFfi  (root — no workspace references)        Media     (no workspace references)
@@ -93,7 +96,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo nextest run --workspace     # once: cargo install cargo-nextest --locked
 ../scripts/coverage.sh            # line coverage → ../coverage/
 
-cd ../SovEmu.Web && npm run lint && npm test && npm run build   # npm run e2e for the browser
+# The web client is checked in its own repository (sovereign-media/SovEmu.Web).
 ```
 
 The pre-push hook (`.githooks/pre-push`; once per clone, `git config core.hooksPath .githooks`)
@@ -106,12 +109,13 @@ Needs `brew install libvpx opus ffmpeg pkgconf` and Node 22.23.4+. From the repo
 ```bash
 scripts/fetch-cores.sh fceumm                         # → cores/fceumm_libretro.dylib
 scripts/fetch-free-roms.sh                            # → data/roms/{nes,snes,gb,gbc,gba,…}
-(cd SovEmu.Web && npm ci && npm run build)            # → SovEmu.Web/dist
+(cd SovEmu.Web && npm ci && npm run build)            # → SovEmu.Web/dist (the frozen copy), or:
+# mkdir -p web && curl -fsSL https://github.com/sovereign-media/SovEmu.Web/releases/download/bleeding/sovemu-web-bleeding.tar.gz | tar -xz -C web
 cd SovEmu.Backend && cargo build --release -p sovemu-worker -p sovemu-server
 target/release/sovemu-server --data-dir ../data --cores-dir ../cores \
   --web-dir ../SovEmu.Web/dist --http 127.0.0.1:8080
 # open http://127.0.0.1:8080: first visit creates the admin account
 ```
 
-`npm run dev` in `SovEmu.Web` proxies the API to that server. `sovemu-worker headless` runs a game
+`npm run dev` in a SovEmu.Web checkout proxies the API to that server. `sovemu-worker headless` runs a game
 with no server (`--core`, `--rom`, `--frames`, `--hold 200-205:start`, `--out`).
