@@ -21,6 +21,10 @@
 
 set -euo pipefail
 
+for tool in curl jq tar; do
+  command -v "$tool" > /dev/null || { echo "fetch-web: needs $tool" >&2; exit 1; }
+done
+
 repo="sovereign-media/SovEmu.Web"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="$root/.web"
@@ -55,7 +59,12 @@ until curl -fsSL --retry 2 -o "$tmp/$asset" "$url"; do
   attempt=$((attempt + 1))
 done
 
-actual="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"
+# sha256sum on Linux (coreutils), shasum on macOS.
+if command -v sha256sum > /dev/null; then
+  actual="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
+else
+  actual="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"
+fi
 if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
   echo "fetch-web: $asset has SHA-256 $actual, but versions.json pins $expected for $release" >&2
   exit 1
