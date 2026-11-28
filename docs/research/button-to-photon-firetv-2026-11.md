@@ -1,6 +1,6 @@
 # Button to photon on a Fire TV Stick
 
-Measurements for sovereign-media/SovEmu#311, towards #278, taken on 2026-11-28: how long it takes
+Measurements for sovereign-media/SovEmu#311 and #315, towards #278, taken on 2026-11-28: how long it takes
 from a button being pressed to the picture changing on a TV, through SovEmu's Android TV app on a
 Fire TV Stick (the slowest client measured so far), against the target in
 [ARCHITECTURE.md](../ARCHITECTURE.md#latency-target) of under ~80 ms on a good network. The target
@@ -16,14 +16,19 @@ on.** After the game's own lag, SovEmu, the stick, the controller and the TV tog
 140–160 ms (off) and 135–150 ms (on): nearly twice the 80 ms target.
 
 **The app's own stats account for 36 ms of that** (input round trip, network, jitter buffer and
-decode). **The other ~100–115 ms is outside what the app measures**: after a decoded frame is
-handed to Android, or before the press reaches the app. The likeliest causes, largest first:
+decode). **The other ~100–115 ms is outside what the app measures.** #315 split it (see
+[Where the rest goes](#where-the-rest-goes)):
 
-1. **The TV.** The app asks for game mode, but this TV does not report whether it switched
-   ("Display does not report status"). A TV outside game mode often adds 50–100 ms on its own.
-2. **The stick's display pipeline**: Android's compositor and buffering between the decoded frame
-   and the HDMI output, and a 60.10 fps game on a 59.94 Hz display.
-3. **The Bluetooth controller and Fire OS's input path**, typically 5–15 ms.
+| Part | ms | How it was found |
+|---|---|---|
+| The stick's display path: render, GPU draw, compositor | ~58 | SurfaceFlinger's timings and a GPU timer |
+| The controller, its Bluetooth link and the stick's Bluetooth stack | ~40–50 | By elimination |
+| The TV in game mode | ~10–20 | Game mode verified on; typical figure, not filmed |
+
+**None of it is SovEmu's to win back.** The display path is mostly Android's own, and the one
+saving on offer (a smaller surface, ~4 ms) costs sharpness on every frame. The input side happens
+before Fire OS's input system has the press: the app sends it 3 ms after that. The remedy is
+hardware: a controller with its own 2.4 GHz USB receiver, or a wired one.
 
 **Run-ahead 1 saves about 25 ms**, close to the one frame (16.6 ms) it should, within the ±8 ms
 the readings carry.
@@ -33,9 +38,8 @@ the readings carry.
 | Run-ahead off | 27 | **242 ms** | 234–250 | 213–275 | 83–100 ms | ~140–160 ms |
 | Run-ahead 1 | 27 | **217 ms** | 204–229 | 204–254 | 67–83 ms | ~135–150 ms |
 
-Next, in that order: the TV's own lag, filmed the same way from a local source; then the stick's
-display path, which needs a measurement inside the app (when a decoded frame is presented, against
-when it was received).
+Still unmeasured: the TV's own lag, filmed from a local source, and a run with a controller that
+doesn't use the stick's Bluetooth. Neither changes what SovEmu does.
 
 ## The test screen
 
@@ -73,7 +77,8 @@ Down ×7, A.
   counted (it came out 13 ms faster, within the noise, so the overlay made no difference that
   shows).
 - **Controller**: Xbox Wireless Controller over Bluetooth. The bumper (LB or RB) was pressed.
-- **TV**: game mode requested by the app; the TV doesn't report whether it is on.
+- **TV**: game mode requested by the app; the TV doesn't report whether it is on, but its own
+  settings showed it on for that input.
 - **Camera**: a Pixel 11 in slow motion at 1/8 (240 fps capture, 4.17 ms a frame), side-on to the
   bumper with the TV behind it, pulled from the phone over `adb` unchanged.
 - **Presses**: about 30 per run at uneven intervals, each a fast tap from 2 cm above the bumper.
@@ -110,3 +115,51 @@ The stats overlay during the run-ahead off session
 | TV game mode | Asked; the display does not report status |
 
 On the server, the session was clean: 59.0 fps, no overruns or dropouts, encode 1.1 ms mean.
+
+## Where the rest goes
+
+Measured for #315 on the same stick, server and screen, from read-only checks and test builds of
+the app that were never merged.
+
+### The stick's display path: ~58 ms
+
+`dumpsys SurfaceFlinger --latency` for the video layer, three samples of 126 frames, and a test
+build with `glFinish()` around the draw:
+
+| Frame arrives in the app → | ms |
+|---|---|
+| swap requested (texture upload, draw, a free buffer) | ~16 |
+| the GPU finishes drawing | ~19 |
+| on the display | ~24 |
+| **Total** | **~58** |
+
+- **24 ms is SurfaceFlinger's minimum**, not a full queue: a ready buffer waits on average half a
+  refresh for the next composition, then a refresh for the display. Stamping frames with their
+  arrival time (`EglRenderer`'s `usePresentationTimeStamp`) so the compositor could drop stale ones
+  changed nothing (24.0 ms before and after).
+- **The draw takes ~10 ms** (p90 11.5): one quad over a 1440×1080 viewport, about 6.4 ns a
+  fragment. Uploading the decoded frame's planes takes another 2–3 ms.
+- **Drawing into a 4× surface (1024×896)** and letting the display hardware scale it would save
+  about 4 ms, perhaps 5–8. The hardware scaler is bilinear, so every frame would lose its sharp
+  pixels. Not worth it.
+- 123 of 125 frames were shown one refresh apart (16.68 ms, 59.94 Hz): the 60.10 fps stream
+  costs an occasional held frame, not a standing delay.
+
+### The input side: ~40–50 ms, before the app
+
+- **By elimination**: the filmed 217 ms (run-ahead 1), less the game's lag, the overlay's figures,
+  the display path and the TV in game mode.
+- **Fire OS and the app add ~3 ms.** A test build logged each press's age (`KeyEvent.eventTime`,
+  when the input system received it) when the app got it and when the input pump sent it, over 95
+  presses: 2 ms and 3 ms at the median (p90 6 and 10, max 24 and 25). So the time goes in the
+  controller, its Bluetooth link or the stick's Bluetooth stack, none of which the app can see.
+- **Not the controller's firmware**: after updating it (Xbox Accessories), a filmed run of 33
+  presses gave the same median, 217 ms (middle half 217–229, range 204–292).
+- **The link is otherwise clean**: Wi-Fi at 5 GHz, −40 dBm, 1.2 Gbit/s; no Bluetooth audio. Fire OS
+  had been scanning for Bluetooth LE devices continuously since boot (~32 h), which shares the
+  radio with the controller. Possible, not proven, and not something an app can stop.
+- **What helps**: a controller with its own 2.4 GHz USB receiver on the stick through OTG, or a
+  wired one, bypasses the stick's Bluetooth. Run-ahead 2 hides one more frame (~17 ms) of
+  whatever the cause, for more CPU on the server. The Android app's **Check latency**
+  (sovereign-media/SovEmu.Android#139) shows how often a controller reports, which tells players
+  when a different controller would help.
