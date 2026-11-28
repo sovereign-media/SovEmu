@@ -730,8 +730,8 @@ impl VideoClient {
 
 /// A benchmark, not a check: how evenly frames reach a client. Streams the test core for
 /// `SOVEMU_BENCH_SECONDS` (20 by default), over IPv6 too with `SOVEMU_BENCH_IPV6=1` (the worker's
-/// two-socket path), or a real core with `SOVEMU_BENCH_CORE` (and its `SOVEMU_BENCH_ROM`), and
-/// prints how late each frame arrived against its RTP timestamp, after the
+/// two-socket path), or a real core with `SOVEMU_BENCH_CORE` (and its `SOVEMU_BENCH_ROM`), with
+/// more of the worker's arguments in `SOVEMU_BENCH_ARGS` (`--video-codec vp8`), and prints how late each frame arrived against its RTP timestamp, after the
 /// earliest: what the worker's wake-ups, pacing and sending add before a frame leaves. The
 /// worker's own `session health` lines (every two seconds) say how late its ticks started.
 ///
@@ -755,6 +755,8 @@ fn frame_pacing() {
     if let Some(rom) = &rom {
         extra.extend(["--rom", rom.as_str()]);
     }
+    let more = std::env::var("SOVEMU_BENCH_ARGS").unwrap_or_default();
+    extra.extend(more.split_whitespace());
     let extra: Vec<&std::ffi::OsStr> = extra.iter().map(|a| a.as_ref()).collect();
     let core = std::env::var_os("SOVEMU_BENCH_CORE")
         .map_or_else(|| test_core().to_path_buf(), PathBuf::from);
