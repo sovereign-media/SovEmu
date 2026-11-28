@@ -48,6 +48,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
+      web-copy: ${{ steps.filter.outputs.web-copy }}
       image: ${{ steps.filter.outputs.image }}
     steps:
       - uses: actions/checkout@v7
@@ -68,8 +69,11 @@ jobs:
             web:
               - .github/workflows/ci.yml
               - SovEmu.Web/**
-              # The web client's GraphQL types come from it (schema:check, gql.tada check).
+              # The image builds the frozen web client against it (gql.tada check).
               - SovEmu.Backend/SovEmu.Server/schema.graphql
+            # The web client moved to sovereign-media/SovEmu.Web (#308): this copy is frozen.
+            web-copy:
+              - SovEmu.Web/**
             # What the image is built from: the Dockerfile's COPY lines, and what reaches the
             # build context (.dockerignore).
             image:
@@ -118,6 +122,11 @@ jobs:
   web:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
+    # The web client lives in sovereign-media/SovEmu.Web, which checks and releases it (#308). The
+    # image still builds this frozen copy of it until it takes that repository's release, so this
+    # job refuses any change to the copy, and builds it against a changed schema: a server change
+    # the shipped web client cannot take fails here, not in the image. Its types (graphql-env.d.ts)
+    # may lag the schema, so `schema:check` is that repository's now.
     name: Web client (Vite)
     # A quick job, without Docker: the small runners (2Gi), leaving the 9Gi ones to builds.
     runs-on: ${{ vars.SMALL_RUNNER || vars.LARGE_RUNNER || 'ubuntu-latest' }}
@@ -125,6 +134,13 @@ jobs:
       run:
         working-directory: SovEmu.Web
     steps:
+      - name: SovEmu.Web is frozen
+        if: needs.changes.outputs.web-copy == 'true'
+        working-directory: .
+        run: |
+          echo "::error::SovEmu.Web/ is a frozen copy: the web client moved to https://github.com/sovereign-media/SovEmu.Web (#308). Make the change there."
+          exit 1
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -134,12 +150,6 @@ jobs:
           cache-dependency-path: SovEmu.Web/package-lock.json
 
       - run: npm ci
-
-      - name: GraphQL schema types match the schema
-        run: npm run schema:check
-
-      - name: Lint and format (Biome)
-        run: npm run lint
 
       - name: Test
         run: npm test

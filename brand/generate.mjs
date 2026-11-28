@@ -22,6 +22,8 @@
  *                                  banner (mark and name), and the design system's mark
  *   SovEmu.iOS/Apps/Mobile/Assets.xcassets   the app icon and the mark
  *   SovEmu.iOS/Apps/TV/Assets.xcassets       the Apple TV icon (layered), the Top Shelf images and the mark
+ * The in-tree SovEmu.Web/ is a frozen copy until the image takes the web client's release (#308):
+ * until then, write the web icons to a checkout of sovereign-media/SovEmu.Web with --clients.
  * Every output is generated: change this file or sovereign-shield.svg, never an output.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -230,7 +232,8 @@ for (const size of [1024, 512, 192, 180, 114]) {
 for (const size of [512, 192]) write(join(here, 'png', `sovemu-icon-${size}.png`), png(roundedIcon, size));
 
 // Web: the favicon, the home-screen icon, and the brand mark in the accent (sign-in, the corner).
-const web = join(repo, 'SovEmu.Web', 'public');
+// Its own repository, like the others (sovereign-media/SovEmu.Web, #308).
+const web = join(clients, 'SovEmu.Web', 'public');
 write(join(web, 'favicon.svg'), roundedIcon);
 write(join(web, 'apple-touch-icon.png'), png(squareIcon, 180, true));
 write(join(web, 'sovemu-mark.svg'), mark(BLUE));
