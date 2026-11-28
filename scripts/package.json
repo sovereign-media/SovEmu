@@ -1,0 +1,13 @@
+{
+  "name": "sovemu-scripts",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "description": "The repository's Node scripts that drive a browser: the ESRB badges and the worker-limits client (npm ci here first)",
+  "scripts": {
+    "esrb-badges": "node esrb-badges/render.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

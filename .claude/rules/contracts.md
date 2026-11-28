@@ -19,10 +19,11 @@ them changes all four together: a PR in each repository it touches.
 `SovEmu.Backend/SovEmu.Server/schema.graphql` is checked in; a test fails when it drifts
 (`UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file`). Then:
 
-- **Web** ([sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web)):
-  `npm run schema:sync` there copies it to its `schema.graphql` and writes
-  `src/graphql-env.d.ts` (both committed); the build checks every document against it. The
-  in-tree `SovEmu.Web/` is a frozen copy: its CI build fails on a change it cannot take.
+- **Web** (`SovEmu.Web`): `npm run schema:sync` there copies it to its `schema.graphql` and
+  writes `src/graphql-env.d.ts` (both committed); the build checks every document against it.
+  CI's `Web client (Vite)` job here builds the web client's `main` against this commit's schema,
+  so a change it cannot take (a field it reads removed) fails before it merges: change the web
+  client first.
 - **Android**: `./gradlew :core:syncSchema` copies it to `core/src/main/graphql/schema.graphqls`;
   Apollo checks every operation.
 - **iOS**: `scripts/sync-schema.sh` copies it to `SovEmuKit/GraphQL/schema.graphqls` and runs

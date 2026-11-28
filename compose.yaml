@@ -2,6 +2,7 @@
 # in .env to create the admin; without them the first visit asks for one.
 #
 #   scripts/fetch-free-roms.sh        # free homebrew into data/roms (or add your own ROMs there)
+#   scripts/fetch-web.sh bleeding     # the web client's release, which the image copies (.web)
 #   docker compose up --build
 #
 # ./data is mounted at /sov-data: the database, data/bios (BIOS files, any layout), data/saves and

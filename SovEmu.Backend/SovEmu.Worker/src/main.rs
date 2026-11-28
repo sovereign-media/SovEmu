@@ -388,7 +388,7 @@ struct ServeArgs {
     #[arg(long, default_value = "0.0.0.0:8080", env = "SovEmu__Http__Listen")]
     http: SocketAddr,
 
-    /// The built web client to serve (`SovEmu.Web/dist`).
+    /// The built web client to serve (`.web`, from `scripts/fetch-web.sh`).
     #[arg(long, env = "SovEmu__Paths__Web")]
     web_dir: Option<PathBuf>,
 

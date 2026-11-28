@@ -7,17 +7,17 @@ for storage. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the design and the 
 it; [docs/ROADMAP.md](docs/ROADMAP.md) the phases; open items there link their own issues.
 
 The repository follows the layout of `sovereign-media/sovereign`: the backend lives in-tree under
-`SovEmu.Backend/`, and each client is a project at the root. The native clients are their own
+`SovEmu.Backend/`, and each client is a project at the root. The clients are their own
 repositories, checked out as **unpinned submodules** (`branch = main`, `ignore = all`; update with
-`git submodule update --remote`): `SovEmu.Android` (Kotlin + Compose, phones and Android TV) and
-`SovEmu.iOS` (SwiftUI + XcodeGen, iPhone and iPad), and the documentation site, `SovEmu.Docs`
-(Starlight, built and written the way Sovereign's documentation is). Each has its own README,
-`.claude/rules/`, CI and PRs. A change here that changes what the docs say (a setting, a default,
-a screen) gets a PR in `SovEmu.Docs` too. `SovEmu.Web` (Vite + React + TanStack Router, Tailwind)
-has its own repository too, [sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web),
-which releases its bundle by tag (`bleeding` on every merge, `vX.Y.Z-rc.N`, `vX.Y.Z`). Until the
-image takes that release (#308), the in-tree `SovEmu.Web/` is a frozen copy the image builds: CI
-and the pre-push hook refuse a change to it, so make web changes in that repository.
+`git submodule update --remote`): `SovEmu.Web` (Vite + React + TanStack Router, Tailwind),
+`SovEmu.Android` (Kotlin + Compose, phones and Android TV) and `SovEmu.iOS` (SwiftUI + XcodeGen,
+iPhone and iPad), and the documentation site, `SovEmu.Docs` (Starlight, built and written the way
+Sovereign's documentation is). Each has its own README, `.claude/rules/`, CI and PRs. A change here
+that changes what the docs say (a setting, a default, a screen) gets a PR in `SovEmu.Docs` too.
+**The image never builds the web client**: it takes a release of it, as Sovereign takes
+Sovereign.React's (#308). `scripts/fetch-web.sh` downloads one into `.web/`: `bleeding` (the web
+repository's main) for every bleeding build, the release `versions.json` pins (with its SHA-256)
+otherwise. A web release never starts a build here; a manual CI run on `main` does.
 
 ## Rules that apply everywhere
 
@@ -51,7 +51,6 @@ The detail for each part loads from `.claude/rules/` when you work on its files 
 | `settings.md` | `Config`, `.env.example`, compose: how a setting is added |
 | `container.md` | Dockerfile, bake, compose, CI, hooks, scripts |
 | `contracts.md` | schema, wire format, controllers, in every client |
-| `web.md` | `SovEmu.Web/`: the frozen copy (the web rules live in its repository) |
 | `test-roms.md` | the free ROMs, capture clips, the encoder bench and `docs/research/`: Artemio's 240p Test Suite first |
 
 ## Projects
@@ -73,7 +72,7 @@ All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
 | `SovEmu.Worker` | `sovemu-worker` | The per-session binary (`session`, `serve`, `headless`, `probe`, `gpu`, `encoders`, `connection-test`). |
 | `SovEmu.Sessions` | `sovemu-sessions` | Starts and drives workers; GPU and encoder reports; the connection test. Never links a core or a codec. |
 | `SovEmu.Server` | `sovemu-server` | The process the container runs: axum, the GraphQL API, SQLite, sign-in, the web client's files. |
-| `SovEmu.Web` | (npm `sovemu-web`) | The web client: a static Vite SPA the server serves. Its own repository now; this copy is frozen. |
+| `SovEmu.Web` | (npm `sovemu-web`) | The web client: a static Vite SPA the server serves. A submodule; the image takes its release. |
 
 ```
 LibretroFfi  (root — no workspace references)        Media     (no workspace references)
@@ -95,8 +94,6 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo nextest run --workspace     # once: cargo install cargo-nextest --locked
 ../scripts/coverage.sh            # line coverage → ../coverage/
-
-# The web client is checked in its own repository (sovereign-media/SovEmu.Web).
 ```
 
 The pre-push hook (`.githooks/pre-push`; once per clone, `git config core.hooksPath .githooks`)
@@ -104,18 +101,19 @@ runs these for whatever a push changes.
 
 ## Running locally (macOS)
 
-Needs `brew install libvpx opus ffmpeg pkgconf` and Node 22.23.4+. From the repository root:
+Needs `brew install libvpx opus ffmpeg pkgconf` (and Node 22.23.4+ to work on the web client). From
+the repository root:
 
 ```bash
 scripts/fetch-cores.sh fceumm                         # → cores/fceumm_libretro.dylib
 scripts/fetch-free-roms.sh                            # → data/roms/{nes,snes,gb,gbc,gba,…}
-(cd SovEmu.Web && npm ci && npm run build)            # → SovEmu.Web/dist (the frozen copy), or:
-# mkdir -p web && curl -fsSL https://github.com/sovereign-media/SovEmu.Web/releases/download/bleeding/sovemu-web-bleeding.tar.gz | tar -xz -C web
+scripts/fetch-web.sh bleeding                         # → .web (the web client; no argument: the pin)
 cd SovEmu.Backend && cargo build --release -p sovemu-worker -p sovemu-server
 target/release/sovemu-server --data-dir ../data --cores-dir ../cores \
-  --web-dir ../SovEmu.Web/dist --http 127.0.0.1:8080
+  --web-dir ../.web --http 127.0.0.1:8080
 # open http://127.0.0.1:8080: first visit creates the admin account
 ```
 
-`npm run dev` in a SovEmu.Web checkout proxies the API to that server. `sovemu-worker headless` runs a game
+`npm run dev` in `SovEmu.Web` (`git submodule update --init --remote SovEmu.Web`) proxies the API
+to that server; `--web-dir ../SovEmu.Web/dist` serves a build of it instead. `sovemu-worker headless` runs a game
 with no server (`--core`, `--rom`, `--frames`, `--hold 200-205:start`, `--out`).

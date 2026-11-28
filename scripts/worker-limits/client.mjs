@@ -5,14 +5,9 @@
 //   node client.mjs http://127.0.0.1:8090 SECONDS 'FRAME:BUTTONS,...'
 //
 // Buttons are libretro joypad names (b y select start up down left right a x l r); a press is
-// held for 5 frames (at 60 per second). Needs SovEmu.Web's Playwright (npm ci there).
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
-import path from 'node:path'
-
-const here = path.dirname(fileURLToPath(import.meta.url))
-const require = createRequire(path.join(here, '../../SovEmu.Web/package.json'))
-const { chromium } = require('@playwright/test')
+// held for 5 frames (at 60 per second). Needs scripts/'s Playwright (`npm ci` in scripts/, then
+// `npx playwright install chromium` there once).
+import { chromium } from 'playwright'
 
 const [base, seconds = '60', presses = ''] = process.argv.slice(2)
 const browser = await chromium.launch()

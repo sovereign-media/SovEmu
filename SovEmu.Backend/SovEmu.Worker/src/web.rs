@@ -1,4 +1,4 @@
-//! Serving the built web client (`SovEmu.Web`'s `dist/`) as static files.
+//! Serving the built web client (a release of `SovEmu.Web`, or its `dist/`) as static files.
 //!
 //! Phase 1 serves it from the worker; Phase 2 moves this, unchanged in behaviour, into
 //! `SovEmu.Server`, which serves the same files next to the API.
@@ -15,8 +15,9 @@ pub(crate) struct StaticFile {
 
 /// Shown at `/` when no web client is installed.
 pub(crate) const NOT_INSTALLED: &str = "<!doctype html><title>SovEmu</title>\
-<p>SovEmu is running, but the web client is not installed. Build <code>SovEmu.Web</code> \
-(<code>npm run build</code>) and start the server with <code>--web-dir SovEmu.Web/dist</code>.</p>";
+<p>SovEmu is running, but the web client is not installed. Fetch its release \
+(<code>scripts/fetch-web.sh</code>, into <code>.web</code>) and start the server with \
+<code>--web-dir .web</code>.</p>";
 
 fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {

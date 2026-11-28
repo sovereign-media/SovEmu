@@ -3,9 +3,9 @@
 # formatting, clippy or the tests on the developer's own platform:
 #
 #   SovEmu.Backend/  cargo fmt --check, clippy -D warnings, cargo nextest run --workspace
-#   SovEmu.Web/      refused: a frozen copy, the web client moved to sovereign-media/SovEmu.Web
-#                    (#308), whose own hook checks it
-#   schema.graphql   npm test and npm run build of that copy, which the image still ships
+#
+# The web client is its own repository (SovEmu.Web, a submodule) with its own hook; CI's web job
+# builds it against a changed schema.
 #
 # Anything else (docs, CI) runs nothing. The checks run on the commit being pushed: in
 # this checkout when that is HEAD with nothing uncommitted under the folder checked, else in a
@@ -43,15 +43,8 @@ commits=$(printf '%s\n' "$changed" | sed -n 's/^commit://p' | sort -u)
 files=$(printf '%s\n' "$changed" | grep -v '^commit:' || true)
 
 backend=false
-web=false
 grep -q '^SovEmu.Backend/' <<<"$files" && backend=true
-if grep -q '^SovEmu.Web/' <<<"$files"; then
-  echo "pre-push: SovEmu.Web/ is a frozen copy: the web client moved to" >&2
-  echo "          https://github.com/sovereign-media/SovEmu.Web (#308). Make the change there." >&2
-  exit 1
-fi
-grep -q '^SovEmu.Backend/SovEmu.Server/schema.graphql$' <<<"$files" && web=true
-if ! $backend && ! $web; then
+if ! $backend; then
   exit 0
 fi
 
@@ -63,7 +56,7 @@ checkout_for() { # <commit> <folder>
   else
     if git -C "$worktree" rev-parse --git-dir >/dev/null 2>&1; then
       git -C "$worktree" checkout -q --force --detach "$1"
-      git -C "$worktree" clean -q -fd -e SovEmu.Backend/target -e SovEmu.Web/node_modules
+      git -C "$worktree" clean -q -fd -e SovEmu.Backend/target
     else
       git worktree prune
       git worktree add -q --force --detach "$worktree" "$1"
@@ -104,23 +97,6 @@ for commit in $commits; do
       echo "pre-push: cargo-nextest is missing (cargo install cargo-nextest --locked); running cargo test" >&2
       step "$commit" "$b" "cargo test" cargo test --workspace --quiet
     fi
-  fi
-  if $web; then
-    dir=$(checkout_for "$commit" SovEmu.Web)
-    if [ "$dir" != "$root" ]; then
-      # This checkout's dependencies when the lock file is the same; else its own, installed.
-      modules="$dir/SovEmu.Web/node_modules"
-      if cmp -s "$root/SovEmu.Web/package-lock.json" "$dir/SovEmu.Web/package-lock.json" \
-        && [ -d "$root/SovEmu.Web/node_modules" ]; then
-        [ -L "$modules" ] || { rm -rf "$modules"; ln -s "$root/SovEmu.Web/node_modules" "$modules"; }
-      else
-        [ -L "$modules" ] && rm "$modules"
-        step "$commit" "$dir/SovEmu.Web" "npm ci" npm ci --no-audit --no-fund --silent
-      fi
-    fi
-    w="$dir/SovEmu.Web"
-    step "$commit" "$w" "npm test" npm test --silent
-    step "$commit" "$w" "npm run build" npm run --silent build
   fi
 done
 echo "pre-push: all checks passed" >&2

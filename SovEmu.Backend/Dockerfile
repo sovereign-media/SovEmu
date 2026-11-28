@@ -23,24 +23,24 @@
 # scripts/cores.list (`cores` stage). The final stage runs `sovemu-worker probe` over every
 # core, so a core that cannot be loaded fails the image build rather than a player's session.
 #
-# The web client (SovEmu.Web, Vite + React) is built in the `web` stage and served as static
-# files by the same Rust process that serves the API.
+# The web client is not built here: it is a released bundle of sovereign-media/SovEmu.Web, which
+# scripts/fetch-web.sh downloads into ./.web before the build (CI does it; run it by hand before a
+# local `docker build` or `docker compose build`). A bleeding build takes that repository's
+# `bleeding`, a release the version versions.json pins (#308). The same Rust process serves it
+# beside the API.
 
 ARG DEBIAN_RELEASE=trixie
 # Also the workspace's `rust-version` (SovEmu.Backend/Cargo.toml): move them together.
 ARG RUST_VERSION=1.100
-ARG NODE_VERSION=24
 
-## ---- web: the web client (Vite) -------------------------------------------------------------
-FROM node:${NODE_VERSION}-${DEBIAN_RELEASE}-slim AS web
-# Laid out as in the repository: the build checks every GraphQL document against the server's
-# schema (gql.tada), which it reads at ../SovEmu.Backend/SovEmu.Server/schema.graphql.
-WORKDIR /src/SovEmu.Web
-COPY SovEmu.Web/package.json SovEmu.Web/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY SovEmu.Backend/SovEmu.Server/schema.graphql /src/SovEmu.Backend/SovEmu.Server/schema.graphql
-COPY SovEmu.Web/ ./
-RUN npm test && npm run build
+## ---- web: the web client, a released bundle -------------------------------------------------
+# What scripts/fetch-web.sh put in ./.web: a missing ./.web fails here ("/.web": not found), a
+# folder without index.html on the test below. Nothing else reads it, so a new bundle rebuilds
+# only the runtime's last layers.
+FROM debian:${DEBIAN_RELEASE}-slim AS web
+COPY .web/ /web/
+RUN test -f /web/index.html \
+    || { echo "./.web has no index.html: run scripts/fetch-web.sh before building the image" >&2; exit 1; }
 
 ## ---- cores: libretro cores from a stable release ---------------------------------------------
 # Independent of the Rust sources, so it stays cached until scripts/cores.list changes.
@@ -291,7 +291,6 @@ RUN ldconfig
 COPY --from=build /out/sovemu-worker /out/sovemu-server /opt/sovemu/bin/
 # The crates' licences for the admin About page, read beside the server (SovEmu.Server notices.rs).
 COPY --from=notices /out/third-party-notices.json /opt/sovemu/bin/third-party-notices.json
-COPY --from=web /src/SovEmu.Web/dist/ /opt/sovemu/web/
 
 # The runtime (everything the image ships, read-only) is /opt/sovemu: bin/, cores/, web/ and
 # artwork/. The data (everything SovEmu writes) is one volume, /sov-data, whose artwork/ has the
@@ -319,12 +318,19 @@ RUN sovemu-worker probe > /opt/sovemu/cores/manifest.json
 # /sov-data/artwork (and SovEmu__Decorations__Directories, SovEmu__Appearance__BackgroundDirectories).
 RUN sovemu-server --write-artwork /opt/sovemu/artwork
 
+# The web client, near the end: it changes apart from the server, and nothing above reads it.
+COPY --from=web /web/ /opt/sovemu/web/
+
 # Which build this is, for the admin About page: the commit and its time, which CI passes
 # (docker-bake.hcl), written beside the server, which reads it there (SovEmu.Server about.rs).
 # Empty in a local build. Last, so a new commit changes only this layer and the ones after it.
+# SOVEMU_WEB_RELEASE is the web bundle's release (`v0.1.0`, `bleeding@<commit>`), which
+# scripts/fetch-web.sh reports.
 ARG SOVEMU_REVISION=""
 ARG SOVEMU_BUILT=""
-RUN printf '{"revision":"%s","built":"%s"}\n' "$SOVEMU_REVISION" "$SOVEMU_BUILT" > /opt/sovemu/bin/build.json
+ARG SOVEMU_WEB_RELEASE=""
+RUN printf '{"revision":"%s","built":"%s","web":"%s"}\n' "$SOVEMU_REVISION" "$SOVEMU_BUILT" "$SOVEMU_WEB_RELEASE" \
+    > /opt/sovemu/bin/build.json
 
 USER sovemu
 WORKDIR /sov-data

@@ -19,7 +19,7 @@ licensed homebrew games to try it with.
 | `brand/` | The logo: its sources and the generator that writes every client's icons ([brand/README.md](brand/README.md)) |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md) |
 | `scripts/` | `fetch-cores.sh` downloads libretro cores for local testing |
-| `SovEmu.Web/` | The web client: Vite + React + TanStack Router, Tailwind, Radix UI and Lucide icons, served by the Rust server. It has its own repository, [SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web), released by tag; this copy is frozen until the image takes that release (#308) |
+| `SovEmu.Web/` | The web client: Vite + React + TanStack Router, Tailwind, Radix UI and Lucide icons, served by the Rust server. A submodule ([SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web)), released by tag: the image takes a release (`scripts/fetch-web.sh`, `versions.json`) |
 | `SovEmu.Android/`, `SovEmu.iOS/` | Native clients, as submodules (`git submodule update --init --remote`) |
 | `SovEmu.Docs/` | The documentation site (Starlight), as a submodule |
 
@@ -33,6 +33,7 @@ is x86_64 only; an arm64 machine (a Mac) builds and runs it under x86_64 emulati
 
 ```bash
 scripts/fetch-free-roms.sh            # free homebrew into data/roms, or add your own
+scripts/fetch-web.sh bleeding         # the web client's latest build, which the image copies
 docker compose up --build             # then open http://localhost:8080
 ```
 
@@ -681,27 +682,23 @@ You need:
 - Rust (stable, 1.89+);
 - libclang, for bindgen;
 - libvpx, opus, FFmpeg (libavcodec, libavutil) and pkg-config;
-- Node 22.23.4+ for the web client.
+- curl and jq, for the web client's release (`scripts/fetch-web.sh`).
 
 On macOS: Xcode Command Line Tools and `brew install libvpx opus ffmpeg pkgconf`. On
 Debian/Ubuntu: `libclang-dev libvpx-dev libopus-dev libavcodec-dev libavutil-dev pkg-config`.
 
 ```bash
-(cd SovEmu.Web && npm ci && npm test && npm run build)
+scripts/fetch-web.sh bleeding     # the web client's release, into .web (no argument: the pin)
 cd SovEmu.Backend
 cargo nextest run --workspace     # or cargo test --workspace (slower); cargo install cargo-nextest --locked
 cargo build --release -p sovemu-worker
 cargo build --release -p sovemu-server
-target/release/sovemu-server --data-dir ../data --cores-dir ../cores --web-dir ../SovEmu.Web/dist
+target/release/sovemu-server --data-dir ../data --cores-dir ../cores --web-dir ../.web
 ```
 
 Turn on the pre-push hook once per clone: `git config core.hooksPath .githooks`. Before a push
 leaves your machine, it runs the checks for whatever the push changes:
 - **`SovEmu.Backend/`:** `cargo fmt --check`, clippy with `-D warnings`, and the tests.
-- **`SovEmu.Web/`:** refused. It is a frozen copy: make web changes in
-  [SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web).
-- **The server's `schema.graphql`:** that copy's tests and build, which checks every GraphQL
-  document the image's web client sends against the schema.
 - **Docs or CI:** nothing.
 
 Test coverage: `scripts/coverage.sh` (needs `cargo-llvm-cov`: `rustup component add

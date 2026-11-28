@@ -177,8 +177,8 @@ held 59.93 fps over 300 frames with no resyncs.
       (stasel/WebRTC, GameController); CI runs the package tests and a simulator build
 - [ ] Run both on devices against a real server: Android is played on Android TV; iOS is #286
 - [x] Parity with the web player: save-slot pickers with thumbnails, cheats, remapping, filters
-- [ ] Move `SovEmu.Web` to its own repository (done: sovereign-media/SovEmu.Web, released by tag)
-      and have the image take its released bundle: #308
+- [x] Move `SovEmu.Web` to its own repository, released by tag, and have the image take its
+      released bundle (`bleeding`, or the release `versions.json` pins): #308
 
 ## Phase 5: features
 

@@ -7,7 +7,7 @@
 #   scripts/worker-limits/run.sh [OUT] [SECONDS] [CASE...]   # OUT: test-results/worker-limits
 #
 # Needs Docker, the image (IMAGE, default ghcr.io/sovereign-media/sovemu:bleeding), the free
-# ROMs (scripts/fetch-free-roms.sh) and SovEmu.Web's Playwright (npm ci there). Never commit
+# ROMs (scripts/fetch-free-roms.sh) and scripts/'s Playwright (npm ci there). Never commit
 # the output's logs: they are only numbers, but a core can log a ROM's own text.
 set -euo pipefail
 
