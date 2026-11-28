@@ -52,8 +52,8 @@ impl ArtworkDir {
 }
 
 /// The ESRB's rating icons (the 2013 set from Wikimedia Commons, where they are public domain as
-/// simple text logos; trademarks of the ESA), rendered to PNG by the web client's
-/// `npm run esrb-badges`, by [`Esrb::file_stem`](crate::info::Esrb::file_stem).
+/// simple text logos; trademarks of the ESA), rendered to PNG by `scripts/esrb-badges`
+/// (`npm run esrb-badges` in `scripts/`), by [`Esrb::file_stem`](crate::info::Esrb::file_stem).
 const ESRB_BADGES: [(&str, &[u8]); 7] = [
     ("ec", include_bytes!("../assets/ratings/esrb/ec.png")),
     ("e", include_bytes!("../assets/ratings/esrb/e.png")),

@@ -1,5 +1,6 @@
 # The build context is the repository root (see SovEmu.Backend/Dockerfile). Only
-# SovEmu.Backend/ and scripts/ feed the image; keep everything heavy or private out.
+# SovEmu.Backend/, scripts/ and .web/ (the web client's release, scripts/fetch-web.sh) feed the
+# image; keep everything heavy or private out.
 **/.git
 **/.DS_Store
 SovEmu.Backend/target
@@ -15,16 +16,13 @@ test-results
 .github
 docs
 
-# The web client is built inside the image from its sources; never send local build output.
-SovEmu.Web/node_modules
-SovEmu.Web/dist
-# Playwright's results, report and saved sign-in.
-SovEmu.Web/test-results
-SovEmu.Web/playwright-report
-SovEmu.Web/e2e/.auth
+scripts/node_modules
 
-# The native clients never feed the server image.
+# The clients and the docs never feed the server image: the web client comes in as its released
+# bundle (.web/), never from its sources.
+SovEmu.Web
 SovEmu.Android
 SovEmu.iOS
+SovEmu.Docs
 .env
 coverage

@@ -28,6 +28,12 @@ headless-out/
 # Local secrets for compose (NAS credentials); see .env.example
 /.env
 
+# The web client's released bundle, fetched by scripts/fetch-web.sh for the image and a local server
+/.web/
+
+# The browser the scripts drive (scripts/package.json)
+/scripts/node_modules/
+
 # Coverage reports (scripts/coverage.sh, `docker buildx bake coverage`)
 /coverage/
 # Coverage profiles from an instrumented run that lost its LLVM_PROFILE_FILE

@@ -20,7 +20,7 @@ paths:
 software rendering, and the NVIDIA container toolkit injects NVIDIA's own driver when there is one.
 Never split it into per-GPU images.
 
-Stages: `web` (the web client's tests and build, on `node:<ver>-trixie-slim`); `cores`
+Stages: `web` (the web client's released bundle, from `.web/`: never built here, see below); `cores`
 (`scripts/install-cores.sh` over `scripts/cores.list`, refusing anything but `linux/amd64`);
 `ffmpeg` (libavcodec and libavutil from a pinned FFmpeg release, built for H.264 only: the x264,
 VA-API and NVENC encoders and the H.264 decoder the tests use, #236); `toolchain`
@@ -62,6 +62,18 @@ Vulkan drivers yet), `tini`, and what the release's cores link (`libxi6`, `libus
   `/opt/sovemu/cores/manifest.json`), so a core that cannot load fails the build;
 - runs `sovemu-server` (`CMD`).
 
+## The web client is a release
+
+The image takes a released bundle of `sovereign-media/SovEmu.Web` (#308), as Sovereign's takes
+Sovereign.React's. `scripts/fetch-web.sh [bleeding|vX.Y.Z]` downloads it into `.web/` (gitignored,
+in the build context), the `web` stage copies it, and `runtime` puts it at `/opt/sovemu/web` near
+the end, so a new bundle rebuilds only the last layers. With no argument it takes what
+`versions.json` pins (read only by `scripts/pin.sh`), and checks the asset's SHA-256. CI's image
+build takes `bleeding`; a run by hand can name a tag. Which bundle an image carries is its
+`media.sovereign.sovemu.web` label and `build.json`'s `web` (`SOVEMU_WEB_RELEASE`). A web release
+never starts a build here: a web-only change reaches `bleeding` on the next merge, or a manual run
+of CI on `main`, which builds (never retags) and publishes.
+
 ## Secrets at build time
 
 SovEmu's ScreenScraper developer credentials are the repository secrets `SCREENSCRAPER_DEVID` and
@@ -80,6 +92,7 @@ the NAS library.
 
 ```bash
 docker build --platform linux/amd64 -f SovEmu.Backend/Dockerfile --target test .   # tests
+scripts/fetch-web.sh bleeding      # the web client, before any build of the runtime image
 docker compose build && docker compose run --rm sovemu sovemu-worker probe
 scripts/fetch-free-roms.sh && docker compose up --build     # then open http://localhost:8080
 ```
@@ -87,7 +100,7 @@ scripts/fetch-free-roms.sh && docker compose up --build     # then open http://l
 ## CI and hooks
 
 CI (`.github/workflows/ci.yml`) lints the backend (`Backend (lint)`: fmt and clippy), runs its
-tests once in the container's `test` stage, checks and builds the web client, and runs coverage on
+tests once in the container's `test` stage, builds the web client's `main` against the schema, and runs coverage on
 `main` and by hand, and on `main` publishes the image to GHCR as `bleeding` and
 `bleeding-<UTC stamp>`. Nothing in CI runs on macOS. The pre-push hook (`.githooks/pre-push`) runs the
 same checks for whatever a push changes.

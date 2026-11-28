@@ -1,6 +1,6 @@
 //! `sovemu-server`: the SovEmu web client, its API, the ROM library and game sessions.
 //!
-//! One process serves `SovEmu.Web`'s static build and `/api/*` on one port. Each game runs in
+//! One process serves the web client's static build and `/api/*` on one port. Each game runs in
 //! its own `sovemu-worker session` process (see [`workers`]), which streams to the browser over
 //! WebRTC on a UDP port of its own.
 
@@ -99,7 +99,7 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Paths__Cores", default_value = "cores")]
     pub cores_dir: PathBuf,
 
-    /// The built web client (`SovEmu.Web/dist`).
+    /// The built web client (`.web`, from `scripts/fetch-web.sh`).
     #[arg(long, env = "SovEmu__Paths__Web")]
     pub web_dir: Option<PathBuf>,
 

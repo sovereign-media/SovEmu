@@ -7,8 +7,14 @@ on:
   # The merge queue: each queued pull request is tested on top of main and the pull requests
   # ahead of it, then merged. The required checks must run here too, or nothing ever merges.
   merge_group:
-  # By hand (Actions → CI → Run workflow): runs every job, whatever changed.
+  # By hand (Actions → CI → Run workflow): runs every job, whatever changed, and builds the image
+  # again rather than retagging the queue's. On main it publishes `bleeding`: the way a web-only
+  # change reaches the image, since a web release never starts a build here (#308).
   workflow_dispatch:
+    inputs:
+      web:
+        description: "The web client's release to build in: bleeding, or a tag of sovereign-media/SovEmu.Web (v0.1.0)"
+        default: bleeding
 
 permissions:
   contents: read
@@ -48,7 +54,6 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
-      web-copy: ${{ steps.filter.outputs.web-copy }}
       image: ${{ steps.filter.outputs.image }}
     steps:
       - uses: actions/checkout@v7
@@ -66,21 +71,20 @@ jobs:
             backend:
               - .github/workflows/ci.yml
               - SovEmu.Backend/**
+            # The web client (sovereign-media/SovEmu.Web) is built against the schema.
             web:
               - .github/workflows/ci.yml
-              - SovEmu.Web/**
-              # The image builds the frozen web client against it (gql.tada check).
               - SovEmu.Backend/SovEmu.Server/schema.graphql
-            # The web client moved to sovereign-media/SovEmu.Web (#308): this copy is frozen.
-            web-copy:
-              - SovEmu.Web/**
             # What the image is built from: the Dockerfile's COPY lines, and what reaches the
             # build context (.dockerignore).
             image:
               - .github/workflows/ci.yml
               - .dockerignore
               - SovEmu.Backend/**
-              - SovEmu.Web/**
+              # The web client's release it takes (scripts/fetch-web.sh).
+              - versions.json
+              - scripts/fetch-web.sh
+              - scripts/pin.sh
               - scripts/cores.list
               - scripts/install-cores.sh
 
@@ -122,11 +126,11 @@ jobs:
   web:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
-    # The web client lives in sovereign-media/SovEmu.Web, which checks and releases it (#308). The
-    # image still builds this frozen copy of it until it takes that repository's release, so this
-    # job refuses any change to the copy, and builds it against a changed schema: a server change
-    # the shipped web client cannot take fails here, not in the image. Its types (graphql-env.d.ts)
-    # may lag the schema, so `schema:check` is that repository's now.
+    # The web client lives in sovereign-media/SovEmu.Web, which checks and releases it (#308). What
+    # is checked here is the schema: the web client's main, built against this commit's schema, so
+    # a server change it cannot take (a field it reads removed or renamed) fails here and not in
+    # the next image. Change the web client first, in its repository. An addition passes; the web
+    # client takes it with its own `npm run schema:sync`.
     name: Web client (Vite)
     # A quick job, without Docker: the small runners (2Gi), leaving the 9Gi ones to builds.
     runs-on: ${{ vars.SMALL_RUNNER || vars.LARGE_RUNNER || 'ubuntu-latest' }}
@@ -134,14 +138,13 @@ jobs:
       run:
         working-directory: SovEmu.Web
     steps:
-      - name: SovEmu.Web is frozen
-        if: needs.changes.outputs.web-copy == 'true'
-        working-directory: .
-        run: |
-          echo "::error::SovEmu.Web/ is a frozen copy: the web client moved to https://github.com/sovereign-media/SovEmu.Web (#308). Make the change there."
-          exit 1
+      - uses: actions/checkout@v7
 
       - uses: actions/checkout@v7
+        with:
+          repository: sovereign-media/SovEmu.Web
+          ref: main
+          path: SovEmu.Web
 
       - uses: actions/setup-node@v7
         with:
@@ -151,10 +154,14 @@ jobs:
 
       - run: npm ci
 
-      - name: Test
-        run: npm test
+      # This commit's schema in place of the web client's copy, and its types generated from it:
+      # `npm run build` (tsc, then gql.tada check) checks every operation against them.
+      - name: Take this commit's schema
+        run: |
+          cp ../SovEmu.Backend/SovEmu.Server/schema.graphql schema.graphql
+          npm run --silent schema
 
-      - name: Check and build
+      - name: Build against it
         run: npm run build
 
   image:
@@ -177,8 +184,12 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/sovemu
-      # Pushes to main: the only runs that publish `bleeding`, and that save the Cargo caches.
-      MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Pushes to main and runs by hand on main: the only runs that publish `bleeding`, and that
+      # save the Cargo caches.
+      MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+      # The web client's release the image takes: `bleeding` but for a run by hand that names
+      # another. A server release would take the pin (scripts/pin.sh web) and refuse `bleeding`.
+      WEB: ${{ inputs.web || 'bleeding' }}
     steps:
       # GitHub's runner has ~14 GB free; the build and its cargo caches (copied out of the builder
       # to be saved) need more. These preinstalled toolchains are ~25 GB that nothing here uses.
@@ -230,11 +241,12 @@ jobs:
           key: ${{ steps.cache.outputs.key }}
           lookup-only: true
 
-      # On main, with the dependency layers exported: the merge queue's image for this very commit,
-      # if it published one. Then nothing is built.
+      # On a push to main, with the dependency layers exported: the merge queue's image for this
+      # very commit, if it published one. Then nothing is built. A run by hand always builds, for
+      # the web client's release as it is now.
       - name: The merge queue's image
         id: queued
-        if: env.MAIN == 'true' && steps.saved.outputs.cache-hit == 'true'
+        if: github.event_name == 'push' && env.MAIN == 'true' && steps.saved.outputs.cache-hit == 'true'
         working-directory: .
         run: |
           if docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" > /dev/null 2>&1; then
@@ -248,6 +260,19 @@ jobs:
       - name: Build stamp
         if: steps.queued.outputs.found != 'true'
         run: echo "SOVEMU_BUILT=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)" >> "$GITHUB_ENV"
+
+      # The web client is a released bundle (sovereign-media/SovEmu.Web), never built here: fetched
+      # into .web, which the Dockerfile copies, and named in the image (SOVEMU_WEB_RELEASE, the
+      # label and build.json).
+      - name: The web client's release
+        if: steps.queued.outputs.found != 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(scripts/fetch-web.sh "$WEB" | sed -n 's/^release=//p')
+          echo "SOVEMU_WEB_RELEASE=$release" >> "$GITHUB_ENV"
+          echo "Web client: \`$release\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test suite and runtime image (probes every core)
         if: steps.queued.outputs.found != 'true'
@@ -299,7 +324,9 @@ jobs:
       # Every push to main that passed the tests and the smoke test is published, as the image
       # tested (no rebuild): `bleeding` moves with main, `bleeding-<UTC yyyymmddHHMMSS>` is fixed
       # per build. The time is the commit's, not the build's, so a slow older build that finishes
-      # after a newer one cannot sort above it. Keel follows `glob:bleeding-*`, which compares tags
+      # after a newer one cannot sort above it. A run by hand rebuilds a commit already published,
+      # with a newer web client: it is stamped with the time it ran, so it sorts above that
+      # commit's earlier image, and leaves `sha-<commit>` the queue's. Keel follows `glob:bleeding-*`, which compares tags
       # as strings: the fixed width is what makes that order chronological. The package is public,
       # as the repository is.
       - name: Publish to GHCR
@@ -309,10 +336,15 @@ jobs:
           QUEUED: ${{ steps.queued.outputs.found }}
         run: |
           stamp=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+          tags=(bleeding "bleeding-$stamp" "sha-$GITHUB_SHA")
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            stamp=$(date -u +%Y%m%d%H%M%S)
+            tags=(bleeding "bleeding-$stamp")
+          fi
           if [ "$QUEUED" = true ]; then
             docker buildx imagetools create -t "$IMAGE:bleeding" -t "$IMAGE:bleeding-$stamp" "$IMAGE:sha-$GITHUB_SHA"
           else
-            for tag in bleeding "bleeding-$stamp" "sha-$GITHUB_SHA"; do
+            for tag in "${tags[@]}"; do
               docker tag sovemu:ci "$IMAGE:$tag"
               docker push "$IMAGE:$tag"
             done

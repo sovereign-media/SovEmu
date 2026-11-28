@@ -56,10 +56,11 @@ The repository mirrors `sovereign-media/sovereign`. The backend is in-tree under
 native clients will be separate repositories checked out as unpinned submodules, so the
 server/client boundary is also a git boundary. `SovEmu.Web`, the first client, has its own
 repository too, [sovereign-media/SovEmu.Web](https://github.com/sovereign-media/SovEmu.Web),
-released as Sovereign.React is: a merge to its `main` refreshes a rolling `bleeding` bundle, and
-`vX.Y.Z-rc.N` and `vX.Y.Z` tags cut versioned ones. The server's bleeding image will take
-`bleeding`, and a server release the version it pins (#308). Until then the image builds the
-frozen in-tree copy at `SovEmu.Web/`.
+checked out as a submodule like the others and released as Sovereign.React is: a merge to its
+`main` refreshes a rolling `bleeding` bundle, and `vX.Y.Z-rc.N` and `vX.Y.Z` tags cut versioned
+ones. The image never builds it (#308): `scripts/fetch-web.sh` downloads a release into `.web/`
+before the build, `bleeding` for every bleeding image and the release `versions.json` pins, with
+its SHA-256, otherwise. A web release does not start a server build; a manual run of CI does.
 
 ```
 SovEmu/
@@ -71,8 +72,8 @@ SovEmu/
     SovEmu.Media/            pixels→I420, VP8 (libvpx), Opus, resampling             [Phase 1]
     SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
-  SovEmu.Web/                Vite + React + TanStack Router (Radix UI), static; served by Rust [Phase 1]
-                             (its own repository now; this copy is frozen, #308)
+  SovEmu.Web/                submodule: Vite + React + TanStack Router (Radix UI), static; the image
+                             takes its release (versions.json, scripts/fetch-web.sh)
   SovEmu.Android/            submodule: Kotlin + Compose, Stream libwebrtc, gamepad + touch
   SovEmu.iOS/                submodule: SwiftUI + XcodeGen, stasel/WebRTC, GameController + touch
   docs/  scripts/  .claude/  .github/
