@@ -1,0 +1,15 @@
+stat,value,note
+estimated_button_to_pixel_ms,36,the app's own estimate
+measured_button_to_frame_ms,19,input sent to the encoded frame that shows it
+input_round_trip_ms,16,p95 24
+network_rtt_ms,7.0,
+jitter_buffer_ms,0.4,
+decode_ms,1.5,libvpx VP8 in software
+audio_delay_ms,87,target 100
+video,512x448 @ 57 fps,2x pre-scale of 256x224
+bitrate_kbps,44,the colour screen is nearly static
+packets_lost,1,
+stream,VP8 libvpx (CPU),
+run_ahead,off,
+network,home network (host to host; UDP; no TURN),
+tv_game_mode,asked - display does not report status,

@@ -1,0 +1,91 @@
+run,clip,stats_overlay,press,change_frame,touch_frame,touch_to_change_ms,counted,note
+run-ahead 0,PXL_20261128_204603430,off,1,1323,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 0,PXL_20261128_204603430,off,2,1891,1839,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,3,2228,2178,242,yes,
+run-ahead 0,PXL_20261128_204603430,off,4,2616,2567,238,yes,
+run-ahead 0,PXL_20261128_204603430,off,5,2967,2909,242,yes,
+run-ahead 0,PXL_20261128_204603430,off,6,3444,3386,242,yes,
+run-ahead 0,PXL_20261128_204603430,off,7,3819,3763,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,8,4203,4142,254,yes,
+run-ahead 0,PXL_20261128_204603430,off,9,4604,4544,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,10,4987,4939,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,11,5340,5280,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,12,5672,5625,229,yes,
+run-ahead 0,PXL_20261128_204603430,off,13,6076,6011,271,yes,
+run-ahead 0,PXL_20261128_204603430,off,14,6385,6325,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,15,6764,6698,275,yes,
+run-ahead 0,PXL_20261128_204603430,off,16,7088,7032,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,17,7424,7368,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,18,7780,7726,259,yes,
+run-ahead 0,PXL_20261128_204603430,off,19,8068,8020,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,20,8372,8316,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,21,8664,8629,213,yes,
+run-ahead 0,PXL_20261128_204603430,off,22,8985,8929,234,yes,
+run-ahead 0,PXL_20261128_204603430,off,23,9292,9232,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,24,9628,9568,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,25,9908,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 0,PXL_20261128_204603430,off,26,10168,10118,242,yes,
+run-ahead 0,PXL_20261128_204603430,off,27,10397,10337,250,yes,
+run-ahead 0,PXL_20261128_204603430,off,28,10617,10559,242,yes,
+run-ahead 0,PXL_20261128_204603430,off,29,10924,10868,234,yes,
+run-ahead 1,PXL_20261128_215712740,off,1,1199,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,2,1439,1384,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,3,1746,1694,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,4,2147,2095,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,5,2691,2633,242,yes,
+run-ahead 1,PXL_20261128_215712740,off,6,2946,2894,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,7,3228,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,8,3515,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,9,3735,3674,254,yes,
+run-ahead 1,PXL_20261128_215712740,off,10,4035,3980,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,11,4351,4299,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,12,4699,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,13,5019,4964,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,14,5306,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,15,5560,5505,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,16,5855,5803,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,17,6143,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_215712740,off,18,6360,6302,242,yes,
+run-ahead 1,PXL_20261128_215712740,off,19,6591,6542,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,20,6851,6799,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,21,7322,7273,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,22,7584,7535,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,23,7819,7770,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,24,8047,7998,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,25,8564,8509,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,26,8807,8752,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,27,9068,9013,229,yes,
+run-ahead 1,PXL_20261128_215712740,off,28,9360,9308,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,29,9591,9542,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,30,9849,9800,204,yes,
+run-ahead 1,PXL_20261128_215712740,off,31,10072,10020,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,32,10328,10276,217,yes,
+run-ahead 1,PXL_20261128_215712740,off,33,10564,10512,217,yes,
+run-ahead 1,PXL_20261128_210228900,on,1,1267,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_210228900,on,2,1606,1554,217,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,3,2070,2015,229,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,4,2431,2376,229,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,5,2782,2727,229,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,6,3531,3467,267,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,7,3815,3757,242,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,8,4067,4018,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,9,4619,4564,229,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,10,4938,,,no,finger already on the bumper: the press's start is not visible
+run-ahead 1,PXL_20261128_210228900,on,11,5251,5202,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,12,5567,5518,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,13,5867,5821,192,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,14,6163,6114,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,15,6459,6413,192,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,16,6751,6708,179,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,17,7067,7021,192,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,18,7311,7265,192,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,19,7603,7545,242,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,20,7891,7827,267,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,21,8175,8117,242,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,22,8423,8374,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,23,8711,8644,279,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,24,8959,8910,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,25,9256,9207,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,26,9515,9460,229,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,27,9755,9706,204,no,no: filmed with the stats overlay on
+run-ahead 1,PXL_20261128_210228900,on,28,10007,9958,204,no,no: filmed with the stats overlay on
