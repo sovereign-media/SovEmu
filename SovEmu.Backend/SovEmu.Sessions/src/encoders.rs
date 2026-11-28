@@ -42,11 +42,16 @@ pub struct Encoder {
     /// CPU threads a frame is encoded on; none for a GPU's encoder.
     pub threads: Option<u32>,
     pub works: bool,
-    /// Why it does not work: it did not open, failed, held frames back, or ran out of time.
+    /// Why it does not work (it did not open, failed, held frames back, or finished no size in
+    /// time), or, when it works, why it stopped short of the largest size.
     pub error: Option<String>,
     /// A row for each size it finished, smallest first.
     #[serde(default)]
     pub timings: Vec<Timing>,
+    /// The size it ran out of time at, having finished the smaller ones: it works, but no game
+    /// nearer this size than a finished one is sent with it.
+    #[serde(default)]
+    pub too_slow_at: Option<(u32, u32)>,
 }
 
 /// What `sovemu-worker encoders` prints.
@@ -84,6 +89,7 @@ impl EncoderTest {
             .iter()
             .map(|e| {
                 let how = match e.threads {
+                    Some(1) => "1 thread".to_owned(),
                     Some(threads) => format!("{threads} threads"),
                     None => "GPU".to_owned(),
                 };
@@ -93,7 +99,11 @@ impl EncoderTest {
                         .iter()
                         .map(|t| format!("{}x{} {:.2} ms", t.width, t.height, t.mean_ms))
                         .collect();
-                    format!("works: {}", sizes.join(", "))
+                    let short = e
+                        .too_slow_at
+                        .map(|(w, h)| format!("; too slow at {w}x{h}"))
+                        .unwrap_or_default();
+                    format!("works: {}{short}", sizes.join(", "))
                 } else {
                     format!("does not work: {}", e.error.as_deref().unwrap_or("no reason given"))
                 };
@@ -108,14 +118,30 @@ impl EncoderTest {
     }
 }
 
+/// How sessions encode VP8, for the test to time the same: `SovEmu__Streaming__Video__CpuUsed`
+/// and `SovEmu__Streaming__Video__Threads`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Vp8Settings {
+    pub cpu_used: i32,
+    pub threads: u32,
+}
+
 /// Runs the test in a worker (with the workers' cleared environment). `gpu` is what sessions
 /// get as `--gpu`: a render node is where VA-API encodes.
-pub async fn test(worker: &Path, gpu: &str, env: &[(String, String)]) -> EncoderTest {
+pub async fn test(
+    worker: &Path,
+    gpu: &str,
+    vp8: Vp8Settings,
+    env: &[(String, String)],
+) -> EncoderTest {
     let mut command = tokio::process::Command::new(worker);
     command
         .arg("encoders")
         .arg("--gpu")
         .arg(gpu)
+        // Joined with `=`: as two words, a negative speed would read as a flag of its own.
+        .arg(format!("--video-cpu-used={}", vp8.cpu_used))
+        .arg(format!("--video-threads={}", vp8.threads))
         .arg("--budget-ms")
         .arg(BUDGET.as_millis().to_string())
         .env_clear()
@@ -158,10 +184,13 @@ mod tests {
     fn the_workers_report_reads_and_summarises() {
         let json = r#"{
             "encoders": [
-                {"codec": "vp8", "encoder": "libvpx", "hardware": false, "threads": 4, "works": true,
-                 "error": null, "timings": [
+                {"codec": "vp8", "encoder": "libvpx", "hardware": false, "threads": 1, "works": true,
+                 "error": "too slow at 1280×720: ran out of time", "too_slow_at": [1280, 720],
+                 "timings": [
                     {"width": 256, "height": 224, "frames": 60, "mean_ms": 0.79, "p95_ms": 0.98},
                     {"width": 640, "height": 448, "frames": 60, "mean_ms": 2.63, "p95_ms": 3.23}]},
+                {"codec": "h264", "encoder": "x264", "hardware": false, "threads": 4, "works": true,
+                 "error": null, "timings": []},
                 {"codec": "h264", "encoder": "vaapi", "hardware": true, "threads": null,
                  "works": false, "error": "holds 1 frame(s) back", "timings": []}
             ],
@@ -176,14 +205,19 @@ mod tests {
         };
         assert_eq!(
             test.summary(),
-            "  vp8 libvpx (4 threads): works: 256x224 0.79 ms, 640x448 2.63 ms\n  \
+            "  vp8 libvpx (1 thread): works: 256x224 0.79 ms, 640x448 2.63 ms; too slow at \
+             1280x720\n  h264 x264 (4 threads): works: \n  \
              h264 vaapi (GPU): does not work: holds 1 frame(s) back\n  took 1033 ms"
         );
+        // A report from before `too_slow_at` (one stored by an older server) still reads.
+        assert_eq!(test.encoders[1].too_slow_at, None, "x264's row has no `too_slow_at`");
+        assert_eq!(test.encoders[0].too_slow_at, Some((1280, 720)));
     }
 
     #[tokio::test]
     async fn a_worker_that_cannot_be_run_leaves_a_note_not_an_error() {
-        let test = super::test(Path::new("/no/such/sovemu-worker"), "auto", &[]).await;
+        let vp8 = super::Vp8Settings { cpu_used: -2, threads: 1 };
+        let test = super::test(Path::new("/no/such/sovemu-worker"), "auto", vp8, &[]).await;
         assert!(test.encoders.is_empty());
         assert!(test.note.as_deref().unwrap().starts_with("running the encoder test"));
         assert!(test.summary().contains("gave no answer"));

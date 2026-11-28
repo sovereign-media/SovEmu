@@ -357,6 +357,15 @@ pub struct Config {
           allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-16..=16))]
     pub video_cpu_used: i32,
 
+    /// Threads a VP8 frame is encoded on, 1 to 8. One sends the same picture or a better one in
+    /// up to a quarter fewer bits for half the CPU: more only wait on each other at console
+    /// sizes, and are faster only on the largest frames (a Mega Drive's 640×448 at 2×: about 4 ms
+    /// a frame on four, 6.5–7 on one) (`docs/research/encode-threads-2026-11.md`). H.264 has its
+    /// own.
+    #[arg(long, env = "SovEmu__Streaming__Video__Threads", default_value_t = 1,
+          value_parser = clap::value_parser!(u32).range(1..=8))]
+    pub video_threads: u32,
+
     /// Opus audio bitrate for game streams, kbit/s.
     #[arg(long, env = "SovEmu__Streaming__Audio__Kbps", default_value_t = 128)]
     pub audio_kbps: u32,
@@ -1205,7 +1214,9 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let gpu = gpu::detect(&worker_bin, &config.gpu, &workers::worker_env()).await;
     tracing::info!(summary = %gpu.summary(), "GPU probe");
     // Every video encoder, run and timed before the server listens: no game starts without it.
-    let encoders = encoders::test(&worker_bin, &gpu.worker_arg, &workers::worker_env()).await;
+    let vp8 =
+        encoders::Vp8Settings { cpu_used: config.video_cpu_used, threads: config.video_threads };
+    let encoders = encoders::test(&worker_bin, &gpu.worker_arg, vp8, &workers::worker_env()).await;
     tracing::info!(
         took_ms = encoders.took_ms,
         working = encoders.encoders.iter().filter(|e| e.works).count(),
@@ -1245,6 +1256,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_encoder: config.video_encoder.clone(),
         video_screen_content: config.video_screen_content,
         video_cpu_used: config.video_cpu_used,
+        video_threads: config.video_threads,
         replay_frames: config.debug_replay_frames.clone(),
         start_timeout: std::time::Duration::from_secs(config.worker_start_timeout),
         stop_timeout: std::time::Duration::from_secs(config.worker_stop_timeout),
@@ -1825,6 +1837,18 @@ mod tests {
             assert!(!summary.contains(secret), "{secret} in {summary}");
         }
         assert!(Config::try_parse_from(["sovemu-server", "--log-format", "xml"]).is_err());
+    }
+
+    #[test]
+    fn vp8_is_encoded_on_one_thread_unless_set() {
+        assert_eq!(Config::parse_from(["sovemu-server"]).video_threads, 1);
+        let threads = |given: &str| {
+            Config::try_parse_from(["sovemu-server", "--video-threads", given])
+                .map(|c| c.video_threads)
+        };
+        assert_eq!(threads("4").unwrap(), 4);
+        assert!(threads("0").is_err());
+        assert!(threads("9").is_err());
     }
 
     #[test]

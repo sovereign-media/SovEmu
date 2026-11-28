@@ -3184,11 +3184,16 @@ async fn admins_see_the_streaming_settings_and_test_a_connection() {
     let vp8 = encoders.iter().find(|e| e["encoder"] == "libvpx").expect("libvpx is always tried");
     assert_eq!(
         (&vp8["codec"], &vp8["hardware"], &vp8["threads"]),
-        (&json!("vp8"), &json!(false), &json!(4))
+        (&json!("vp8"), &json!(false), &json!(1))
     );
     assert!(encoders.iter().any(|e| e["encoder"] == "x264" && e["codec"] == "h264"), "{test}");
     for e in encoders {
-        assert_eq!(e["works"] == true, e["error"].is_null(), "{e}");
+        // An error is why it does not work, or why a working one stopped short of a size.
+        if e["works"] == true {
+            assert!(e["error"].is_null() || !e["timings"].as_array().unwrap().is_empty(), "{e}");
+        } else {
+            assert!(e["error"].is_string(), "{e}");
+        }
     }
 
     // A real connection-test worker on a game port reads the offer: one that is not SDP is

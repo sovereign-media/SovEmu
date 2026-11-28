@@ -102,6 +102,8 @@ pub(crate) struct VideoSettings {
     pub(crate) screen_content: u8,
     /// VP8's speed, `cpu_used` (`SovEmu__Streaming__Video__CpuUsed`).
     pub(crate) cpu_used: i32,
+    /// Threads a VP8 frame is encoded on (`SovEmu__Streaming__Video__Threads`).
+    pub(crate) threads: u32,
 }
 
 /// The largest picture a pre-scale makes, width by height: a PC Engine's 352×240 doubled, the
@@ -163,6 +165,7 @@ impl Video {
                 keyframe_interval: settings.keyframe_interval,
                 screen_content: settings.screen_content,
                 cpu_used: settings.cpu_used,
+                threads: settings.threads,
                 ..Vp8Config::default()
             })),
         }
@@ -384,6 +387,7 @@ mod tests {
             prescale: 1,
             screen_content: 0,
             cpu_used: -2,
+            threads: 1,
         }
     }
 

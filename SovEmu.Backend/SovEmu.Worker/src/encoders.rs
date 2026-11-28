@@ -6,12 +6,15 @@
 //! startup probe, an encoder's presence is not proof that it works, so each one is run for
 //! real; unlike it, each is also timed.
 //!
-//! Every encoder runs exactly as a session would run it (the same settings, the same threads),
-//! on a moving picture at console sizes, and the time measured is the whole step a session
-//! pays: colour conversion, the upload to a GPU where there is one, and the encode. They run
-//! one after another, never side by side, so one encoder's threads do not slow another's
-//! timing. The whole test fits a budget (`--budget-ms`, 10 seconds): each encoder has an equal
-//! share, and one still running when its share is up is reported as not working.
+//! Every encoder runs exactly as a session would run it (the same settings, the same threads:
+//! VP8's speed and threads are the server's, `--video-cpu-used` and `--video-threads`),
+//! on a moving picture like a game's at that size (see [`SIZES`]), and the time measured is the
+//! whole step a session pays: colour conversion, the upload to a GPU where there is one, and the
+//! encode. They run one after another, never side by side, so one encoder's threads do not slow
+//! another's timing. The whole test fits a budget (`--budget-ms`, 10 seconds): each encoder has
+//! an equal share. One still running when its share is up works at the sizes it finished and is
+//! reported too slow at the one it was on (`too_slow_at`), which the server will not send it at;
+//! one that finished no size does not work.
 
 use std::io::Write;
 use std::sync::mpsc;
@@ -23,8 +26,23 @@ use sovemu_media::{
     H264Backend, H264Config, H264Encoder, H264Preference, Vp8Config, Vp8Encoder, X264_THREADS,
 };
 
-/// The picture sizes timed: a 2D console's, a PS2's, and 720p for a 3D system scaled up.
-const SIZES: [(u32, u32); 3] = [(256, 224), (640, 448), (1280, 720)];
+/// The sizes timed, and the picture at each: a 2D console's at 1× and at 2× (a Mega Drive's
+/// 320×224 doubled, as the 2D systems are sent by default), and 720p for a 3D system scaled up.
+/// A 2D game's picture, flat colour that scrolls, costs an encoder a fraction of a 3D scene's:
+/// timed on a 3D scene, VP8 on one thread took 30 ms a frame at 640×448 where a Mega Drive
+/// game's scroll takes 6.5.
+const SIZES: [(u32, u32, Scene); 3] =
+    [(256, 224, Scene::Console(1)), (640, 448, Scene::Console(2)), (1280, 720, Scene::ThreeD)];
+
+/// What a size's picture looks like.
+#[derive(Debug, Clone, Copy)]
+enum Scene {
+    /// A 2D game's: tiles of flat colour scrolling, sprites over them, each pixel this many
+    /// pixels across.
+    Console(u32),
+    /// A 3D game's: textured blocks that scroll, with a little noise.
+    ThreeD,
+}
 /// Frames encoded at each size before timing starts: the keyframe, and an encoder settling.
 const WARM_UP: usize = 6;
 /// Frames timed at each size.
@@ -58,10 +76,14 @@ struct Encoder {
     /// CPU threads a frame is encoded on; none for a GPU's encoder.
     threads: Option<u32>,
     works: bool,
-    /// Why it does not work: it did not open, failed, held frames back, or ran out of time.
+    /// Why it does not work (it did not open, failed, held frames back, or finished no size in
+    /// time), or, when it works, why it stopped short of the last size.
     error: Option<String>,
     /// A row for each size it finished.
     timings: Vec<Timing>,
+    /// The size it ran out of time at, having finished the ones before: sessions are not sent
+    /// with it at that size.
+    too_slow_at: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,9 +112,9 @@ impl Candidate {
         all
     }
 
-    fn describe(self) -> Encoder {
+    fn describe(self, vp8: &Vp8Config) -> Encoder {
         let (codec, encoder, hardware, threads) = match self {
-            Self::Vp8 => ("vp8", "libvpx", false, Some(Vp8Config::default().threads)),
+            Self::Vp8 => ("vp8", "libvpx", false, Some(vp8.threads)),
             Self::H264(backend) => {
                 let threads = (!backend.is_hardware()).then_some(X264_THREADS);
                 ("h264", backend.name(), backend.is_hardware(), threads)
@@ -106,12 +128,60 @@ impl Candidate {
             works: false,
             error: None,
             timings: Vec::new(),
+            too_slow_at: None,
         }
     }
 }
 
-/// A moving picture: textured blocks that scroll, with a little noise, as a 3D game's scene.
-fn picture(width: u32, height: u32, n: u32) -> Vec<u8> {
+/// Frame `n` of a `width` × `height` picture of `scene`.
+fn picture(width: u32, height: u32, scene: Scene, n: u32) -> Vec<u8> {
+    match scene {
+        Scene::Console(scale) => console_picture(width, height, scale.max(1), n),
+        Scene::ThreeD => scene_3d(width, height, n),
+    }
+}
+
+/// A 2D game's picture: 16-pixel tiles from a palette of twelve flat colours, scrolling two
+/// pixels a frame, with eight 16-pixel sprites moving over them; each pixel `scale` across.
+fn console_picture(width: u32, height: u32, scale: u32, n: u32) -> Vec<u8> {
+    const PALETTE: [[u8; 3]; 12] = [
+        [24, 24, 40],
+        [40, 96, 200],
+        [80, 160, 72],
+        [200, 172, 96],
+        [232, 232, 232],
+        [168, 48, 48],
+        [56, 56, 88],
+        [120, 200, 240],
+        [248, 184, 0],
+        [104, 64, 32],
+        [0, 120, 112],
+        [216, 112, 160],
+    ];
+    let (w, h) = (width / scale, height / scale);
+    let colour = |x: u32, y: u32| -> [u8; 3] {
+        for i in 0..8u32 {
+            let (sx, sy) = ((i * 37 + n * (1 + i % 3)) % w, (i * 53 + n * (i % 2 + 1)) % h);
+            if x.wrapping_sub(sx) < 16 && y.wrapping_sub(sy) < 16 {
+                let ring = (x - sx).min(15 - (x - sx)).min(y - sy).min(15 - (y - sy));
+                return PALETTE[if ring < 2 { 0 } else { (i as usize + 4) % 12 }];
+            }
+        }
+        let (tx, ty) = ((x + n * 2) / 16, y / 16);
+        PALETTE[((tx * 7 + ty * 13 + (tx ^ ty)) % 12) as usize]
+    };
+    let mut out = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let [r, g, b] = colour((x / scale).min(w - 1), (y / scale).min(h - 1));
+            out.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    out
+}
+
+/// A 3D game's scene: textured blocks that scroll, with a little noise.
+fn scene_3d(width: u32, height: u32, n: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
@@ -130,22 +200,24 @@ fn picture(width: u32, height: u32, n: u32) -> Vec<u8> {
 /// What a test thread tells the main one.
 enum Progress {
     Timing(Timing),
-    Done(Result<(), String>),
+    Done(Result<Option<(u32, u32)>, String>),
 }
 
 /// Runs one encoder over every size until `deadline`, reporting each size as it finishes.
+/// `Ok(Some(size))`: it ran out of time at `size`, having finished the sizes before it.
 fn test(
     candidate: Candidate,
+    vp8_config: Vp8Config,
     device: Option<String>,
     pictures: &[Vec<Vec<u8>>],
     deadline: Instant,
     progress: &mpsc::Sender<Progress>,
-) -> Result<(), String> {
+) -> Result<Option<(u32, u32)>, String> {
     let mut vp8 = None;
     let mut h264 = None;
     match candidate {
         Candidate::Vp8 => {
-            vp8 = Some(Vp8Encoder::new(Vp8Config { bitrate_kbps: KBPS, ..Vp8Config::default() }));
+            vp8 = Some(Vp8Encoder::new(Vp8Config { bitrate_kbps: KBPS, ..vp8_config }));
         }
         Candidate::H264(backend) => {
             h264 = Some(H264Encoder::new(H264Config {
@@ -156,11 +228,14 @@ fn test(
             }));
         }
     }
-    for (&(width, height), frames) in SIZES.iter().zip(pictures) {
+    for (i, (&(width, height, _), frames)) in SIZES.iter().zip(pictures).enumerate() {
         let mut times = Vec::with_capacity(TIMED);
         for n in 0..WARM_UP + TIMED {
             if Instant::now() >= deadline {
-                return Err("ran out of time: too slow to be of use".into());
+                if i == 0 {
+                    return Err("ran out of time: too slow to be of use".into());
+                }
+                return Ok(Some((width, height)));
             }
             let rgba = &frames[n % frames.len()];
             let from = Instant::now();
@@ -192,7 +267,7 @@ fn test(
         };
         let _ = progress.send(Progress::Timing(timing));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// To a hundredth of a millisecond.
@@ -200,7 +275,8 @@ fn round(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64) -> Result<()> {
+/// Runs the test and prints its report. `vp8` is how sessions encode VP8 (its bitrate aside).
+pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64, vp8: Vp8Config) -> Result<()> {
     // Drivers may print to stdout; the JSON report must be the only thing on it.
     let mut out = sovemu_retro_host::take_stdout()?;
     let started = Instant::now();
@@ -212,14 +288,14 @@ pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64) -> Result<()> {
     let pictures: std::sync::Arc<Vec<Vec<Vec<u8>>>> = std::sync::Arc::new(
         SIZES
             .iter()
-            .map(|&(w, h)| (0..PICTURES as u32).map(|n| picture(w, h, n)).collect())
+            .map(|&(w, h, scene)| (0..PICTURES as u32).map(|n| picture(w, h, scene, n)).collect())
             .collect(),
     );
 
     let candidates = Candidate::all();
     let mut encoders = Vec::with_capacity(candidates.len());
     for (i, candidate) in candidates.iter().copied().enumerate() {
-        let mut result = candidate.describe();
+        let mut result = candidate.describe(&vp8);
         // An equal share of what is left: an encoder that fails at once leaves its share to
         // the rest.
         let left = budget.saturating_sub(started.elapsed());
@@ -230,7 +306,7 @@ pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64) -> Result<()> {
         // On a thread of its own, so an encoder stuck inside its library cannot hold the
         // report up: it is left behind, and ends with the process.
         std::thread::spawn(move || {
-            let done = test(candidate, device, &pictures, deadline, &tx);
+            let done = test(candidate, vp8, device, &pictures, deadline, &tx);
             let _ = tx.send(Progress::Done(done));
         });
         // A little past the deadline, for the frame being encoded as it passes.
@@ -238,8 +314,12 @@ pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64) -> Result<()> {
         loop {
             match rx.recv_timeout(patience.saturating_duration_since(Instant::now())) {
                 Ok(Progress::Timing(timing)) => result.timings.push(timing),
-                Ok(Progress::Done(Ok(()))) => {
+                Ok(Progress::Done(Ok(too_slow_at))) => {
                     result.works = true;
+                    if let Some((w, h)) = too_slow_at {
+                        result.error = Some(format!("too slow at {w}×{h}: ran out of time"));
+                    }
+                    result.too_slow_at = too_slow_at;
                     break;
                 }
                 Ok(Progress::Done(Err(why))) => {

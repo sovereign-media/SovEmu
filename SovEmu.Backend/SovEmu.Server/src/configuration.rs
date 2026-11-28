@@ -177,6 +177,7 @@ fn group(env: &str) -> Option<Group> {
         | "SovEmu__Streaming__Video__Prescale"
         | "SovEmu__Streaming__Video__ScreenContent"
         | "SovEmu__Streaming__Video__CpuUsed"
+        | "SovEmu__Streaming__Video__Threads"
         | "SovEmu__Streaming__Audio__Kbps"
         | "SovEmu__Sessions__IdleTimeoutSeconds"
         | "SovEmu__Sessions__StartTimeoutSeconds"

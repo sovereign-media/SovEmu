@@ -253,17 +253,21 @@ browser names no decoder and has no low-latency switch, every row says low laten
 **The startup encoder test.** Before it listens, the server runs `sovemu-worker encoders` once
 (`SovEmu.Sessions/src/encoders.rs`), as it runs `sovemu-worker gpu` for rendering: an encoder's
 presence is not proof that it works. The worker runs each encoder a session could use (libvpx
-VP8, H.264 on VA-API, on NVENC and on x264) exactly as a session would, threads included, on a
-moving picture at 256×224, 640×448 and 1280×720, and reports whether it worked and the time a
-frame took (colour conversion, any upload to the GPU, and the encode). The encoders run one
-after another so they do not slow each other, the whole test has 10 seconds, split evenly, and
-an encoder still running when its share is up counts as not working. No game can start before
+VP8, H.264 on VA-API, on NVENC and on x264) exactly as a session would, threads included (VP8's
+speed and threads are the server's settings), on a moving picture like a game's at that size: a
+2D game's flat tiles and sprites at 256×224 and at 640×448 (a 320×224 picture doubled, as the 2D
+systems are sent), a 3D scene at 1280×720. It reports whether each worked and the time a frame
+took (colour conversion, any upload to the GPU, and the encode). The encoders run one after
+another so they do not slow each other, and the whole test has 10 seconds, split evenly. An
+encoder still running when its share is up works at the sizes it finished and is too slow at the
+one it was on (`too_slow_at`); one that finished none does not work. No game can start before
 it has finished. The result is logged (`encoder test`) and shown on the admin's Streaming page.
 
 **Choosing a client's codec** (`SovEmu.Server/src/codec.rs`, `SovEmu__Streaming__Video__Codec=auto`). When a
 client offers, each codec the server has a working encoder for and the client lists a decoder
 for is priced in milliseconds a frame: the encoder test's time at the tested size nearest the
-game's picture, plus the decode time. The decode time is what that device measured in its last
+game's picture (never an encoder for a game nearer the size it was too slow at), plus the decode
+time. The decode time is what that device measured in its last
 session with the codec (`device_decode_times`: `SovEmu.Sessions` averages the client's
 once-a-second stats and tells the server every 20), and until there is one, a judgement from
 what the device declares (4 ms for a hardware decoder with a low-latency mode, a frame more
