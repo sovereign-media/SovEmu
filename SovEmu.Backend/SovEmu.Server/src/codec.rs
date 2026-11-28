@@ -6,7 +6,8 @@
 //!
 //! - **Encoding** is what the startup encoder test measured on this host
 //!   (`sovemu_sessions::encoders`), for the encoder a session would get, at the tested picture
-//!   size nearest the game's. An encoder that did not work there is never chosen.
+//!   size nearest the game's. An encoder that did not work there is never chosen, nor one for a
+//!   game nearer the size it ran out of time at than any it finished.
 //! - **Decoding** is what this device measured the last time it played with that codec
 //!   (`decode_times`), when it has; until then it is judged from what the device declares
 //!   ([`ClientCapabilities`]). A declared hardware decoder can still be the slow one (a TV's
@@ -137,19 +138,21 @@ fn session_encoder<'a>(
     }
 }
 
-/// What `encoder` took a frame at the tested size nearest `size`, by area.
-fn encode_ms(encoder: &Encoder, size: (u32, u32)) -> f64 {
+/// What `encoder` took a frame at the tested size nearest `size`, by area. `None` when `size`
+/// is nearer the size it ran out of time at: it cannot keep up with this game.
+fn encode_ms(encoder: &Encoder, size: (u32, u32)) -> Option<f64> {
     let pixels = f64::from(size.0) * f64::from(size.1);
-    encoder
+    let distance = |(w, h): (u32, u32)| (f64::from(w) * f64::from(h) - pixels).abs();
+    let nearest = encoder
         .timings
         .iter()
-        .min_by(|a, b| {
-            let distance = |t: &sovemu_sessions::encoders::Timing| {
-                (f64::from(t.width) * f64::from(t.height) - pixels).abs()
-            };
-            distance(a).total_cmp(&distance(b))
-        })
-        .map_or(0.0, |t| t.mean_ms)
+        .min_by(|a, b| distance((a.width, a.height)).total_cmp(&distance((b.width, b.height))));
+    if let (Some(slow), Some(t)) = (encoder.too_slow_at, nearest)
+        && distance(slow) < distance((t.width, t.height))
+    {
+        return None;
+    }
+    Some(nearest.map_or(0.0, |t| t.mean_ms))
 }
 
 /// What a decoder is taken to cost a frame of `size` from what the device declares of it.
@@ -188,7 +191,7 @@ pub(crate) fn choose(i: &Inputs<'_>) -> Choice {
             Some(Priced {
                 codec,
                 encoder,
-                encode_ms: encode_ms(encoder, i.size),
+                encode_ms: encode_ms(encoder, i.size)?,
                 decoder,
                 decode_ms: measured.unwrap_or_else(|| declared_decode_ms(decoder, i.size)),
                 measured: measured.is_some(),
@@ -239,6 +242,7 @@ mod tests {
             } else {
                 Vec::new()
             },
+            too_slow_at: None,
         }
     }
 
@@ -432,6 +436,38 @@ mod tests {
             size: (640, 448),
         });
         assert!(choice.reason.starts_with("h264 on x264: 1.0 ms"), "{}", choice.reason);
+    }
+
+    #[test]
+    fn an_encoder_too_slow_at_a_size_is_not_chosen_for_games_nearer_it() {
+        // VP8 finished 256×224 and 640×448 and ran out of time at 1280×720.
+        let mut vp8 = encoder("vp8", "libvpx", false, true, 3.0);
+        vp8.timings.truncate(2);
+        vp8.too_slow_at = Some((1280, 720));
+        let test = test_of(vec![vp8, encoder("h264", "x264", false, true, 1.0)]);
+        // A device whose H.264 is slow to decode: VP8 wherever it can keep up.
+        let tv = device(vec![
+            decoder(VideoCodec::Vp8, false, true),
+            decoder(VideoCodec::H264, true, false),
+        ]);
+        let measured: Vec<(String, f64)> = Vec::new();
+        let at = |size| {
+            choose(&Inputs {
+                setting: "auto",
+                encoder: "auto",
+                test: &test,
+                capabilities: Some(&tv),
+                sdp: BOTH,
+                measured: &measured,
+                size,
+            })
+        };
+        // A 2D game at 2× (512×448) is nearest the 640×448 it finished: VP8.
+        assert_eq!(at((512, 448)).codec, Some(VideoCodec::Vp8), "{}", at((512, 448)).reason);
+        // A 3D game scaled to 1280×720 is nearest where it ran out of time: not VP8.
+        let hd = at((1280, 720));
+        assert_eq!(hd.codec, Some(VideoCodec::H264), "{}", hd.reason);
+        assert!(!hd.reason.contains("vp8"), "{}", hd.reason);
     }
 
     #[test]

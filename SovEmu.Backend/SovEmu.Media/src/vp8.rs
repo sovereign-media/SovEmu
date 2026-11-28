@@ -4,14 +4,17 @@
 //! no frame lag (every input frame produces its output immediately), error-resilient mode so a
 //! lost packet damages one frame rather than everything until the next keyframe, small rate
 //! control buffers, and keyframes forced on request (a client asks after loss or on join).
-//! A frame is encoded on a few threads, and cut into as many parts for a client's decoder to
-//! do the same: at 640×448 four threads take about 3 ms a frame where one takes 5.
+//! A frame is encoded on one thread by default and cut into four parts, which a client's
+//! decoder with several cores decodes side by side. More threads only waited on each other at
+//! console sizes (a third of the worker's CPU spent spinning) and made worse choices: one sends
+//! the same picture or a better one in up to a quarter fewer bits, for half the CPU, and is
+//! slower only on the largest frames (`docs/research/encode-threads-2026-11.md`).
 
 use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
 
 use crate::ffi;
-use crate::yuv::{I420Planes, Source, chroma_len};
+use crate::yuv::{I420Planes, PixelLayout, Source, chroma_len};
 use crate::{EncodedFrame, Error};
 
 /// Encoder settings.
@@ -29,8 +32,8 @@ pub struct Vp8Config {
     pub cpu_used: i32,
     /// Longest gap between keyframes, in frames, when no client asks for one.
     pub keyframe_interval: u32,
-    /// Threads a frame is encoded on. It is also cut into as many parts as there are threads
-    /// (up to 8), which a decoder with several cores decodes side by side.
+    /// Threads a frame is encoded on (`SovEmu__Streaming__Video__Threads`). One by default:
+    /// see the module's docs. The frame is cut into four parts (`TOKEN_PARTITIONS`) however many.
     pub threads: u32,
     /// libvpx's screen-content mode (`VP8E_SET_SCREEN_CONTENT_MODE`), tuned for flat colour and
     /// sharp edges: 0 off, 1 on, 2 on with more aggressive rate control (it may drop frames).
@@ -48,23 +51,17 @@ impl Default for Vp8Config {
             fps: 60,
             cpu_used: -2,
             keyframe_interval: 600,
-            threads: 4,
+            threads: 1,
             screen_content: 0,
             sharpness: 0,
         }
     }
 }
 
-/// libvpx's token-partition setting for a thread count: the base-2 logarithm of how many parts
-/// a frame's coefficients are cut into (1, 2, 4 or 8), one per thread.
-fn token_partitions(threads: u32) -> i32 {
-    match threads {
-        0 | 1 => 0,
-        2 => 1,
-        3..=7 => 2,
-        _ => 3,
-    }
-}
+/// How many parts a frame's coefficients are cut into, as libvpx's token-partition setting
+/// takes it: the base-2 logarithm, so four. A decoder with several cores decodes them side by
+/// side, whatever the encoder's threads; they cost about 1% more bits than one part.
+const TOKEN_PARTITIONS: i32 = 2;
 
 fn vpx_error(op: &'static str, err: ffi::vpx_codec_err_t::Type) -> Error {
     // SAFETY: vpx_codec_err_to_string returns a static C string for any value.
@@ -193,10 +190,7 @@ impl Vp8Encoder {
             (ffi::vp8e_enc_control_id::VP8E_SET_CPUUSED, self.config.cpu_used),
             (ffi::vp8e_enc_control_id::VP8E_SET_NOISE_SENSITIVITY, 0),
             (ffi::vp8e_enc_control_id::VP8E_SET_STATIC_THRESHOLD, 1),
-            (
-                ffi::vp8e_enc_control_id::VP8E_SET_TOKEN_PARTITIONS,
-                token_partitions(self.config.threads),
-            ),
+            (ffi::vp8e_enc_control_id::VP8E_SET_TOKEN_PARTITIONS, TOKEN_PARTITIONS),
             // Keyframes may use at most 3x an average frame, so a refresh is not a burst.
             (ffi::vp8e_enc_control_id::VP8E_SET_MAX_INTRA_BITRATE_PCT, 300),
         ];
@@ -239,7 +233,19 @@ impl Vp8Encoder {
         width: u32,
         height: u32,
     ) -> Result<Option<EncodedFrame>, Error> {
-        self.encode_source(Source::Rgba(rgba), width, height)
+        self.encode_pixels(rgba, PixelLayout::Rgba8888, width, height)
+    }
+
+    /// Encodes one frame of packed pixels in `layout` (`width * height` pixels, no row padding),
+    /// converted straight from it. Returns `None` if rate control dropped the frame.
+    pub fn encode_pixels(
+        &mut self,
+        pixels: &[u8],
+        layout: PixelLayout,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<EncodedFrame>, Error> {
+        self.encode_source(Source::Packed(pixels, layout), width, height)
     }
 
     /// Encodes one frame already in I420 (packed planes, [`crate::yuv::i420_len`] bytes), as a
@@ -464,8 +470,9 @@ mod tests {
 
     #[test]
     fn an_i420_frame_encodes_as_its_rgba_does() {
-        // One thread: on several, libvpx's output is not the same from run to run.
-        let config = Vp8Config { threads: 1, ..Vp8Config::default() };
+        // One thread (the default): on several, libvpx's output is not the same run to run.
+        let config = Vp8Config::default();
+        assert_eq!(config.threads, 1);
         let (mut from_rgba, mut from_i420) = (Vp8Encoder::new(config), Vp8Encoder::new(config));
         for n in 0..3 {
             let rgba = gradient(255, 223, n);
@@ -506,7 +513,6 @@ mod tests {
 
     #[test]
     fn every_thread_count_makes_a_stream_that_decodes() {
-        assert_eq!([0, 1, 2, 3, 4, 8, 64].map(token_partitions), [0, 0, 1, 2, 2, 3, 3]);
         for threads in [0, 1, 2, 4, 8] {
             let mut enc = Vp8Encoder::new(Vp8Config { threads, ..Vp8Config::default() });
             let mut dec = Vp8Decoder::new().unwrap();

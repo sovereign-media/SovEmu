@@ -121,7 +121,7 @@ function Encoders({ test }: EncodersProps) {
                     {CODEC_NAMES[e.codec] ?? e.codec} <span className="text-slate-400">({e.encoder})</span>
                   </td>
                   <td className="py-2 pr-4 text-slate-300">
-                    {e.threads == null ? "The GPU" : `${e.threads} CPU threads`}
+                    {e.threads == null ? "The GPU" : `${e.threads} CPU thread${e.threads === 1 ? "" : "s"}`}
                   </td>
                   {sizes.map((size) => {
                     const t = e.timings.find((t) => `${t.width}×${t.height}` === size);
@@ -137,8 +137,12 @@ function Encoders({ test }: EncodersProps) {
                   })}
                   <td className="py-2">
                     {e.works ? (
-                      <span className="flex items-center gap-1.5 text-emerald-300">
-                        <CircleCheck aria-hidden className="size-4" /> Works
+                      <span className="flex flex-col gap-0.5">
+                        <span className="flex items-center gap-1.5 text-emerald-300">
+                          <CircleCheck aria-hidden className="size-4" /> Works
+                        </span>
+                        {/* Works, but ran out of time at its largest size: not sent at that size. */}
+                        {e.error && <span className="text-xs text-amber-200">{e.error}</span>}
                       </span>
                     ) : (
                       <span className="flex items-start gap-1.5 text-amber-200">

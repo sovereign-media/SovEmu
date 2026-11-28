@@ -125,6 +125,13 @@ struct EncodersArgs {
     /// The longest the whole test may take, in milliseconds.
     #[arg(long, default_value_t = 10_000)]
     budget_ms: u64,
+    /// VP8's speed, as sessions get it (`--video-cpu-used` of `session`).
+    #[arg(long, default_value_t = -2, allow_negative_numbers = true,
+          value_parser = clap::value_parser!(i32).range(-16..=16))]
+    video_cpu_used: i32,
+    /// VP8's threads, as sessions get them (`--video-threads` of `session`).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
+    video_threads: u32,
 }
 
 #[derive(Debug, clap::Args)]
@@ -355,6 +362,11 @@ struct SessionArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
+    /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
+    /// in fewer bits for half the CPU, slower only on the largest frames. H.264 has its own.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
+    video_threads: u32,
+
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
     #[arg(long)]
@@ -534,6 +546,11 @@ struct ServeArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
+    /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
+    /// in fewer bits for half the CPU, slower only on the largest frames. H.264 has its own.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
+    video_threads: u32,
+
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
     #[arg(long)]
@@ -620,13 +637,21 @@ fn main() -> ExitCode {
         .as_deref()
         .map(|id| tracing::info_span!("session", session.id = %id, system = cli.system.as_deref()));
     let _session = span.as_ref().map(tracing::Span::enter);
+    pacing::precise_timers();
     let result = match cli.command {
         Command::Session(args) => session::run(args),
         Command::Serve(args) => serve::run(args),
         Command::Headless(args) => headless::run(args),
         Command::Probe(args) => probe::run(args),
         Command::Gpu => gpu::run(),
-        Command::Encoders(args) => encoders::run(&args.gpu, args.budget_ms),
+        Command::Encoders(args) => {
+            let vp8 = sovemu_media::Vp8Config {
+                cpu_used: args.video_cpu_used,
+                threads: args.video_threads,
+                ..sovemu_media::Vp8Config::default()
+            };
+            encoders::run(&args.gpu, args.budget_ms, vp8)
+        }
         Command::ConnectionTest(args) => connection_test::run(args),
     };
     match result {
@@ -679,6 +704,30 @@ mod tests {
             assert_eq!(speed(&["--video-cpu-used", "-16"]).unwrap(), Some(-16));
             assert_eq!(speed(&["--video-cpu-used=8"]).unwrap(), Some(8));
             assert!(speed(&["--video-cpu-used=17"]).is_err());
+        }
+    }
+
+    #[test]
+    fn vp8_is_encoded_on_one_thread_unless_set() {
+        use clap::Args as _;
+        for args in [
+            SessionArgs::augment_args(clap::Command::new("w")),
+            ServeArgs::augment_args(clap::Command::new("w")),
+        ] {
+            let arg = args.get_arguments().find(|a| a.get_id() == "video_threads").unwrap();
+            let command = clap::Command::new("w").arg(arg.clone());
+            let threads = |given: &[&str]| {
+                let mut argv = vec!["w"];
+                argv.extend_from_slice(given);
+                command
+                    .clone()
+                    .try_get_matches_from(argv)
+                    .map(|m| m.get_one::<u32>("video_threads").copied())
+            };
+            assert_eq!(threads(&[]).unwrap(), Some(1));
+            assert_eq!(threads(&["--video-threads=4"]).unwrap(), Some(4));
+            assert!(threads(&["--video-threads=0"]).is_err());
+            assert!(threads(&["--video-threads=9"]).is_err());
         }
     }
 }

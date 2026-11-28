@@ -46,7 +46,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 - Frames are encoded at native resolution (e.g. 256×224). Clients scale up with nearest-neighbor or a shader.
 - The run loop must not assume one emulated frame per tick, so that fast-forward (run N frames, encode the last) and rewind (ring buffer of compressed state deltas) can be added later.
 - NAT traversal: each worker asks STUN servers (Cloudflare's and Google's free ones) for its socket's public address and offers it as a server-reflexive candidate beside its host one. It runs full ICE, not ICE-lite, so it sends its own connectivity checks: with the client's, they open both routers (hole punching), so most players away from home connect with nothing forwarded. Clients get the same STUN servers. For the rest (symmetric or carrier-grade NAT, blocked UDP) a TURN relay is built into the server (`SovEmu.Relay`, always on, on port 3478), the only TURN server SovEmu uses. Neither has a setting, so there is nothing to misconfigure. It mints each signed-in player's short-lived credentials itself and relays only to the server's own game sessions, over loopback.
-- IPv6: where the host has a global IPv6 address, each worker also binds an IPv6 socket on its session port, to that one address, and offers it as a second host candidate. A player with IPv6 then connects to it directly: there is no NAT on the way, so no STUN and no port forwarding (a router's IPv6 firewall opens for it the same way, from the worker's own checks). str0m answers a check only when its destination is one of its candidates, and the IPv4 socket binds every address, so its datagrams are tagged with the one advertised IPv4 address; the IPv6 socket's are tagged with its own. Replies leave by the socket of their destination's family. With both sockets, each is read on its own thread into one queue (`SovEmu.Worker/src/udp.rs`); with IPv4 alone the stream's thread reads it as before. The address is found the way the IPv4 one is (the OS's route to a documentation address), only beside a wildcard IPv4 bind, and `SovEmu__Streaming__AdvertiseAddressV6` sets it or turns it off. A container on a bridge network usually has no global IPv6 address, so it offers IPv4 alone. STUN and the relay stay IPv4 only.
+- IPv6: where the host has a global IPv6 address, each worker also binds an IPv6 socket on its session port, to that one address, and offers it as a second host candidate. A player with IPv6 then connects to it directly: there is no NAT on the way, so no STUN and no port forwarding (a router's IPv6 firewall opens for it the same way, from the worker's own checks). str0m answers a check only when its destination is one of its candidates, and the IPv4 socket binds every address, so its datagrams are tagged with the one advertised IPv4 address; the IPv6 socket's are tagged with its own. Replies leave by the socket of their destination's family. The stream's thread waits on both sockets at once with `ppoll` (`SovEmu.Worker/src/udp.rs`), whose timeout is a high-resolution timer: a socket's own read timeout is rounded up to the kernel's tick and woke every frame milliseconds late. The address is found the way the IPv4 one is (the OS's route to a documentation address), only beside a wildcard IPv4 bind, and `SovEmu__Streaming__AdvertiseAddressV6` sets it or turns it off. A container on a bridge network usually has no global IPv6 address, so it offers IPv4 alone. STUN and the relay stay IPv4 only.
 - Port forwarding without router setup (`SovEmu.PortMapping`, in the server, never a worker): at startup the server asks the home router to forward the session ports (UDP) and the relay's port (UDP and TCP) to its LAN address. It tries NAT-PMP (RFC 6886, asked of the default gateway) and UPnP IGD (an SSDP search, then SOAP) at once and prefers NAT-PMP when both answer; both are written in the crate over reqwest and roxmltree, which the server already links (`igd-next` would add HTTP/2 and two XML crates; `crab_nat` fixes NAT-PMP's port, so it can't be tested against a fake on loopback). Every URL a UPnP router hands out must be at the address that answered the search. Mappings are asked for two hours and renewed at half the lifetime the router grants (a router that only keeps permanent ones is refreshed every 30 minutes); when the router stops answering it is searched for again, and with none found, again every ten minutes. A session port may come back as another external port; the relay's must be the same, since players are told 3478. The server hands each worker its port's public address (`--public`), which the worker offers as a second server-reflexive candidate when STUN saw another (a symmetric NAT, or a port the router chose). A router whose own address is private (double NAT, carrier-grade NAT) is logged and its address never offered. On shutdown the mappings are removed, within five seconds. One setting, `SovEmu__Network__PortMapping` (on), since it changes another device.
 
 ### Repository layout
@@ -65,7 +65,7 @@ SovEmu/
     SovEmu.RetroHost/        safe frontend: load core, environment, run loop         [Phase 0]
     SovEmu.TestCore/         deterministic cdylib core for tests                     [Phase 0]
     SovEmu.Worker/           per-session binary (headless now, WebRTC later)         [Phase 0]
-    SovEmu.Media/            RGBA→I420, VP8 (libvpx), Opus, resampling               [Phase 1]
+    SovEmu.Media/            pixels→I420, VP8 (libvpx), Opus, resampling             [Phase 1]
     SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
   SovEmu.Web/                Vite + React + TanStack Router (Radix UI), static; served by Rust [Phase 1]
@@ -212,7 +212,11 @@ Saves belong to a user and live under `/sov-data/saves/<user id>/<system>/`.
   last frame. Slot 0 is the auto state, written whenever a session ends, so the player can
   continue later.
 
-Every write goes to a temporary file and is renamed into place. The server never reads or writes
+Every write goes to a temporary file, flushed to the disk (`fsync`), and is renamed into place, the
+rename flushed too, so a power cut leaves the old save or the new one, never an empty file. Writes
+happen on a thread of the worker's own, in the order asked, since one flush can take a quarter of a
+second on a slow disk: the stream's thread only copies what it takes from the core. A save state is
+answered once it is on the disk, and the session ends only once every write is. The server never reads or writes
 state data itself: it relays `save_state`/`load_state` to the session's worker, and only lists
 and deletes the files.
 
@@ -249,17 +253,21 @@ browser names no decoder and has no low-latency switch, every row says low laten
 **The startup encoder test.** Before it listens, the server runs `sovemu-worker encoders` once
 (`SovEmu.Sessions/src/encoders.rs`), as it runs `sovemu-worker gpu` for rendering: an encoder's
 presence is not proof that it works. The worker runs each encoder a session could use (libvpx
-VP8, H.264 on VA-API, on NVENC and on x264) exactly as a session would, threads included, on a
-moving picture at 256×224, 640×448 and 1280×720, and reports whether it worked and the time a
-frame took (colour conversion, any upload to the GPU, and the encode). The encoders run one
-after another so they do not slow each other, the whole test has 10 seconds, split evenly, and
-an encoder still running when its share is up counts as not working. No game can start before
+VP8, H.264 on VA-API, on NVENC and on x264) exactly as a session would, threads included (VP8's
+speed and threads are the server's settings), on a moving picture like a game's at that size: a
+2D game's flat tiles and sprites at 256×224 and at 640×448 (a 320×224 picture doubled, as the 2D
+systems are sent), a 3D scene at 1280×720. It reports whether each worked and the time a frame
+took (colour conversion, any upload to the GPU, and the encode). The encoders run one after
+another so they do not slow each other, and the whole test has 10 seconds, split evenly. An
+encoder still running when its share is up works at the sizes it finished and is too slow at the
+one it was on (`too_slow_at`); one that finished none does not work. No game can start before
 it has finished. The result is logged (`encoder test`) and shown on the admin's Streaming page.
 
 **Choosing a client's codec** (`SovEmu.Server/src/codec.rs`, `SovEmu__Streaming__Video__Codec=auto`). When a
 client offers, each codec the server has a working encoder for and the client lists a decoder
 for is priced in milliseconds a frame: the encoder test's time at the tested size nearest the
-game's picture, plus the decode time. The decode time is what that device measured in its last
+game's picture (never an encoder for a game nearer the size it was too slow at), plus the decode
+time. The decode time is what that device measured in its last
 session with the codec (`device_decode_times`: `SovEmu.Sessions` averages the client's
 once-a-second stats and tells the server every 20), and until there is one, a judgement from
 what the device declares (4 ms for a hardware decoder with a low-latency mode, a frame more

@@ -5,12 +5,13 @@
 //! cargo run --release -p sovemu-media --example encode_quality -- bench \
 //!   --captures ../test-results/encode-quality/captures --out ../test-results/encode-quality \
 //!   [--clips nes-nova,snes-castle] [--codecs vp8,x264] [--prescale 1,2] [--screen-content 0] \
-//!   [--kbps 800,1500,2500,5000] [--cpu-used 8] [--sharpness 0] [--timing-runs 2] \
+//!   [--kbps 800,1500,2500,5000] [--cpu-used 8] [--sharpness 0] [--threads 4] [--timing-runs 2] \
 //!   [--crop-frame 900] [--csv results.csv]
 //! ```
 //!
-//! `--cpu-used` and `--sharpness` are VP8's speed and loop-filter sharpness (`Vp8Config`), the
-//! session's own by default; each row ends with the pair it was encoded with.
+//! `--cpu-used`, `--sharpness` and `--threads` are VP8's speed, loop-filter sharpness and encoding
+//! threads (`Vp8Config`), the session's own by default; each row ends with the three it was
+//! encoded with.
 //!
 //! A clip is a folder of `frame_NNNNNN.png` (the core's own frames, from
 //! `scripts/encode-quality-captures.sh`). For every clip it scores the floors (no codec: RGBA →
@@ -134,6 +135,7 @@ struct Variant {
     screen_content: u8,
     cpu_used: i32,
     sharpness: u8,
+    threads: u32,
     kbps: u32,
 }
 
@@ -150,9 +152,13 @@ impl Variant {
         if self.codec == Codec::X264
             || (self.cpu_used == defaults.cpu_used && self.sharpness == defaults.sharpness)
         {
-            return base; // the names the first runs' crops have
+            if self.codec == Codec::X264 || self.threads == defaults.threads {
+                return base; // the names the first runs' crops have
+            }
+            return format!("{base}-t{}", self.threads);
         }
-        format!("{base}-cpu{}-sh{}", self.cpu_used, self.sharpness)
+        let named = format!("{base}-cpu{}-sh{}", self.cpu_used, self.sharpness);
+        if self.threads == defaults.threads { named } else { format!("{named}-t{}", self.threads) }
     }
 }
 
@@ -256,6 +262,7 @@ impl Encoder {
                     screen_content: v.screen_content,
                     cpu_used: v.cpu_used,
                     sharpness: v.sharpness,
+                    threads: v.threads,
                     ..Vp8Config::default()
                 }),
                 Vp8Decoder::new()?,
@@ -385,7 +392,7 @@ fn worst_1pct(scores: &[FrameScore], key: impl Fn(&FrameScore) -> f64, worst_hig
 const CSV_HEADER: &str = "clip,system,codec,prescale,screen_content,target_kbps,actual_kbps,\
 de_mean,de_over_2_3_pct,de_p99,psnr_y,psnr_cb,psnr_cr,ssim_y,worst1pct_de,enc_ms_mean,enc_ms_p95,\
 dec_ms_mean,dec_ms_p95,keyframe_bytes,dropped,first_keyframe_bytes,worst1pct_psnr_y,\
-worst1pct_ssim_y,frames,cpu_used,sharpness";
+worst1pct_ssim_y,frames,cpu_used,sharpness,threads";
 
 /// A CSV row's measured part, after `clip,system,codec,prescale,screen_content,target_kbps`.
 #[derive(Debug, Default)]
@@ -396,8 +403,8 @@ pub(crate) struct Row {
     pub(crate) keyframe_bytes: usize,
     pub(crate) first_keyframe_bytes: usize,
     pub(crate) dropped: usize,
-    /// VP8's `cpu_used` and sharpness; none for a floor, x264 or a client's frames.
-    pub(crate) vp8: Option<(i32, u8)>,
+    /// VP8's `cpu_used`, sharpness and threads; none for a floor, x264 or a client's frames.
+    pub(crate) vp8: Option<(i32, u8, u32)>,
 }
 
 pub(crate) fn csv_row(prefix: &str, scores: &[FrameScore], row: &Row) -> String {
@@ -423,7 +430,7 @@ pub(crate) fn csv_row(prefix: &str, scores: &[FrameScore], row: &Row) -> String 
         worst_1pct(scores, |s| s.psnr_y, false),
         worst_1pct(scores, |s| s.ssim_y, false),
         scores.len(),
-        row.vp8.map_or(",".to_owned(), |(cpu, sharp)| format!("{cpu},{sharp}")),
+        row.vp8.map_or(",,".to_owned(), |(cpu, sharp, threads)| format!("{cpu},{sharp},{threads}")),
     )
 }
 
@@ -458,6 +465,7 @@ fn bench(o: &Options) -> Result<()> {
     let defaults = Vp8Config::default();
     let speeds: Vec<i32> = o.list("cpu-used", &defaults.cpu_used.to_string())?;
     let sharpnesses: Vec<u8> = o.list("sharpness", &defaults.sharpness.to_string())?;
+    let thread_counts: Vec<u32> = o.list("threads", &defaults.threads.to_string())?;
     let rates: Vec<u32> = o.list("kbps", "800,1500,2500,5000")?;
     let timing_runs: usize = o.get("timing-runs").unwrap_or("2").parse()?;
     let crop_frame: usize = o.get("crop-frame").unwrap_or("900").parse()?;
@@ -500,15 +508,16 @@ fn bench(o: &Options) -> Result<()> {
                         continue; // x264 has no such mode
                     }
                     // x264 has neither setting: it runs once, at VP8's defaults' place.
-                    let vp8_settings: Vec<(i32, u8)> = if codec == Codec::X264 {
-                        vec![(defaults.cpu_used, defaults.sharpness)]
+                    let vp8_settings: Vec<(i32, u8, u32)> = if codec == Codec::X264 {
+                        vec![(defaults.cpu_used, defaults.sharpness, defaults.threads)]
                     } else {
                         speeds
                             .iter()
                             .flat_map(|&c| sharpnesses.iter().map(move |&s| (c, s)))
+                            .flat_map(|(c, s)| thread_counts.iter().map(move |&t| (c, s, t)))
                             .collect()
                     };
-                    for (cpu_used, sharpness) in vp8_settings {
+                    for (cpu_used, sharpness, threads) in vp8_settings {
                         for &kbps in &rates {
                             let v = Variant {
                                 codec,
@@ -516,6 +525,7 @@ fn bench(o: &Options) -> Result<()> {
                                 screen_content,
                                 cpu_used,
                                 sharpness,
+                                threads,
                                 kbps,
                             };
                             let t = Instant::now();
@@ -551,7 +561,8 @@ fn bench(o: &Options) -> Result<()> {
                                 keyframe_bytes: best.forced_keyframe,
                                 first_keyframe_bytes: best.first_keyframe,
                                 dropped: best.dropped,
-                                vp8: (codec == Codec::Vp8).then_some((cpu_used, sharpness)),
+                                vp8: (codec == Codec::Vp8)
+                                    .then_some((cpu_used, sharpness, threads)),
                             };
                             let prefix = format!(
                                 "{},{},{},{prescale},{screen_content},{kbps}",

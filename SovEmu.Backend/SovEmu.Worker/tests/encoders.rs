@@ -7,14 +7,30 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 fn run(budget_ms: u64) -> (Value, Duration) {
+    run_with(budget_ms, &[])
+}
+
+/// With more of the encoders command's arguments.
+fn run_with(budget_ms: u64, extra: &[&str]) -> (Value, Duration) {
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_sovemu-worker"))
         .args(["encoders", "--gpu", "auto", "--budget-ms", &budget_ms.to_string()])
+        .args(extra)
         .output()
         .expect("run sovemu-worker");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let report = serde_json::from_slice(&output.stdout).expect("a JSON report, alone on stdout");
     (report, started.elapsed())
+}
+
+/// VP8 is timed as the server's settings run it, not at the encoder's own defaults.
+#[test]
+fn vp8_is_timed_with_the_sessions_speed_and_threads() {
+    let (report, _) = run_with(4_000, &["--video-cpu-used=-4", "--video-threads=3"]);
+    let vp8 = encoder(&report, "libvpx");
+    // Whether it fits this short budget is not the point: what it ran with, and that it ran.
+    assert_eq!(vp8["threads"], 3, "{report}");
+    assert!(!vp8["timings"].as_array().unwrap().is_empty(), "{report}");
 }
 
 fn encoder<'a>(report: &'a Value, name: &str) -> &'a Value {
@@ -31,25 +47,32 @@ fn every_encoder_is_run_as_a_session_runs_it_and_timed() {
     let (report, _) = run(10_000);
     assert!(report["took_ms"].as_u64().unwrap() <= 10_000, "{report}");
 
-    // The software encoders are in every build: VP8 on libvpx's four threads, H.264 on x264's.
-    for (name, codec) in [("libvpx", "vp8"), ("x264", "h264")] {
+    // The software encoders are in every build: VP8 on one thread (the session's default),
+    // H.264 on x264's four.
+    for (name, codec, threads) in [("libvpx", "vp8", 1), ("x264", "h264", 4)] {
         let e = encoder(&report, name);
         assert_eq!(
             (&e["codec"], &e["hardware"], &e["threads"]),
-            (&codec.into(), &false.into(), &4.into())
+            (&codec.into(), &false.into(), &threads.into())
         );
-        // A busy machine may not finish every size in its share; what it finished is timed.
+        // A busy machine may not finish every size in its share: it works at the sizes it
+        // finished, smallest first, and names the one it ran out of time at.
         if e["works"] == true {
             let sizes: Vec<_> = e["timings"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|t| (t["width"].as_u64(), t["height"].as_u64()))
+                .map(|t| (t["width"].as_u64().unwrap(), t["height"].as_u64().unwrap()))
                 .collect();
-            assert_eq!(
-                sizes,
-                [(Some(256), Some(224)), (Some(640), Some(448)), (Some(1280), Some(720))]
-            );
+            let all = [(256, 224), (640, 448), (1280, 720)];
+            assert!(!sizes.is_empty() && all.starts_with(&sizes), "{e}");
+            match all.get(sizes.len()) {
+                None => assert!(e["too_slow_at"].is_null() && e["error"].is_null(), "{e}"),
+                Some(&(w, h)) => {
+                    assert_eq!(e["too_slow_at"], serde_json::json!([w, h]), "{e}");
+                    assert!(e["error"].as_str().unwrap().starts_with("too slow at"), "{e}");
+                }
+            }
             for t in e["timings"].as_array().unwrap() {
                 assert_eq!(t["frames"], 60);
                 let (mean, p95) = (t["mean_ms"].as_f64().unwrap(), t["p95_ms"].as_f64().unwrap());
@@ -61,7 +84,8 @@ fn every_encoder_is_run_as_a_session_runs_it_and_timed() {
     }
     // A GPU's encoder is tried where there may be one, and either works or says why not.
     for e in report["encoders"].as_array().unwrap() {
-        assert_eq!(e["works"] == true, e["error"].is_null(), "{e}");
+        // An error says why it does not work, or which size a working one was too slow at.
+        assert_eq!(e["works"] == true, e["error"].is_null() || !e["too_slow_at"].is_null(), "{e}");
         if e["hardware"] == true {
             assert!(e["threads"].is_null(), "{e}");
         }
