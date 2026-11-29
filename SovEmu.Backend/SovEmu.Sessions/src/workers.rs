@@ -70,8 +70,6 @@ pub struct WorkerConfig {
     pub video_screen_content: u8,
     /// `--video-cpu-used` (`SovEmu__Streaming__Video__CpuUsed`): VP8's speed, -16 to 16.
     pub video_cpu_used: i32,
-    /// `--video-threads` (`SovEmu__Streaming__Video__Threads`): VP8's encoding threads, 1 to 8.
-    pub video_threads: u32,
     /// Testing only: `--replay-frames` (`SovEmu__Streaming__Debug__ReplayFrames`).
     pub replay_frames: Option<PathBuf>,
     /// How long a worker may take to load its core and game. Generous by default: a disc image
@@ -213,6 +211,9 @@ pub struct Launch {
     /// Times the picture is scaled up before it is encoded, 1 or 2 (`--video-prescale`: the
     /// system's `SovEmu__Systems__<id>__Prescale`, as the server resolved it).
     pub prescale: u32,
+    /// Threads a VP8 frame is encoded on, 1 to 8 (`--video-threads`: the system's
+    /// `SovEmu__Systems__<id>__VideoThreads`, as the server resolved it).
+    pub video_threads: u32,
     /// What its worker may use (the system's `SovEmu__Systems__<id>__Limits__*`, as the server
     /// resolved them).
     pub limits: Limits,
@@ -841,6 +842,7 @@ impl Workers {
             options = launch.variables.len(),
             run_ahead = launch.run_ahead,
             prescale = launch.prescale,
+            video_threads = launch.video_threads,
             memory_limit_mb = launch.limits.memory_mb,
             udp.port = port,
             "session starting"
@@ -871,7 +873,7 @@ impl Workers {
             .arg("--video-screen-content")
             .arg(self.config.video_screen_content.to_string())
             .arg(format!("--video-cpu-used={}", self.config.video_cpu_used))
-            .arg(format!("--video-threads={}", self.config.video_threads))
+            .arg(format!("--video-threads={}", launch.video_threads))
             .arg("--core")
             .arg(&launch.core)
             .arg("--rom")
@@ -1353,7 +1355,6 @@ done
             video_encoder: "software".into(),
             video_screen_content: 0,
             video_cpu_used: -2,
-            video_threads: 1,
             replay_frames: None,
             start_timeout: Duration::from_secs(10),
             stop_timeout,
@@ -1393,6 +1394,7 @@ done
             variables: Vec::new(),
             run_ahead: 0,
             prescale: 1,
+            video_threads: 1,
             limits: Limits::default(),
             after_exit: None,
             start_id: None,

@@ -119,7 +119,8 @@ impl EncoderTest {
 }
 
 /// How sessions encode VP8, for the test to time the same: `SovEmu__Streaming__Video__CpuUsed`
-/// and `SovEmu__Streaming__Video__Threads`.
+/// and `SovEmu__Streaming__Video__Threads` (one when unset, as a 2D game is encoded: the test's
+/// sizes are a 2D game's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vp8Settings {
     pub cpu_used: i32,

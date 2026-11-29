@@ -56,6 +56,8 @@ pub struct SystemSpec {
     pub run_ahead: Option<u32>,
     /// How many times its games' pictures are scaled up before they are encoded (1 or 2).
     pub prescale: Option<u32>,
+    /// Threads a VP8 frame of its games is encoded on (1 to 8).
+    pub video_threads: Option<u32>,
     /// What its sessions' workers may use.
     pub limits: LimitsSpec,
 }
@@ -170,11 +172,15 @@ pub(crate) fn systems(vars: &[(String, String)]) -> Result<BTreeMap<String, Syst
                     }
                     "RUNAHEAD" => spec.run_ahead = Some(parse_run_ahead(&var, &id, &value)?),
                     "PRESCALE" => spec.prescale = Some(parse_prescale(&var, &value)?),
+                    "VIDEOTHREADS" => {
+                        let var = format!("SovEmu__Systems__{id}__VideoThreads");
+                        spec.video_threads = Some(parse_video_threads(&var, &value)?)
+                    }
                     limit if limit.starts_with("LIMITS") => {
                         parse_limit(&id, &limit["LIMITS".len()..], &value, &mut spec.limits)?
                     }
                     other => bail!(
-                        "{var}: unknown setting {other:?} (Core, Enabled, Decoration, RunAhead, Prescale, Limits__<limit> or Options__<name>)"
+                        "{var}: unknown setting {other:?} (Core, Enabled, Decoration, RunAhead, Prescale, VideoThreads, Limits__<limit> or Options__<name>)"
                     ),
                 }
             }
@@ -239,6 +245,14 @@ fn parse_prescale(var: &str, value: &str) -> Result<u32> {
         "1" => Ok(1),
         "2" => Ok(2),
         other => bail!("{var}: 1 (off) or 2, got {other:?}"),
+    }
+}
+
+/// VP8's encoding threads: 1 to 8, as `SovEmu__Streaming__Video__Threads` takes.
+fn parse_video_threads(var: &str, value: &str) -> Result<u32> {
+    match value.trim().parse() {
+        Ok(threads @ 1..=8) => Ok(threads),
+        _ => bail!("{var}: a number of threads, 1 to 8, got {value:?}"),
     }
 }
 
@@ -432,6 +446,21 @@ mod tests {
             systems(&vars(&[("SovEmu__Systems__nes__COLOUR", "red")])).is_err(),
             "unknown setting"
         );
+    }
+
+    #[test]
+    fn video_threads_are_1_to_8() {
+        let s = systems(&vars(&[
+            ("SovEmu__Systems__ps2__VideoThreads", "6"),
+            ("SovEmu__Systems__SNES__VIDEO_THREADS", " 2 "),
+        ]))
+        .unwrap();
+        assert_eq!(s["ps2"].video_threads, Some(6));
+        assert_eq!(s["snes"].video_threads, Some(2), "any letter case");
+        for bad in ["0", "9", "four", ""] {
+            let err = systems(&vars(&[("SovEmu__Systems__ps2__VideoThreads", bad)])).unwrap_err();
+            assert!(format!("{err:#}").contains("SovEmu__Systems__ps2__VideoThreads"), "{bad:?}");
+        }
     }
 
     #[test]

@@ -358,14 +358,15 @@ pub struct Config {
           allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-16..=16))]
     pub video_cpu_used: i32,
 
-    /// Threads a VP8 frame is encoded on, 1 to 8. One sends the same picture or a better one in
-    /// up to a quarter fewer bits for half the CPU: more only wait on each other at console
-    /// sizes, and are faster only on the largest frames (a Mega Drive's 640×448 at 2×: about 4 ms
-    /// a frame on four, 6.5–7 on one) (`docs/research/encode-threads-2026-11.md`). H.264 has its
-    /// own.
-    #[arg(long, env = "SovEmu__Streaming__Video__Threads", default_value_t = 1,
+    /// Threads a VP8 frame is encoded on, 1 to 8. On a 2D game one sends the same picture or a
+    /// better one in up to a quarter fewer bits for half the CPU: more only wait on each other at
+    /// console sizes (`docs/research/encode-threads-2026-11.md`). A 3D game's busy picture needs
+    /// more. Unset, each system has SovEmu's choice (`System::default_video_threads`: 1 for the
+    /// 2D systems, 4 for the 3D ones); per system, `SovEmu__Systems__<id>__VideoThreads` wins over
+    /// both. H.264 has its own.
+    #[arg(long, env = "SovEmu__Streaming__Video__Threads",
           value_parser = clap::value_parser!(u32).range(1..=8))]
-    pub video_threads: u32,
+    pub video_threads: Option<u32>,
 
     /// Opus audio bitrate for game streams, kbit/s.
     #[arg(long, env = "SovEmu__Streaming__Audio__Kbps", default_value_t = 128)]
@@ -754,6 +755,16 @@ impl Config {
             .and_then(|s| s.prescale)
             .or(self.video_prescale)
             .unwrap_or_else(|| system.default_prescale())
+    }
+
+    /// Threads a VP8 frame of a system's games is encoded on: the system's own setting, else the
+    /// streaming one, else SovEmu's choice for the system.
+    pub fn video_threads_for(&self, system: &sovemu_library::systems::System) -> u32 {
+        self.systems
+            .get(system.id)
+            .and_then(|s| s.video_threads)
+            .or(self.video_threads)
+            .unwrap_or_else(|| system.default_video_threads())
     }
 
     /// What a system's session workers may use: each limit the system's own setting, else the
@@ -1215,8 +1226,12 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let gpu = gpu::detect(&worker_bin, &config.gpu, &workers::worker_env()).await;
     tracing::info!(summary = %gpu.summary(), "GPU probe");
     // Every video encoder, run and timed before the server listens: no game starts without it.
-    let vp8 =
-        encoders::Vp8Settings { cpu_used: config.video_cpu_used, threads: config.video_threads };
+    // Timed at what a 2D game is encoded with (its sizes are the test's), unless a setting
+    // names the threads for every system.
+    let vp8 = encoders::Vp8Settings {
+        cpu_used: config.video_cpu_used,
+        threads: config.video_threads.unwrap_or(1),
+    };
     let encoders = encoders::test(&worker_bin, &gpu.worker_arg, vp8, &workers::worker_env()).await;
     tracing::info!(
         took_ms = encoders.took_ms,
@@ -1257,7 +1272,6 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_encoder: config.video_encoder.clone(),
         video_screen_content: config.video_screen_content,
         video_cpu_used: config.video_cpu_used,
-        video_threads: config.video_threads,
         replay_frames: config.debug_replay_frames.clone(),
         start_timeout: std::time::Duration::from_secs(config.worker_start_timeout),
         stop_timeout: std::time::Duration::from_secs(config.worker_stop_timeout),
@@ -1841,13 +1855,27 @@ mod tests {
     }
 
     #[test]
-    fn vp8_is_encoded_on_one_thread_unless_set() {
-        assert_eq!(Config::parse_from(["sovemu-server"]).video_threads, 1);
+    fn vp8_threads_are_the_system_s_then_the_streaming_setting_then_sovemu_s_choice() {
+        use sovemu_library::systems::by_id;
+        let (snes, ps2) = (by_id("snes").unwrap(), by_id("ps2").unwrap());
+        let mut config = Config::parse_from(["sovemu-server"]);
+        assert_eq!(
+            [snes, ps2].map(|s| config.video_threads_for(s)),
+            [1, 4],
+            "SovEmu's choice: one for 2D, four for 3D"
+        );
+        config.video_threads = Some(2);
+        assert_eq!([snes, ps2].map(|s| config.video_threads_for(s)), [2, 2], "every system's");
+        config.systems.insert(
+            "ps2".into(),
+            structured::SystemSpec { video_threads: Some(6), ..Default::default() },
+        );
+        assert_eq!(config.video_threads_for(ps2), 6, "a system's own setting wins");
         let threads = |given: &str| {
             Config::try_parse_from(["sovemu-server", "--video-threads", given])
                 .map(|c| c.video_threads)
         };
-        assert_eq!(threads("4").unwrap(), 4);
+        assert_eq!(threads("4").unwrap(), Some(4));
         assert!(threads("0").is_err());
         assert!(threads("9").is_err());
     }
