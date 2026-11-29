@@ -9,9 +9,10 @@
 #   scripts/fetch-web.sh bleeding     # the rolling build of SovEmu.Web's main
 #   scripts/fetch-web.sh v0.2.0       # any release by its tag
 #
-# A bleeding build of the image (CI's merge queue, main, a manual run) takes `bleeding`; a release
-# takes the pin. The pin is release metadata: it never needs moving to try a web change, only
-# before a server release (scripts/pin.sh).
+# A bleeding build of the image (CI's merge queue, main, a manual run) takes `bleeding`; a server
+# release (a `v*` tag) takes the pin, and CI refuses one that pins `bleeding`. The pin is release
+# metadata: it never needs moving to try a web change, only before a server release
+# (scripts/pin-web.sh moves it).
 #
 # Its last line is `release=<what it fetched>`: the tag, or `bleeding@<commit>` for bleeding, which
 # CI passes to the image (the label and build.json). The repository is public: no token is needed,
