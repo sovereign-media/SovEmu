@@ -3,8 +3,9 @@
 //! written into the built-in artwork folder's `music/` ([`write_builtin`]: the image's
 //! `/opt/sovemu/artwork/music`) and served from there; the admin's own, in
 //! `<data>/artwork/music`, are played as well, and one with a built-in track's name replaces it.
-//! Clients get the list from `menuMusic`, each track a signed `/media/music/<id>` URL, served with
-//! range requests (the apps' players stream them).
+//! Clients get the list from `menuMusic`, the playlist: each track's file name, title, artist and
+//! a signed `/media/music/<id>` URL, served with range requests (the apps' players stream them).
+//! A file named `Song Title(Artist).mp3` gives its title and artist ([`title_and_artist`]).
 
 use std::path::{Path, PathBuf};
 
@@ -19,10 +20,14 @@ const EXTENSIONS: &[&str] = &["mp3", "m4a"];
 /// A track the menus play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Track {
-    /// Its name in URLs: the file's name without its extension.
+    /// Its name in URLs: the file's name without its extension, made URL-safe ([`slug`]).
     pub(crate) id: String,
-    /// As shown: "Title theme" from `title-theme.mp3`.
-    pub(crate) name: String,
+    /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
+    pub(crate) filename: String,
+    /// From the file's name: "Green Hill Zone"; "Title theme" from `title-theme.mp3`.
+    pub(crate) title: String,
+    /// From the file's name, when it has one in brackets: "Masato Nakamura".
+    pub(crate) artist: Option<String>,
     pub(crate) path: PathBuf,
     /// One SovEmu ships, rather than the admin's own.
     pub(crate) builtin: bool,
@@ -31,22 +36,10 @@ pub(crate) struct Track {
 /// The tracks there are: the built-in folder's, then the data folder's (one of the same id
 /// replaces the built-in one, in its place).
 pub(crate) fn load(builtin: &ArtworkDir, data: &ArtworkDir) -> Vec<Track> {
-    let mut tracks: Vec<Track> = list(&builtin.music())
-        .into_iter()
-        .map(|(id, path)| Track {
-            name: crate::appearance::display_name(&id),
-            id,
-            path,
-            builtin: true,
-        })
-        .collect();
+    let mut tracks: Vec<Track> =
+        list(&builtin.music()).into_iter().map(|(id, path)| track(id, path, true)).collect();
     for (id, path) in list(&data.music()) {
-        let track = Track {
-            name: crate::appearance::display_name(&id),
-            id: id.clone(),
-            path,
-            builtin: false,
-        };
+        let track = track(id.clone(), path, false);
         match tracks.iter_mut().find(|t| t.id == id) {
             Some(existing) => *existing = track,
             None => tracks.push(track),
@@ -55,8 +48,49 @@ pub(crate) fn load(builtin: &ArtworkDir, data: &ArtworkDir) -> Vec<Track> {
     tracks
 }
 
-/// The tracks in `dir` with a plain name and a format clients play, by id. One id twice (an MP3
-/// and an M4A): the first in order.
+fn track(id: String, path: PathBuf, builtin: bool) -> Track {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let (title, artist) = title_and_artist(&stem);
+    let filename = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Track { id, filename, title, artist, path, builtin }
+}
+
+/// A track's title and artist from its file's name (without the extension). `Song_Title(Artist)`
+/// gives "Song Title" by "Artist", underscores read as spaces; any other name is the title alone,
+/// as a background's is ("title-theme" → "Title theme").
+pub(crate) fn title_and_artist(stem: &str) -> (String, Option<String>) {
+    let words = |s: &str| s.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(open) = stem.strip_suffix(')').and_then(|s| s.rfind('(')) {
+        let (title, artist) = (words(&stem[..open]), words(&stem[open + 1..stem.len() - 1]));
+        if !title.is_empty() && !artist.is_empty() {
+            return (title, Some(artist));
+        }
+    }
+    (crate::appearance::display_name(stem), None)
+}
+
+/// A file's name made into a URL-safe id: lower case, each run of anything but ASCII letters and
+/// digits one `-`. `Green Hill Zone(Masato Nakamura)` → `green-hill-zone-masato-nakamura`. A
+/// name with none (`緑の丘`) gets `track-` and a hash of the name, the same at every scan.
+fn slug(stem: &str) -> String {
+    let lower = stem.to_lowercase();
+    let words: Vec<&str> =
+        lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let mut id = words.join("-");
+    id.truncate(64);
+    let id = id.trim_end_matches('-').to_owned();
+    if !id.is_empty() {
+        return id;
+    }
+    // FNV-1a: stable across runs and builds, unlike std's hasher.
+    let hash = stem
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("track-{hash:016x}")
+}
+
+/// The tracks in `dir` in a format clients play, by id ([`slug`]). One id twice (an MP3 and an
+/// M4A, or two names that make the same id): the first in order.
 fn list(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
@@ -70,7 +104,7 @@ fn list(dir: &Path) -> Vec<(String, PathBuf)> {
                     .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
         })
         .filter_map(|p| {
-            let id = p.file_stem()?.to_str()?.to_owned();
+            let id = slug(p.file_stem()?.to_str()?);
             crate::appearance::plain_id(&id).then_some((id, p))
         })
         .collect();
@@ -127,23 +161,57 @@ mod tests {
         std::fs::create_dir_all(data.music()).unwrap();
         std::fs::write(data.music().join("title-theme.m4a"), b"m4a").unwrap();
         std::fs::write(data.music().join("notes.txt"), b"not a track").unwrap();
-        std::fs::write(data.music().join("bad name!.mp3"), b"not a plain name").unwrap();
+        std::fs::write(data.music().join("Green_Hill Zone(Masato Nakamura).mp3"), b"mp3").unwrap();
+        std::fs::write(data.music().join("notes.mp3.txt"), b"not a track either").unwrap();
         // Ogg plays on Android and in some browsers, not on iOS: every client must play it.
         std::fs::write(data.music().join("loop.ogg"), b"ogg").unwrap();
 
         let tracks = load(&builtin, &data);
         let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["007", "title-theme"]);
+        assert_eq!(ids, ["007", "green-hill-zone-masato-nakamura", "title-theme"]);
         assert!(tracks[0].builtin && !tracks[1].builtin);
-        assert_eq!(tracks[1].name, "Title theme");
+        assert_eq!(tracks[1].filename, "Green_Hill Zone(Masato Nakamura).mp3");
+        assert_eq!(
+            (tracks[1].title.as_str(), tracks[1].artist.as_deref()),
+            ("Green Hill Zone", Some("Masato Nakamura"))
+        );
+        assert_eq!((tracks[2].title.as_str(), tracks[2].artist.as_deref()), ("Title theme", None));
 
         std::fs::write(data.music().join("007.mp3"), b"the admin's own").unwrap();
         let tracks = load(&builtin, &data);
-        assert_eq!(tracks.len(), 2, "replaced, not added");
+        assert_eq!(tracks.len(), 3, "replaced, not added");
         assert!(!tracks[0].builtin && tracks[0].path.starts_with(data.root()), "in its place");
         for d in [builtin.root(), data.root()] {
             std::fs::remove_dir_all(d).ok();
         }
+    }
+
+    #[test]
+    fn a_files_name_gives_its_title_and_artist() {
+        let read = |stem| title_and_artist(stem);
+        assert_eq!(read("Song_Title(Artist)"), ("Song Title".into(), Some("Artist".into())));
+        assert_eq!(
+            read("Into the Wild (Ann  Lee)"),
+            ("Into the Wild".into(), Some("Ann Lee".into()))
+        );
+        // The last brackets are the artist's.
+        let nested = read("Wily Stage (Part 1)(Takashi Tateishi)");
+        assert_eq!(nested, ("Wily Stage (Part 1)".into(), Some("Takashi Tateishi".into())));
+        assert_eq!(read("A (B)"), ("A".into(), Some("B".into())));
+        // Half the format: no artist, and the name as a background's would be.
+        assert_eq!(read("(Artist)"), ("(Artist)".into(), None));
+        assert_eq!(read("Title()"), ("Title()".into(), None));
+        assert_eq!(read("title-theme"), ("Title theme".into(), None));
+    }
+
+    #[test]
+    fn ids_are_url_safe() {
+        assert_eq!(slug("Green Hill Zone(Masato Nakamura)"), "green-hill-zone-masato-nakamura");
+        assert_eq!(slug("007"), "007");
+        assert_eq!(slug("Café"), "caf");
+        assert_eq!(slug("緑の丘"), slug("緑の丘"), "the same at every scan");
+        assert!(slug("緑の丘").starts_with("track-") && slug("緑の丘") != slug("青い海"));
+        assert!(slug(&"long ".repeat(20)).len() <= 64);
     }
 
     #[test]

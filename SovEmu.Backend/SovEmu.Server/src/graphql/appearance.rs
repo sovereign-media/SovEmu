@@ -34,10 +34,15 @@ impl Background {
 /// A track the menus play: the built-in ones, and the admin's own from `<data>/artwork/music`.
 #[derive(SimpleObject)]
 pub(super) struct MusicTrack {
-    /// Its file's name without the extension: `007`, `title-theme`.
+    /// Its id in URLs, from its file's name: `007`, `green-hill-zone-masato-nakamura`.
     pub(super) id: String,
-    /// As shown: "Title theme".
-    pub(super) name: String,
+    /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
+    pub(super) filename: String,
+    /// From the file's name: "Green Hill Zone" from `Green Hill Zone(Masato Nakamura).mp3`,
+    /// underscores read as spaces; "Title theme" from `title-theme.mp3`.
+    pub(super) title: String,
+    /// From the file's name, in brackets at its end: "Masato Nakamura". Null without one.
+    pub(super) artist: Option<String>,
     /// The track (MP3 or M4A): a URL signed for this user, served with range requests.
     pub(super) url: String,
     /// One SovEmu ships, rather than the admin's own.
@@ -71,8 +76,8 @@ impl AppearanceQuery {
         Ok(image.map(|i| Background::of(ctx, &user, &i)))
     }
 
-    /// The music clients play in their menus, shuffled; empty for none. A client plays these
-    /// rather than any of its own.
+    /// The music clients play in their menus, shuffled: the playlist, each track's file, title
+    /// and artist; empty for none. A client plays these rather than any of its own.
     async fn menu_music(&self, ctx: &Context<'_>) -> Result<Vec<MusicTrack>> {
         let user = user(ctx).await?;
         let assets = &state(ctx).assets;
@@ -82,7 +87,9 @@ impl AppearanceQuery {
             .iter()
             .map(|t| MusicTrack {
                 id: t.id.clone(),
-                name: t.name.clone(),
+                filename: t.filename.clone(),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
                 url: assets.sign(user.id, &format!("/media/music/{}", t.id)),
                 builtin: t.builtin,
             })

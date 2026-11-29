@@ -73,8 +73,10 @@ have the same layout: a file in `/sov-data/artwork` replaces the built-in one at
 ```
 
 Every client plays the server's menu music (`menuMusic`, signed `/media/music/<id>` URLs), so none
-ships its own: the built-in track, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, offered
-by file name and found again at each library scan. One named like the built-in track replaces it.
+ships its own: the built-in track, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, found
+again at each library scan. One named like the built-in track replaces it. `menuMusic` is the
+playlist: each track's file name, URL, title and artist, read from a name like
+`Song_Title(Artist).mp3` (underscores read as spaces; a name without the brackets is a title alone).
 
 An image that finds no database in `/sov-data` but one in `/data` (where data lived before)
 refuses to start, so a volume still mounted at the old place never looks like an empty server.

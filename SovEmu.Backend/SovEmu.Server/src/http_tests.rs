@@ -2754,7 +2754,7 @@ async fn backgrounds_and_system_photos_are_served_and_the_admin_chooses() {
 async fn menu_music_is_served_signed_and_streams_by_range() {
     let mut h = Harness::new("music", false).await;
     h.sign_up_admin().await;
-    let music = "{ menuMusic { id name url builtin } }";
+    let music = "{ menuMusic { id filename title artist url builtin } }";
 
     // None until the built-in artwork folder holds one (the harness's starts empty).
     assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
@@ -2794,13 +2794,30 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
 
     // The admin's own, found by the next scan, after the built-in one; a viewer gets them too.
     std::fs::create_dir_all(h.dir.join("artwork/music")).unwrap();
-    std::fs::write(h.dir.join("artwork/music/title-theme.m4a"), b"not really aac").unwrap();
+    std::fs::write(h.dir.join("artwork/music/Title_Theme(Ann Lee).m4a"), b"not really aac")
+        .unwrap();
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     h.switch_to_new_viewer("kid").await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
-    let names: Vec<&str> =
-        tracks.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["007", "Title theme"]);
+    // The playlist: each file, and its title and artist from its name.
+    let playlist: Vec<_> = tracks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].clone(), t["filename"].clone(), t["title"].clone(), t["artist"].clone()))
+        .collect();
+    assert_eq!(
+        playlist,
+        [
+            (json!("007"), json!("007.mp3"), json!("007"), json!(null)),
+            (
+                json!("title-theme-ann-lee"),
+                json!("Title_Theme(Ann Lee).m4a"),
+                json!("Title Theme"),
+                json!("Ann Lee")
+            ),
+        ]
+    );
     let (status, body, _) = h.get_raw(tracks[1]["url"].as_str().unwrap()).await;
     assert_eq!((status, body.as_slice()), (StatusCode::OK, b"not really aac".as_slice()));
     assert_eq!(h.get_raw("/media/music/nope").await.0, StatusCode::UNAUTHORIZED);
