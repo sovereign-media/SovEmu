@@ -2762,12 +2762,12 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
     crate::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
-    assert_eq!(tracks.as_array().unwrap().len(), 4);
+    assert_eq!(tracks.as_array().unwrap().len(), 6);
     assert_eq!(
-        (tracks[0]["id"].clone(), tracks[0]["builtin"].clone()),
+        (tracks[2]["id"].clone(), tracks[2]["builtin"].clone()),
         (json!("guitar-skanks-sovemu"), json!(true))
     );
-    let url = tracks[0]["url"].as_str().unwrap().to_owned();
+    let url = tracks[2]["url"].as_str().unwrap().to_owned();
     assert!(
         url.starts_with("/media/music/guitar-skanks-sovemu?") && url.contains("Sov-Signature=")
     );
@@ -2806,7 +2806,7 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
         .as_array()
         .unwrap()
         .iter()
-        .skip(3)
+        .skip(5)
         .map(|t| (t["id"].clone(), t["filename"].clone(), t["title"].clone(), t["artist"].clone()))
         .collect();
     assert_eq!(
@@ -2826,7 +2826,7 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
             ),
         ]
     );
-    let (status, body, _) = h.get_raw(tracks[4]["url"].as_str().unwrap()).await;
+    let (status, body, _) = h.get_raw(tracks[6]["url"].as_str().unwrap()).await;
     assert_eq!((status, body.as_slice()), (StatusCode::OK, b"not really aac".as_slice()));
     assert_eq!(h.get_raw("/media/music/nope").await.0, StatusCode::UNAUTHORIZED);
 }
