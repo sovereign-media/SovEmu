@@ -2758,23 +2758,25 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
 
     // None until the built-in artwork folder holds one (the harness's starts empty).
     assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
-    // The built-in track, from the built-in artwork folder, as the image writes it.
+    // The built-in tracks, from the built-in artwork folder, as the image writes them.
     crate::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
-    assert_eq!(tracks.as_array().unwrap().len(), 1);
+    assert_eq!(tracks.as_array().unwrap().len(), 4);
     assert_eq!(
         (tracks[0]["id"].clone(), tracks[0]["builtin"].clone()),
-        (json!("007"), json!(true))
+        (json!("guitar-skanks-sovemu"), json!(true))
     );
     let url = tracks[0]["url"].as_str().unwrap().to_owned();
-    assert!(url.starts_with("/media/music/007?") && url.contains("Sov-Signature="));
+    assert!(
+        url.starts_with("/media/music/guitar-skanks-sovemu?") && url.contains("Sov-Signature=")
+    );
     let (status, body, headers) = h.get_raw(&url).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "audio/mpeg");
     assert!(body.len() > 1_000_000, "the whole track");
     assert_eq!(
-        h.call("GET", "/media/music/007", None).await.0,
+        h.call("GET", "/media/music/guitar-skanks-sovemu", None).await.0,
         StatusCode::UNAUTHORIZED,
         "unsigned"
     );
@@ -2804,12 +2806,18 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
         .as_array()
         .unwrap()
         .iter()
+        .skip(3)
         .map(|t| (t["id"].clone(), t["filename"].clone(), t["title"].clone(), t["artist"].clone()))
         .collect();
     assert_eq!(
         playlist,
         [
-            (json!("007"), json!("007.mp3"), json!("007"), json!(null)),
+            (
+                json!("shadowed-minor-mode-softer-lead-sovemu"),
+                json!("Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3"),
+                json!("Shadowed Minor Mode — Softer Lead"),
+                json!("SovEmu")
+            ),
             (
                 json!("title-theme-ann-lee"),
                 json!("Title_Theme(Ann Lee).m4a"),
@@ -2818,7 +2826,7 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
             ),
         ]
     );
-    let (status, body, _) = h.get_raw(tracks[1]["url"].as_str().unwrap()).await;
+    let (status, body, _) = h.get_raw(tracks[4]["url"].as_str().unwrap()).await;
     assert_eq!((status, body.as_slice()), (StatusCode::OK, b"not really aac".as_slice()));
     assert_eq!(h.get_raw("/media/music/nope").await.0, StatusCode::UNAUTHORIZED);
 }

@@ -64,6 +64,12 @@ The menus' music, played by every client (`src/music.rs`): MP3s, written into th
 artwork folder's `music/` and served as signed `/media/music/<id>` URLs. A new track is a file
 here, an entry in `BUILTIN_TRACKS` and a row below.
 
-| File      | Where it came from                                                         | Licence      |
-| --------- | -------------------------------------------------------------------------- | ------------ |
-| `007.mp3` | The Android app's menu music (`SovEmu.Android`, `common/feature/src/main/assets/music/`), moved here | Not recorded |
+Each file is named `Song_Title(Artist).mp3`, which gives its title and artist in the playlist.
+Their tags hold only the title and artist.
+
+| File                                            | Where it came from            | Licence                        |
+| ----------------------------------------------- | ----------------------------- | ------------------------------ |
+| `Guitar_Skanks(SovEmu).mp3`                     | Original, composed for SovEmu | GPL-3.0, as SovEmu (`LICENSE`) |
+| `Room_Reverb(SovEmu).mp3`                       | Original, composed for SovEmu | GPL-3.0, as SovEmu (`LICENSE`) |
+| `Rubbery_Stabs(SovEmu).mp3`                     | Original, composed for SovEmu | GPL-3.0, as SovEmu (`LICENSE`) |
+| `Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3` | Original, composed for SovEmu | GPL-3.0, as SovEmu (`LICENSE`) |

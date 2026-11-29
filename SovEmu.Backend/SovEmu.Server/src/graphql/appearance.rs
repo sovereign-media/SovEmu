@@ -34,7 +34,7 @@ impl Background {
 /// A track the menus play: the built-in ones, and the admin's own from `<data>/artwork/music`.
 #[derive(SimpleObject)]
 pub(super) struct MusicTrack {
-    /// Its id in URLs, from its file's name: `007`, `green-hill-zone-masato-nakamura`.
+    /// Its id in URLs, from its file's name: `guitar-skanks-sovemu`, `green-hill-zone-masato-nakamura`.
     pub(super) id: String,
     /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
     pub(super) filename: String,

@@ -11,8 +11,17 @@ use std::path::{Path, PathBuf};
 
 use sovemu_library::layout::ArtworkDir;
 
-/// The built-in tracks: `(id, bytes)`, written as `<id>.mp3`.
-const BUILTIN_TRACKS: &[(&str, &[u8])] = &[("007", include_bytes!("../assets/music/007.mp3"))];
+/// The built-in tracks: `(file name, bytes)`, written under that name, which gives their title and
+/// artist ([`title_and_artist`]).
+const BUILTIN_TRACKS: &[(&str, &[u8])] = &[
+    ("Guitar_Skanks(SovEmu).mp3", include_bytes!("../assets/music/Guitar_Skanks(SovEmu).mp3")),
+    ("Room_Reverb(SovEmu).mp3", include_bytes!("../assets/music/Room_Reverb(SovEmu).mp3")),
+    ("Rubbery_Stabs(SovEmu).mp3", include_bytes!("../assets/music/Rubbery_Stabs(SovEmu).mp3")),
+    (
+        "Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3",
+        include_bytes!("../assets/music/Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3"),
+    ),
+];
 
 /// The formats every client plays: MP3, and AAC in an MP4 container.
 const EXTENSIONS: &[&str] = &["mp3", "m4a"];
@@ -113,11 +122,18 @@ fn list(dir: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Writes the built-in tracks into `dir`'s `music/`, as `<id>.mp3`.
+/// Writes the built-in tracks into `dir`'s `music/`, under their names, and removes any track
+/// there that SovEmu no longer ships (the folder is SovEmu's own, never the admin's).
 pub(crate) fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.music())?;
-    for (id, bytes) in BUILTIN_TRACKS {
-        std::fs::write(dir.music().join(format!("{id}.mp3")), bytes)?;
+    for (_, path) in list(&dir.music()) {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !BUILTIN_TRACKS.iter().any(|(builtin, _)| *builtin == name) {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    for (name, bytes) in BUILTIN_TRACKS {
+        std::fs::write(dir.music().join(name), bytes)?;
     }
     Ok(())
 }
@@ -148,8 +164,12 @@ mod tests {
     #[test]
     fn every_track_in_assets_is_built_in() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music");
-        let on_disk: Vec<String> = list(&assets).into_iter().map(|(id, _)| id).collect();
-        let built_in: Vec<&str> = BUILTIN_TRACKS.iter().map(|(id, _)| *id).collect();
+        let on_disk: Vec<String> = list(&assets)
+            .into_iter()
+            .map(|(_, path)| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        let mut built_in: Vec<&str> = BUILTIN_TRACKS.iter().map(|(name, _)| *name).collect();
+        built_in.sort_by_key(|name| slug(Path::new(name).file_stem().unwrap().to_str().unwrap()));
         assert_eq!(on_disk, built_in, "a track in assets/music is missing from BUILTIN_TRACKS");
     }
 
@@ -157,7 +177,11 @@ mod tests {
     fn the_data_folder_adds_tracks_and_replaces_built_in_ones_by_name() {
         let (builtin, data) = (dir("builtin"), dir("data"));
         let (builtin, data) = (ArtworkDir::new(&builtin), ArtworkDir::new(&data));
+        // A track an older SovEmu shipped is removed when the built-in ones are written.
+        std::fs::create_dir_all(builtin.music()).unwrap();
+        std::fs::write(builtin.music().join("007.mp3"), b"no longer shipped").unwrap();
         write_builtin(&builtin).unwrap();
+        assert!(!builtin.music().join("007.mp3").exists());
         std::fs::create_dir_all(data.music()).unwrap();
         std::fs::write(data.music().join("title-theme.m4a"), b"m4a").unwrap();
         std::fs::write(data.music().join("notes.txt"), b"not a track").unwrap();
@@ -168,19 +192,33 @@ mod tests {
 
         let tracks = load(&builtin, &data);
         let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["007", "green-hill-zone-masato-nakamura", "title-theme"]);
-        assert!(tracks[0].builtin && !tracks[1].builtin);
-        assert_eq!(tracks[1].filename, "Green_Hill Zone(Masato Nakamura).mp3");
         assert_eq!(
-            (tracks[1].title.as_str(), tracks[1].artist.as_deref()),
+            ids,
+            [
+                "guitar-skanks-sovemu",
+                "room-reverb-sovemu",
+                "rubbery-stabs-sovemu",
+                "shadowed-minor-mode-softer-lead-sovemu",
+                "green-hill-zone-masato-nakamura",
+                "title-theme",
+            ]
+        );
+        assert!(tracks[3].builtin && !tracks[4].builtin);
+        assert_eq!(
+            (tracks[3].title.as_str(), tracks[3].artist.as_deref()),
+            ("Shadowed Minor Mode — Softer Lead", Some("SovEmu"))
+        );
+        assert_eq!(tracks[4].filename, "Green_Hill Zone(Masato Nakamura).mp3");
+        assert_eq!(
+            (tracks[4].title.as_str(), tracks[4].artist.as_deref()),
             ("Green Hill Zone", Some("Masato Nakamura"))
         );
-        assert_eq!((tracks[2].title.as_str(), tracks[2].artist.as_deref()), ("title-theme", None));
+        assert_eq!((tracks[5].title.as_str(), tracks[5].artist.as_deref()), ("title-theme", None));
 
-        std::fs::write(data.music().join("007.mp3"), b"the admin's own").unwrap();
+        std::fs::write(data.music().join("Room Reverb (SovEmu).m4a"), b"the admin's own").unwrap();
         let tracks = load(&builtin, &data);
-        assert_eq!(tracks.len(), 3, "replaced, not added");
-        assert!(!tracks[0].builtin && tracks[0].path.starts_with(data.root()), "in its place");
+        assert_eq!(tracks.len(), 6, "replaced, not added");
+        assert!(!tracks[1].builtin && tracks[1].path.starts_with(data.root()), "in its place");
         for d in [builtin.root(), data.root()] {
             std::fs::remove_dir_all(d).ok();
         }
@@ -207,7 +245,10 @@ mod tests {
     #[test]
     fn ids_are_url_safe() {
         assert_eq!(slug("Green Hill Zone(Masato Nakamura)"), "green-hill-zone-masato-nakamura");
-        assert_eq!(slug("007"), "007");
+        assert_eq!(
+            slug("Shadowed_Minor_Mode_—_Softer_Lead(SovEmu)"),
+            "shadowed-minor-mode-softer-lead-sovemu"
+        );
         assert_eq!(slug("Café"), "caf");
         assert_eq!(slug("緑の丘"), slug("緑の丘"), "the same at every scan");
         assert!(slug("緑の丘").starts_with("track-") && slug("緑の丘") != slug("青い海"));
