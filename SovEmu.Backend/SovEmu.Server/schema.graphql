@@ -2168,7 +2168,7 @@ A track the menus play: the built-in ones, and the admin's own from `<data>/artw
 """
 type MusicTrack {
 	"""
-	Its id in URLs, from its file's name: `007`, `green-hill-zone-masato-nakamura`.
+	Its id in URLs, from its file's name: `guitar-skanks-sovemu`, `green-hill-zone-masato-nakamura`.
 	"""
 	id: String!
 	"""
