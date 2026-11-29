@@ -4,7 +4,7 @@ The mark is Sovereign's shield with an 8-bit S in place of Sovereign's S: SovEmu
 retro-games sibling. The icon is the mark in white on SovEmu's blue, `#4169E1` (the web client's
 accent). The wordmark is "Sov" and "Emu" in Inter Bold, "Emu" in the blue. The apps' own icons
 and TV banners (Android's and Apple's alike) put the mark on the apps' look instead: their dark
-surface with the server's Screens background over it.
+surface with the server's Screens background over it. The docs take the apps' look too.
 
 | File | What |
 |---|---|
@@ -23,7 +23,7 @@ surface with the server's Screens background over it.
 | Client | Files |
 |---|---|
 | Web | `SovEmu.Web/public/favicon.svg`, `apple-touch-icon.png`, `sovemu-mark.svg` (the brand next to the name) |
-| Docs | `SovEmu.Docs/public/favicon.svg`, `apple-touch-icon.png` |
+| Docs | the apps' icon as `SovEmu.Docs/public/favicon.svg` and `apple-touch-icon.png` (the mark on their backdrop, as Android's launcher icon), and `sovemu-banner.svg` (the mark and the two-tone name on the backdrop, as the TV banner) for the landing page |
 | Android | the launcher icon's foreground and themed layer (`common/feature/.../drawable/ic_launcher_foreground.xml`) and its background (`ic_launcher_background.xml`: the apps' dark surface and the Screens background, as the iPhone's icon), the Android TV and Fire TV banner (`banner.xml`, laid out as the Apple TV's Top Shelf), and the design system's mark (`common/designsystem/.../drawable/sovemu_mark.xml`) |
 | iOS | `Apps/Mobile/Assets.xcassets`: `AppIcon` (one opaque 1024 image) and `SovEmuMark` (a template image) |
 
