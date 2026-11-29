@@ -39,7 +39,8 @@ pub(super) struct MusicTrack {
     /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
     pub(super) filename: String,
     /// From the file's name: "Green Hill Zone" from `Green Hill Zone(Masato Nakamura).mp3`,
-    /// underscores read as spaces; "Title theme" from `title-theme.mp3`.
+    /// underscores read as spaces. Without the brackets, the name as it is: `title-theme.mp3`
+    /// is "title-theme".
     pub(super) title: String,
     /// From the file's name, in brackets at its end: "Masato Nakamura". Null without one.
     pub(super) artist: Option<String>,

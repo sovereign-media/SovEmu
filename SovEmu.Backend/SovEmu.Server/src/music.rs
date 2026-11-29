@@ -24,7 +24,7 @@ pub(crate) struct Track {
     pub(crate) id: String,
     /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
     pub(crate) filename: String,
-    /// From the file's name: "Green Hill Zone"; "Title theme" from `title-theme.mp3`.
+    /// From the file's name: "Green Hill Zone"; "title-theme" from `title-theme.mp3`.
     pub(crate) title: String,
     /// From the file's name, when it has one in brackets: "Masato Nakamura".
     pub(crate) artist: Option<String>,
@@ -56,8 +56,8 @@ fn track(id: String, path: PathBuf, builtin: bool) -> Track {
 }
 
 /// A track's title and artist from its file's name (without the extension). `Song_Title(Artist)`
-/// gives "Song Title" by "Artist", underscores read as spaces; any other name is the title alone,
-/// as a background's is ("title-theme" → "Title theme").
+/// gives "Song Title" by "Artist", underscores read as spaces; any other name is the title as it
+/// is, with no artist (`title-theme` → "title-theme").
 pub(crate) fn title_and_artist(stem: &str) -> (String, Option<String>) {
     let words = |s: &str| s.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some(open) = stem.strip_suffix(')').and_then(|s| s.rfind('(')) {
@@ -66,7 +66,7 @@ pub(crate) fn title_and_artist(stem: &str) -> (String, Option<String>) {
             return (title, Some(artist));
         }
     }
-    (crate::appearance::display_name(stem), None)
+    (stem.to_owned(), None)
 }
 
 /// A file's name made into a URL-safe id: lower case, each run of anything but ASCII letters and
@@ -175,7 +175,7 @@ mod tests {
             (tracks[1].title.as_str(), tracks[1].artist.as_deref()),
             ("Green Hill Zone", Some("Masato Nakamura"))
         );
-        assert_eq!((tracks[2].title.as_str(), tracks[2].artist.as_deref()), ("Title theme", None));
+        assert_eq!((tracks[2].title.as_str(), tracks[2].artist.as_deref()), ("title-theme", None));
 
         std::fs::write(data.music().join("007.mp3"), b"the admin's own").unwrap();
         let tracks = load(&builtin, &data);
@@ -198,10 +198,10 @@ mod tests {
         let nested = read("Wily Stage (Part 1)(Takashi Tateishi)");
         assert_eq!(nested, ("Wily Stage (Part 1)".into(), Some("Takashi Tateishi".into())));
         assert_eq!(read("A (B)"), ("A".into(), Some("B".into())));
-        // Half the format: no artist, and the name as a background's would be.
+        // Half the format, or none of it: no artist, and the name as it is.
         assert_eq!(read("(Artist)"), ("(Artist)".into(), None));
         assert_eq!(read("Title()"), ("Title()".into(), None));
-        assert_eq!(read("title-theme"), ("Title theme".into(), None));
+        assert_eq!(read("title-theme"), ("title-theme".into(), None));
     }
 
     #[test]
