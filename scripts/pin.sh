@@ -13,8 +13,8 @@
 #   web   sovereign-media/SovEmu.Web   the web client's bundle (sovemu-web-<version>.tar.gz)
 #
 # A bleeding build takes the web client's `bleeding` instead, whatever the pin (#308): the pin is
-# what a release, and a local build, takes. Move it with scripts/pin.sh's caller in mind: the
-# checksum must be the new release's (`curl -fsSL <asset> | shasum -a 256`).
+# what a server release (#312), and a local build, takes. Move it with scripts/pin-web.sh, which
+# writes the new release's checksum too.
 
 set -euo pipefail
 

@@ -74,6 +74,22 @@ build takes `bleeding`; a run by hand can name a tag. Which bundle an image carr
 never starts a build here: a web-only change reaches `bleeding` on the next merge, or a manual run
 of CI on `main`, which builds (never retags) and publishes.
 
+## Server releases
+
+A `v*` tag builds a server release (#312): `vX.Y.Z-rc.N` publishes `X.Y.Z-rc.N`, `rc` and
+`rc-<UTC stamp>`; `vX.Y.Z` publishes `X.Y.Z`. No `latest`, `X` or `X.Y`, and `sha-<commit>` stays
+the merge queue's. It takes the web client `versions.json` pins, never `bleeding`. CI refuses,
+before building, a tag of any other shape, one whose X.Y.Z is not the workspace's version
+(`SovEmu.Backend/Cargo.toml`), a commit not on `main`, a `vX.Y.Z` on a commit without a
+`vX.Y.Z-rc.N`, and a pin that is not a release. The smoke test checks `--version` and the image's
+web label against them. Cutting one, in order:
+
+1. Tag the web client (`sovereign-media/SovEmu.Web`) and wait for its release.
+2. On a branch: `scripts/pin-web.sh vX.Y.Z` (its tag and SHA-256 into `versions.json`), and the
+   workspace version if it moves; merge the pull request.
+3. Tag the merged commit `vX.Y.Z-rc.N`; once it has been run, tag the same commit `vX.Y.Z`. `v*`
+   tags are never moved: a bad candidate is fixed by `-rc.N+1`.
+
 ## Secrets at build time
 
 SovEmu's ScreenScraper developer credentials are the repository secrets `SCREENSCRAPER_DEVID` and

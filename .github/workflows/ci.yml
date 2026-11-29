@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    # A server release (#312): `vX.Y.Z-rc.N` or `vX.Y.Z`. It builds with the web client's release
+    # that versions.json pins, never `bleeding`, and publishes under its own tags (the image job).
+    tags: ["v*"]
   pull_request:
   # The merge queue: each queued pull request is tested on top of main and the pull requests
   # ahead of it, then merged. The required checks must run here too, or nothing ever merges.
@@ -23,7 +26,8 @@ concurrency:
   group: ci-${{ github.ref }}
   # A newer push to a pull request replaces its older run. Runs on main all finish: each one
   # publishes `bleeding`, and may save the cargo caches the next builds start from.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A release tag's run finishes too: it is the only one that publishes that release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 defaults:
   run:
@@ -61,8 +65,11 @@ jobs:
           # A merge group is compared with git (no pull request to ask): fetch both commits.
           fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 1 }}
 
+      # A tag is not a change to compare (GitHub gives it no base), and a release runs every
+      # job: the jobs below run on a tag whatever this says.
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.ref_type != 'tag'
         with:
           # In the merge queue, what this group adds to main.
           base: ${{ github.event.merge_group.base_sha }}
@@ -90,7 +97,7 @@ jobs:
 
   backend:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.backend == 'true'
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || needs.changes.outputs.backend == 'true'
     # Formatting and clippy only. The tests run once, in the container job, against the libraries
     # the image ships (Debian's FFmpeg and libvpx) and with Mesa for the GPU tests; running them
     # here too, against the runner's Ubuntu, covered less and cost a second compile. Linux only:
@@ -125,7 +132,7 @@ jobs:
 
   web:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || needs.changes.outputs.web == 'true'
     # The web client lives in sovereign-media/SovEmu.Web, which checks and releases it (#308). What
     # is checked here is the schema: the web client's main, built against this commit's schema, so
     # a server change it cannot take (a field it reads removed or renamed) fails here and not in
@@ -174,7 +181,7 @@ jobs:
     # without compiling. It builds again only when the queue's image is missing (a push that did
     # not come through the queue) or when the Cargo caches for this lockfile are not saved yet.
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.image == 'true'
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || needs.changes.outputs.image == 'true'
     name: Container image
     runs-on: ${{ vars.LARGE_RUNNER || 'ubuntu-latest' }}
     permissions:
@@ -188,8 +195,10 @@ jobs:
       # save the Cargo caches.
       MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
       # The web client's release the image takes: `bleeding` but for a run by hand that names
-      # another. A server release would take the pin (scripts/pin.sh web) and refuse `bleeding`.
+      # another. A server release takes the pin instead (scripts/pin.sh web; the Release step).
       WEB: ${{ inputs.web || 'bleeding' }}
+      # A push of a `v*` tag: a server release candidate or release (#312).
+      RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
     steps:
       # GitHub's runner has ~14 GB free; the build and its cargo caches (copied out of the builder
       # to be saved) need more. These preinstalled toolchains are ~25 GB that nothing here uses.
@@ -206,12 +215,68 @@ jobs:
             > /dev/null 2>&1 &
 
       - uses: actions/checkout@v7
+        with:
+          # A release checks that its commit is on main and carries an rc tag: the whole history.
+          fetch-depth: ${{ github.ref_type == 'tag' && 0 || 1 }}
+
+      # A release tag is checked before anything is built, and refused with nothing published:
+      #   - its shape: `vX.Y.Z-rc.N` or `vX.Y.Z`, nothing else (`-beta`, `-alpha` are not shapes
+      #     this project ships, and a suffix it does not know would otherwise ship as a release);
+      #   - X.Y.Z is the workspace's version (SovEmu.Backend/Cargo.toml), which the server reports
+      #     (`--version`, `buildInfo`): bump it on main before tagging;
+      #   - the commit is on main;
+      #   - a release (`vX.Y.Z`) goes on a commit that carries a `vX.Y.Z-rc.N`: what was tested;
+      #   - versions.json pins a web client *release*: never `bleeding`, which moves.
+      - name: Release
+        id: release
+        if: env.RELEASE == 'true'
+        working-directory: .
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9]+$ ]]; then
+            kind=rc
+          elif [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            kind=release
+          else
+            echo "::error::$tag is neither vX.Y.Z-rc.N nor vX.Y.Z. Nothing was built."
+            exit 1
+          fi
+          ver="${BASH_REMATCH[1]}"
+
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' SovEmu.Backend/Cargo.toml | head -1)
+          if [ "$crate" != "$ver" ]; then
+            echo "::error::$tag is version $ver, but SovEmu.Backend/Cargo.toml's workspace version is $crate. Bump it on main, then tag that commit. Nothing was built."
+            exit 1
+          fi
+
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$tag points at $GITHUB_SHA, which is not on main. Tag a merged commit. Nothing was built."
+            exit 1
+          fi
+
+          if [ "$kind" = release ] && [ -z "$(git tag --points-at "$GITHUB_SHA" --list "v${ver}-rc.*")" ]; then
+            echo "::error::$tag points at $GITHUB_SHA, which carries no v${ver}-rc.* tag. A release goes on the commit a release candidate proved: tag v${ver}-rc.N there first. Nothing was built."
+            exit 1
+          fi
+
+          web=$(scripts/pin.sh web)
+          if [[ ! "$web" =~ ^v[0-9] ]]; then
+            echo "::error::versions.json pins the web client at '$web'. A server release takes a web client release (vX.Y.Z): move the pin with scripts/pin-web.sh first. Nothing was built."
+            exit 1
+          fi
+
+          {
+            echo "kind=$kind"
+            echo "version=${tag#v}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Server $kind \`$tag\`, with the web client \`$web\` (versions.json)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: docker/setup-buildx-action@v4
         id: buildx
 
       - name: Log in to GHCR
-        if: env.MAIN == 'true' || github.event_name == 'merge_group'
+        if: env.MAIN == 'true' || env.RELEASE == 'true' || github.event_name == 'merge_group'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -263,14 +328,19 @@ jobs:
 
       # The web client is a released bundle (sovereign-media/SovEmu.Web), never built here: fetched
       # into .web, which the Dockerfile copies, and named in the image (SOVEMU_WEB_RELEASE, the
-      # label and build.json).
+      # label and build.json). A server release takes the pin, which fetch-web.sh checks against
+      # its SHA-256 when given no argument.
       - name: The web client's release
         if: steps.queued.outputs.found != 'true'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release=$(scripts/fetch-web.sh "$WEB" | sed -n 's/^release=//p')
+          if [ "$RELEASE" = true ]; then
+            release=$(scripts/fetch-web.sh | sed -n 's/^release=//p')
+          else
+            release=$(scripts/fetch-web.sh "$WEB" | sed -n 's/^release=//p')
+          fi
           echo "SOVEMU_WEB_RELEASE=$release" >> "$GITHUB_ENV"
           echo "Web client: \`$release\`" >> "$GITHUB_STEP_SUMMARY"
 
@@ -312,6 +382,24 @@ jobs:
           docker run --rm sovemu:ci sovemu-server --version
           docker run --rm sovemu:ci sovemu-worker probe /opt/sovemu/cores > /dev/null
 
+      # A release reports the version it is tagged with (the Release step checked the workspace's
+      # version; this checks the binary), and carries the pinned web client.
+      - name: Smoke test (release)
+        if: env.RELEASE == 'true'
+        working-directory: .
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          docker run --rm sovemu:ci sovemu-server --version | grep -qw "${VERSION%%-rc.*}" || {
+            echo "::error::sovemu-server --version does not report ${VERSION%%-rc.*}"
+            exit 1
+          }
+          web=$(docker inspect -f '{{ index .Config.Labels "media.sovereign.sovemu.web" }}' sovemu:ci)
+          if [ "$web" != "$(scripts/pin.sh web)" ]; then
+            echo "::error::the image carries web client '$web', not the pin $(scripts/pin.sh web)"
+            exit 1
+          fi
+
       # The merge queue publishes the commit it tested, as `sha-<commit>`: the commit main gets
       # when the queue merges, which main then tags (next step) instead of building it again.
       - name: Publish the queue's image
@@ -350,6 +438,29 @@ jobs:
             done
           fi
           echo "Published \`$IMAGE:bleeding-$stamp\` ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+      # A release candidate publishes `X.Y.Z-rc.N`, and moves `rc` and adds `rc-<UTC
+      # yyyymmddHHMMSS>` (the tag's commit time, fixed width, for Keel's `glob:rc-*` as bleeding's
+      # stamps are); a release publishes `X.Y.Z`. There is no `latest` and no `X` or `X.Y`: a
+      # deployment names the release it runs. `sha-<commit>` stays the merge queue's bleeding image.
+      # Tags under `v*` are never moved, so a bad candidate is fixed by cutting `-rc.N+1`.
+      - name: Publish the release
+        if: env.RELEASE == 'true'
+        working-directory: .
+        env:
+          KIND: ${{ steps.release.outputs.kind }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tags=("$VERSION")
+          if [ "$KIND" = rc ]; then
+            stamp=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+            tags+=(rc "rc-$stamp")
+          fi
+          for tag in "${tags[@]}"; do
+            docker tag sovemu:ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          echo "Published \`$IMAGE:$VERSION\` ($KIND, $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
 
   coverage:
     # The backend's test coverage, reported, never required: the `coverage` bake target runs the
