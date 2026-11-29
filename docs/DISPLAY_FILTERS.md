@@ -25,15 +25,21 @@ change shows at once.
 A client may be a Fire TV Stick drawing 1080p, so a filter that cannot be drawn cheaply there
 is not a filter SovEmu has. Each one is:
 
-- **One pass** over the screen, straight from the decoded frame: no render target of its own, no
-  copy of the frame, no history of earlier frames (which rules out LCD ghosting and phosphor
-  persistence).
+- **One pass** over the screen: no screen-sized render target, no history of earlier frames
+  (which rules out LCD ghosting and phosphor persistence). The only extra work allowed is the
+  frame-sized conversion below, which is the same for every filter.
 - **At most five reads** of the frame per screen pixel, using the GPU's bilinear filtering
   for blends. Multi-pass and edge-detecting scalers (xBR, HQx, ScaleFX, Lottes' full CRT,
   NTSC signal emulation) read far more and are left out for that reason.
 - **One program per filter**, compiled when first chosen (`#define FILTER n`), so no pixel
   branches on which filter it is.
 - **No per-frame work on the CPU**: the frame goes from the decoder to the shader as a texture.
+- **One fetch per read.** A decoder that hands over separate Y, U and V planes (a software VP8
+  decoder) would make every read three fetches: CRT nine per pixel, Composite fifteen, which
+  dropped frames on the Android TV emulator. Such a frame is first converted to one RGB texture
+  at its own size, three reads per frame pixel (a 640×448 frame is about 14% of a 1080p screen's
+  pixels), and the filter reads that once per read. On the emulator this took CRT from 47 to
+  59–60 fps and Composite from 39–43 to 50–51.
 
 A grid effect (scanlines, the CRT, the LCD grid) fades out where a cell would be smaller than
 two or three screen pixels, where it would only alias into moiré (a phone held upright, a
@@ -54,7 +60,7 @@ the texture inside `frame()`, never in the filter.
 |---|---|
 | Web | `src/lib/filter.ts` (WebGL canvas over the video element; Sharp and Smooth are the video element itself) |
 | Android | `common/stream/.../FilterDrawer.kt` (WebRTC's `GlDrawer`, one shader for each decoder output and filter) |
-| iOS | `Apps/Shared/MetalVideoView.swift` and `Filters.metal` |
+| iOS | `Apps/Shared/MetalVideoView.swift` and `Apps/Shared/Shaders/Filters.metal` |
 
 ## The API
 
