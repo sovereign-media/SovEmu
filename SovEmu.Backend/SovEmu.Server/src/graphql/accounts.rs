@@ -423,9 +423,8 @@ impl AccountsMutation {
         let me = admin(ctx).await?;
         let state = state(ctx);
         // Whose it was, for the log: the sign-in goes with the ending.
-        let whose = state.identity.sign_ins(None).await.ok().and_then(|all| {
-            all.into_iter().find(|s| s.id == id.as_str()).map(|s| (s.user_id, s.client_id))
-        });
+        let whose =
+            state.identity.sign_in(&id).await.ok().flatten().map(|s| (s.user_id, s.client_id));
         state.identity.end_sign_in(&me, &id).await.map_err(|e| gql(e.into()))?;
         let (user_id, client) = whose.unwrap_or((None, String::new()));
         let name = match user_id {

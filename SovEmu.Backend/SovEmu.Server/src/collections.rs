@@ -5,7 +5,7 @@
 //! A user's and the shared collections are one table and one set of functions, told apart by
 //! [`Owner`]: a user reads the shared ones but changes only their own.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -71,6 +71,57 @@ pub(crate) fn collection_games_sql() -> String {
          LEFT JOIN game_metadata m ON m.game_id = g.id
          WHERE cg.collection_id = ? ORDER BY cg.added_at DESC, g.id DESC"
     )
+}
+
+/// Several collections' games in one query, each tagged with its collection, most recently added
+/// first within each (binds: the user's id, then the `ids` collections' ids).
+pub(crate) fn games_of_sql(ids: usize) -> String {
+    format!(
+        "SELECT cg.collection_id, {GAME_COLUMNS} FROM collection_games cg
+         JOIN games g ON g.id = cg.game_id
+         LEFT JOIN play_history h ON h.game_id = g.id AND h.user_id = ?
+         LEFT JOIN game_metadata m ON m.game_id = g.id
+         WHERE cg.collection_id IN ({}) ORDER BY cg.collection_id, cg.added_at DESC, g.id DESC",
+        vec!["?"; ids].join(", ")
+    )
+}
+
+/// A game and the collection it was read for ([`games_of_sql`]).
+#[derive(sqlx::FromRow)]
+struct CollectionGame {
+    collection_id: i64,
+    #[sqlx(flatten)]
+    game: Game,
+}
+
+/// The games of collections the user may already see (from [`list`]), by collection, in one
+/// query and annotated in one pass: what a list of collections with their games costs, however
+/// many there are. A collection with no games has no entry.
+pub(crate) async fn games_of(
+    state: &AppState,
+    user: &User,
+    collection_ids: &[i64],
+) -> ApiResult<HashMap<i64, Vec<Game>>> {
+    let mut rows: Vec<CollectionGame> = Vec::new();
+    // SQLite allows thousands of parameters; a user keeps at most MAX_COLLECTIONS.
+    for part in collection_ids.chunks(500) {
+        let sql = games_of_sql(part.len());
+        let mut query = sqlx::query_as::<_, CollectionGame>(&sql).bind(user.id);
+        for id in part {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(&state.db).await?);
+    }
+    // A hidden system's games are not offered, in a collection as anywhere.
+    rows.retain(|r| crate::api::enabled(state, &r.game.system));
+    let owners: Vec<i64> = rows.iter().map(|r| r.collection_id).collect();
+    let mut games: Vec<Game> = rows.into_iter().map(|r| r.game).collect();
+    crate::api::annotate(state, user.id, &mut games).await?;
+    let mut by_collection: HashMap<i64, Vec<Game>> = HashMap::new();
+    for (collection_id, game) in owners.into_iter().zip(games) {
+        by_collection.entry(collection_id).or_default().push(game);
+    }
+    Ok(by_collection)
 }
 
 /// Marks the user's favourites among `games`.

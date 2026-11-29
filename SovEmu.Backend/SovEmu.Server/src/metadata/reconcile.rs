@@ -105,13 +105,18 @@ pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
         named.into_iter().partition::<Vec<_>, _>(|(_, _, name)| dir.join(name).is_file())
     })
     .await?;
-    for (id, column, name) in &missing {
-        report.missing += sqlx::query(FILE_COLUMNS[*column].1)
-            .bind(id)
-            .bind(name)
-            .execute(db)
-            .await?
-            .rows_affected();
+    // One transaction for them all, not a commit per file.
+    if !missing.is_empty() {
+        let mut tx = crate::db::write_tx(db).await?;
+        for (id, column, name) in &missing {
+            report.missing += sqlx::query(FILE_COLUMNS[*column].1)
+                .bind(id)
+                .bind(name)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        }
+        tx.commit().await?;
     }
     if report.missing > 0 {
         tracing::info!(files = report.missing, "downloaded files gone: downloading them again");

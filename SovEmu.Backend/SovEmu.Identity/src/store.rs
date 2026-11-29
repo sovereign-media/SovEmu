@@ -25,6 +25,14 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
 
+/// The refresh tokens of the sign-ins asked for (binds: the subject, the family; either NULL for
+/// any).
+pub(crate) const SIGN_INS_REFRESH: &str = "SELECT record FROM oauth_refresh_tokens
+     WHERE (?1 IS NULL OR subject = ?1) AND (?2 IS NULL OR family_id = ?2)";
+/// The access tokens of the same sign-ins, with their family (same binds).
+pub(crate) const SIGN_INS_ACCESS: &str = "SELECT family_id, record FROM oauth_access_tokens
+     WHERE family_id IS NOT NULL AND (?1 IS NULL OR subject = ?1) AND (?2 IS NULL OR family_id = ?2)";
+
 /// A live sign-in, as [`SqliteStorage::sign_ins`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredSignIn {
@@ -113,31 +121,54 @@ impl SqliteStorage {
         &self,
         subject: Option<&str>,
     ) -> Result<Vec<StoredSignIn>, StorageError> {
+        self.sign_ins_where(subject, None).await
+    }
+
+    /// One sign-in (its refresh family), if it is still live: what ending it names in the log.
+    pub(crate) async fn sign_in(
+        &self,
+        family_id: &str,
+    ) -> Result<Option<StoredSignIn>, StorageError> {
+        Ok(self.sign_ins_where(None, Some(family_id)).await?.into_iter().next())
+    }
+
+    /// [`Self::sign_ins`], narrowed to one user, one family, both or neither: two queries
+    /// however many sign-ins there are (the refresh tokens, then every access token of those
+    /// families, the latest per family worked out here).
+    async fn sign_ins_where(
+        &self,
+        subject: Option<&str>,
+        family_id: Option<&str>,
+    ) -> Result<Vec<StoredSignIn>, StorageError> {
         let op = "sign_ins";
-        let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT record FROM oauth_refresh_tokens WHERE ?1 IS NULL OR subject = ?1",
-        )
-        .bind(subject)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db(op))?;
+        let rows: Vec<String> = sqlx::query_scalar(SIGN_INS_REFRESH)
+            .bind(subject)
+            .bind(family_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db(op))?;
+        let issued: Vec<(String, String)> = sqlx::query_as(SIGN_INS_ACCESS)
+            .bind(subject)
+            .bind(family_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db(op))?;
+        let mut last_issued: std::collections::HashMap<String, _> =
+            std::collections::HashMap::new();
+        for (family, json) in issued {
+            let token: IssuedToken = decode(&json, Some((ACCESS_KEY, "")))?;
+            let latest = last_issued.entry(family).or_insert(token.issued_at);
+            *latest = (*latest).max(token.issued_at);
+        }
         let mut out = Vec::new();
         for json in rows {
             let record: RefreshTokenRecord = decode(&json, Some((REFRESH_KEY, "")))?;
             if record.state != oauth_as::token::RefreshTokenState::Active {
                 continue;
             }
-            let issued: Vec<String> =
-                sqlx::query_scalar("SELECT record FROM oauth_access_tokens WHERE family_id = ?")
-                    .bind(&record.family_id)
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(db(op))?;
-            let mut last_used_at = record.grant_established_at;
-            for json in issued {
-                let token: IssuedToken = decode(&json, Some((ACCESS_KEY, "")))?;
-                last_used_at = last_used_at.max(token.issued_at);
-            }
+            let last_used_at = last_issued
+                .get(&record.family_id)
+                .map_or(record.grant_established_at, |&at| record.grant_established_at.max(at));
             out.push(StoredSignIn {
                 family_id: record.family_id,
                 client_id: record.client_id.as_str().to_owned(),

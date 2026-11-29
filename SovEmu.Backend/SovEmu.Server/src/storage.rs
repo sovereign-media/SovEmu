@@ -232,13 +232,16 @@ pub(crate) async fn report(state: &AppState, refresh: bool) -> ApiResult<Storage
 /// next measurement is taken afresh.
 pub(crate) async fn clear_cache(state: &AppState) -> ApiResult<u64> {
     let playing: Vec<i64> = state.workers.all().iter().map(|s| s.info().game_id).collect();
-    let mut keep = Vec::new();
-    for id in playing {
-        let path: Option<String> = sqlx::query_scalar("SELECT path FROM games WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await?;
-        keep.extend(path);
+    // The games being played, in one query: their copies stay.
+    let mut keep: Vec<String> = Vec::new();
+    if !playing.is_empty() {
+        let sql =
+            format!("SELECT path FROM games WHERE id IN ({})", vec!["?"; playing.len()].join(", "));
+        let mut query = sqlx::query_scalar(&sql);
+        for id in &playing {
+            query = query.bind(id);
+        }
+        keep = query.fetch_all(&state.db).await?;
     }
     let cache = state.cache.clone();
     let widths = state.config.paths().artwork_widths();

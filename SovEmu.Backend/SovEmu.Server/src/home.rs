@@ -83,7 +83,23 @@ pub(crate) fn row_sql(row: Row, hidden: &str) -> String {
     crate::api::games_sql(&format!("WHERE ({filter}){hidden} ORDER BY {order} LIMIT ?"))
 }
 
+/// A row's games, with the user's favourites and patches marked.
 pub(crate) async fn query(
+    state: &AppState,
+    user_id: i64,
+    filter: &str,
+    filter_binds: &[i64],
+    order: &str,
+    limit: u32,
+    seed: Option<i64>,
+) -> ApiResult<Vec<Game>> {
+    let mut games = fetch(state, user_id, filter, filter_binds, order, limit, seed).await?;
+    crate::api::annotate(state, user_id, &mut games).await?;
+    Ok(games)
+}
+
+/// A row's games, unmarked: [`home`] marks every row's at once.
+async fn fetch(
     state: &AppState,
     user_id: i64,
     filter: &str,
@@ -108,15 +124,15 @@ pub(crate) async fn query(
     if let Some(seed) = seed {
         q = q.bind(seed);
     }
-    let mut games = q.bind(limit).fetch_all(&state.db).await?;
-    crate::api::annotate(state, user_id, &mut games).await?;
-    Ok(games)
+    Ok(q.bind(limit).fetch_all(&state.db).await?)
 }
 
+/// Home: each row in its own query, then the favourites and patches of every row's games marked
+/// in one pass ([`crate::api::annotate_all`]), not once per row.
 pub(crate) async fn home(state: &AppState, user: &User) -> ApiResult<Home> {
     let row = state.config.home_row;
-    let recent = query(state, user.id, RECENT.filter, &[], RECENT.order, row, None).await?;
-    let featured = query(
+    let mut recent = fetch(state, user.id, RECENT.filter, &[], RECENT.order, row, None).await?;
+    let mut featured = fetch(
         state,
         user.id,
         FEATURED.filter,
@@ -126,10 +142,16 @@ pub(crate) async fn home(state: &AppState, user: &User) -> ApiResult<Home> {
         Some(day()),
     )
     .await?;
-    let added = query(state, user.id, ADDED.filter, &[], ADDED.order, row, None).await?;
-    let favourites =
-        query(state, user.id, FAVOURITES.filter, &[user.id], FAVOURITES.order, row, None).await?;
-    let top_rated =
-        query(state, user.id, TOP_RATED.filter, &[], TOP_RATED.order, row, None).await?;
+    let mut added = fetch(state, user.id, ADDED.filter, &[], ADDED.order, row, None).await?;
+    let mut favourites =
+        fetch(state, user.id, FAVOURITES.filter, &[user.id], FAVOURITES.order, row, None).await?;
+    let mut top_rated =
+        fetch(state, user.id, TOP_RATED.filter, &[], TOP_RATED.order, row, None).await?;
+    crate::api::annotate_all(
+        state,
+        user.id,
+        &mut [&mut featured, &mut recent, &mut added, &mut favourites, &mut top_rated],
+    )
+    .await?;
     Ok(Home { featured, recent, added, favourites, top_rated })
 }

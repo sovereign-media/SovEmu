@@ -39,7 +39,7 @@ impl CollectionsAdminMutation {
         let me = admin(ctx).await?;
         let made = collections::create(state(ctx), Owner::Server, &name).await.api()?;
         record(ctx, &me, changed("Made", made.name.clone()));
-        Ok(CollectionNode(made))
+        Ok(CollectionNode(made, None))
     }
 
     /// Admins: renames a shared collection.

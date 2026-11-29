@@ -163,6 +163,9 @@ pub(crate) struct Appearance {
     pub(crate) photos: BTreeMap<String, Image>,
     /// The menus' music (`music`): the built-in tracks, then the data folder's.
     pub(crate) music: Vec<crate::music::Track>,
+    /// The ESRB ratings with an icon in the artwork folders: a game's `esrbBadgeUrl` asks this,
+    /// not the disk, so a list of games makes no file check per game.
+    pub(crate) esrb_badges: Vec<sovemu_library::info::Esrb>,
 }
 
 impl Appearance {
@@ -216,7 +219,12 @@ impl Appearance {
         for (id, path) in list_images(photo_dir) {
             photos.insert(id.clone(), Image { name: id.clone(), id, source: Source::File(path) });
         }
-        Self { backgrounds, photos, music: crate::music::load(builtin, data) }
+        let artwork = [data.clone(), builtin.clone()];
+        let esrb_badges = sovemu_library::info::Esrb::ALL
+            .into_iter()
+            .filter(|&rating| sovemu_library::layout::esrb_file(&artwork, rating).is_some())
+            .collect();
+        Self { backgrounds, photos, music: crate::music::load(builtin, data), esrb_badges }
     }
 
     pub(crate) fn background(&self, id: &str) -> Option<&Image> {
