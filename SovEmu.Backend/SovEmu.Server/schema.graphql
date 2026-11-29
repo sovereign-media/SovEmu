@@ -642,6 +642,12 @@ type BuildInfoNode {
 	"""
 	built: String
 	"""
+	The web client's release this server serves: a tag (`v0.1.0`) or `bleeding@<commit>`, as
+	the bundle names itself. Null for a server run from a checkout, which serves whatever
+	`--web-dir` holds. A page whose own build differs is stale: reloading it fetches this one.
+	"""
+	webRelease: String
+	"""
 	The libretro stable release its cores come from.
 	"""
 	libretroRelease: String!

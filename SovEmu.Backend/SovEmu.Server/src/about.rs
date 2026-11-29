@@ -24,8 +24,8 @@ pub(crate) const BUILD: BuildInfo = BuildInfo {
     source: env!("CARGO_PKG_REPOSITORY"),
 };
 
-/// Which commit the image was built from, and when: `build.json`, which the image's runtime stage
-/// writes beside the server binary. Never compiled in, so the release compile is the same for
+/// Which commit the image was built from, when, and with which web client: `build.json`, which
+/// the image's runtime stage writes beside the server binary. Never compiled in, so the release compile is the same for
 /// every commit and the test and image builds share it. A local build has none.
 #[derive(Debug, Default, Deserialize, PartialEq)]
 pub(crate) struct Stamp {
@@ -33,6 +33,9 @@ pub(crate) struct Stamp {
     pub(crate) revision: Option<String>,
     /// The commit's time (ISO 8601).
     pub(crate) built: Option<String>,
+    /// The web client's release the image serves, as `scripts/fetch-web.sh` named it: a tag
+    /// (`v0.1.0`) or `bleeding@<commit>`, the words the bundle names itself by.
+    pub(crate) web: Option<String>,
 }
 
 impl Stamp {
@@ -44,7 +47,11 @@ impl Stamp {
             Self::default()
         });
         let non_empty = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
-        Self { revision: non_empty(stamp.revision), built: non_empty(stamp.built) }
+        Self {
+            revision: non_empty(stamp.revision),
+            built: non_empty(stamp.built),
+            web: non_empty(stamp.web),
+        }
     }
 }
 
@@ -210,15 +217,21 @@ mod tests {
 
     #[test]
     fn a_stamp_is_read_from_build_json() {
-        let stamp = Stamp::parse(r#"{"revision":"0e1bbf0","built":"2026-11-26T19:28:52Z"}"#);
+        let stamp = Stamp::parse(
+            r#"{"revision":"0e1bbf0","built":"2026-11-26T19:28:52Z","web":"bleeding@3030189"}"#,
+        );
         assert_eq!(stamp.revision.as_deref(), Some("0e1bbf0"));
         assert_eq!(stamp.built.as_deref(), Some("2026-11-26T19:28:52Z"));
+        assert_eq!(stamp.web.as_deref(), Some("bleeding@3030189"));
+        // An image from before the web client was released apart has no `web`.
+        let older = Stamp::parse(r#"{"revision":"0e1bbf0","built":"2026-11-26T19:28:52Z"}"#);
+        assert_eq!(older.web, None);
     }
 
     #[test]
     fn an_empty_or_unreadable_stamp_is_none() {
         // A local `docker build` passes no commit: the runtime stage writes empty strings.
-        assert_eq!(Stamp::parse(r#"{"revision":"","built":" "}"#), Stamp::default());
+        assert_eq!(Stamp::parse(r#"{"revision":"","built":" ","web":""}"#), Stamp::default());
         assert_eq!(Stamp::parse("not json"), Stamp::default());
         assert_eq!(Stamp::parse("{}"), Stamp::default());
     }

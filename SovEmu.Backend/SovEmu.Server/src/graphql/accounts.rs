@@ -188,6 +188,10 @@ pub(super) struct BuildInfoNode {
     pub(super) revision: Option<String>,
     /// That commit's time (ISO 8601); null for a local build.
     pub(super) built: Option<String>,
+    /// The web client's release this server serves: a tag (`v0.1.0`) or `bleeding@<commit>`, as
+    /// the bundle names itself. Null for a server run from a checkout, which serves whatever
+    /// `--web-dir` holds. A page whose own build differs is stale: reloading it fetches this one.
+    pub(super) web_release: Option<String>,
     /// The libretro stable release its cores come from.
     pub(super) libretro_release: String,
     /// SovEmu's licence (SPDX: `AGPL-3.0-or-later`).
@@ -248,6 +252,7 @@ impl AccountsQuery {
             version: b.version.to_owned(),
             revision: stamp.revision.clone(),
             built: stamp.built.clone(),
+            web_release: stamp.web.clone(),
             libretro_release: b.libretro_release.to_owned(),
             licence: b.licence.to_owned(),
             source: b.source.to_owned(),

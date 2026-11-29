@@ -2557,9 +2557,11 @@ async fn admins_see_whether_telemetry_is_exported() {
 async fn everyone_sees_the_build_and_admins_the_attributions() {
     let mut h = Harness::new("about", false).await;
     h.sign_up_admin().await;
-    let q = "{ buildInfo { version libretroRelease licence source } }";
+    let q = "{ buildInfo { version webRelease libretroRelease licence source } }";
     let build = h.ok(q, json!({})).await["buildInfo"].clone();
     assert_eq!(build["version"], env!("CARGO_PKG_VERSION"));
+    // A server run from a checkout has no build.json, so no web client release to name.
+    assert_eq!(build["webRelease"], Value::Null);
     assert_eq!(build["libretroRelease"], sovemu_library::cores::LIBRETRO_RELEASE);
     assert_eq!(
         (build["licence"].as_str(), build["source"].as_str()),
