@@ -17,10 +17,7 @@ const BUILTIN_TRACKS: &[(&str, &[u8])] = &[
     ("Guitar_Skanks(SovEmu).mp3", include_bytes!("../assets/music/Guitar_Skanks(SovEmu).mp3")),
     ("Room_Reverb(SovEmu).mp3", include_bytes!("../assets/music/Room_Reverb(SovEmu).mp3")),
     ("Rubbery_Stabs(SovEmu).mp3", include_bytes!("../assets/music/Rubbery_Stabs(SovEmu).mp3")),
-    (
-        "Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3",
-        include_bytes!("../assets/music/Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3"),
-    ),
+    ("Shadowed(SovEmu).mp3", include_bytes!("../assets/music/Shadowed(SovEmu).mp3")),
 ];
 
 /// The formats every client plays: MP3, and AAC in an MP4 container.
@@ -198,7 +195,7 @@ mod tests {
                 "guitar-skanks-sovemu",
                 "room-reverb-sovemu",
                 "rubbery-stabs-sovemu",
-                "shadowed-minor-mode-softer-lead-sovemu",
+                "shadowed-sovemu",
                 "green-hill-zone-masato-nakamura",
                 "title-theme",
             ]
@@ -206,7 +203,7 @@ mod tests {
         assert!(tracks[3].builtin && !tracks[4].builtin);
         assert_eq!(
             (tracks[3].title.as_str(), tracks[3].artist.as_deref()),
-            ("Shadowed Minor Mode — Softer Lead", Some("SovEmu"))
+            ("Shadowed", Some("SovEmu"))
         );
         assert_eq!(tracks[4].filename, "Green_Hill Zone(Masato Nakamura).mp3");
         assert_eq!(
@@ -245,10 +242,7 @@ mod tests {
     #[test]
     fn ids_are_url_safe() {
         assert_eq!(slug("Green Hill Zone(Masato Nakamura)"), "green-hill-zone-masato-nakamura");
-        assert_eq!(
-            slug("Shadowed_Minor_Mode_—_Softer_Lead(SovEmu)"),
-            "shadowed-minor-mode-softer-lead-sovemu"
-        );
+        assert_eq!(slug("Shadowed(SovEmu)"), "shadowed-sovemu");
         assert_eq!(slug("Café"), "caf");
         assert_eq!(slug("緑の丘"), slug("緑の丘"), "the same at every scan");
         assert!(slug("緑の丘").starts_with("track-") && slug("緑の丘") != slug("青い海"));

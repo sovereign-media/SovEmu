@@ -2813,9 +2813,9 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
         playlist,
         [
             (
-                json!("shadowed-minor-mode-softer-lead-sovemu"),
-                json!("Shadowed_Minor_Mode_—_Softer_Lead(SovEmu).mp3"),
-                json!("Shadowed Minor Mode — Softer Lead"),
+                json!("shadowed-sovemu"),
+                json!("Shadowed(SovEmu).mp3"),
+                json!("Shadowed"),
                 json!("SovEmu")
             ),
             (
