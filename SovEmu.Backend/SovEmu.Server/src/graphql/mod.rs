@@ -39,6 +39,7 @@ mod backups;
 mod client_events;
 mod collections_admin;
 mod controllers;
+mod display_filters;
 mod jobs;
 mod library;
 mod library_admin;
@@ -312,6 +313,7 @@ pub(crate) struct Query(
     resources::ResourcesQuery,
     settings::SettingsQuery,
     controllers::ControllersQuery,
+    display_filters::DisplayFiltersQuery,
     appearance::AppearanceQuery,
     streaming::StreamingQuery,
     client_events::ClientEventsQuery,
@@ -332,6 +334,7 @@ pub(crate) struct Mutation(
     jobs::JobsMutation,
     settings::SettingsMutation,
     controllers::ControllersMutation,
+    display_filters::DisplayFiltersMutation,
     appearance::AppearanceMutation,
     streaming::StreamingMutation,
     client_events::ClientEventsMutation,
