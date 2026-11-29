@@ -23,7 +23,7 @@ surface with the server's Screens background over it. The docs take the apps' lo
 | Client | Files |
 |---|---|
 | Web | `SovEmu.Web/public/favicon.svg`, `apple-touch-icon.png`, `sovemu-mark.svg` (the brand next to the name) |
-| Docs | the apps' icon as `SovEmu.Docs/public/favicon.svg` and `apple-touch-icon.png` (the mark on their backdrop, as Android's launcher icon), and `sovemu-banner.svg` (the mark and the two-tone name on the backdrop, as the TV banner) for the landing page |
+| Docs | the apps' icon as `SovEmu.Docs/public/favicon.svg` and `apple-touch-icon.png` (the mark on their backdrop, as Android's launcher icon), `sovemu-banner.svg` (the mark and the two-tone name on the backdrop, as the TV banner) for the landing page, and `sovemu-mark.svg` (the brand mark, next to the name in the header) |
 | Android | the launcher icon's foreground and themed layer (`common/feature/.../drawable/ic_launcher_foreground.xml`) and its background (`ic_launcher_background.xml`: the apps' dark surface and the Screens background, as the iPhone's icon), the Android TV and Fire TV banner (`banner.xml`, laid out as the Apple TV's Top Shelf), and the design system's mark (`common/designsystem/.../drawable/sovemu_mark.xml`) |
 | iOS | `Apps/Mobile/Assets.xcassets`: `AppIcon` (one opaque 1024 image) and `SovEmuMark` (a template image) |
 

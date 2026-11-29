@@ -18,7 +18,8 @@
  *   brand/png/                     the icon as PNG at store and general sizes
  *   SovEmu.Web/public/             favicon.svg, apple-touch-icon.png, sovemu-mark.svg (the brand mark)
  *   SovEmu.Docs/public/            the apps' icon as favicon.svg and apple-touch-icon.png, and
- *                                  sovemu-banner.svg (the mark and the two-tone name on the apps' backdrop)
+ *                                  sovemu-banner.svg (the mark and the two-tone name on the apps' backdrop),
+ *                                  sovemu-mark.svg (the brand mark, next to the name in the header)
  *   SovEmu.Android/common/...      the launcher icon's foreground (and themed layer) and its
  *                                  background, the TV banner (mark and name), and the design system's mark
  *   SovEmu.iOS/Apps/Mobile/Assets.xcassets   the app icon and the mark
@@ -487,3 +488,5 @@ const docs = join(clients, 'SovEmu.Docs', 'public');
 write(join(docs, 'favicon.svg'), appIcon(true));
 write(join(docs, 'apple-touch-icon.png'), png(appIcon(false), 180, true));
 write(join(docs, 'sovemu-banner.svg'), tvShelf(1280, 720));
+// The brand mark in the accent, alone, next to the two-tone name in the header (as the apps' corner).
+write(join(docs, 'sovemu-mark.svg'), mark(BLUE));
