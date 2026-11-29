@@ -124,14 +124,14 @@ fn extension(path: &Path) -> Option<String> {
 }
 
 /// An id is a plain name: it goes into URLs and settings.
-fn plain_id(id: &str) -> bool {
+pub(crate) fn plain_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// "sunset-beach" → "Sunset beach".
-fn display_name(id: &str) -> String {
+pub(crate) fn display_name(id: &str) -> String {
     let words = id.replace(['-', '_'], " ");
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
@@ -161,15 +161,18 @@ pub(crate) struct Appearance {
     /// built-in one, in its place).
     pub(crate) backgrounds: Vec<Image>,
     pub(crate) photos: BTreeMap<String, Image>,
+    /// The menus' music (`music`): the built-in tracks, then the data folder's.
+    pub(crate) music: Vec<crate::music::Track>,
 }
 
 impl Appearance {
-    /// Lists the folders: `background_dirs` (first wins), the built-in ones in `builtin`, and
-    /// `photo_dir` (`<system id>.webp`).
+    /// Lists the folders: `background_dirs` (first wins), the built-in ones in `builtin`,
+    /// `photo_dir` (`<system id>.webp`) and the music in `builtin` and `data`.
     pub(crate) fn load(
         background_dirs: &[PathBuf],
         builtin: &ArtworkDir,
         photo_dir: &Path,
+        data: &ArtworkDir,
     ) -> Self {
         // A built-in image from its file in the built-in folder, else as compiled in.
         let source = |dir: PathBuf, id: &str, bytes: &'static [u8]| {
@@ -213,7 +216,7 @@ impl Appearance {
         for (id, path) in list_images(photo_dir) {
             photos.insert(id.clone(), Image { name: id.clone(), id, source: Source::File(path) });
         }
-        Self { backgrounds, photos }
+        Self { backgrounds, photos, music: crate::music::load(builtin, data) }
     }
 
     pub(crate) fn background(&self, id: &str) -> Option<&Image> {
@@ -372,7 +375,7 @@ mod tests {
         std::fs::write(photos.join("vectrex.webp"), b"a system with no built-in photo").unwrap();
 
         let none = ArtworkDir::new("/nonexistent");
-        let a = Appearance::load(&[first.clone(), second.clone()], &none, &photos);
+        let a = Appearance::load(&[first.clone(), second.clone()], &none, &photos, &none);
         let ids: Vec<&str> = a.backgrounds.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["dither", "lattice", "screens", "sunset-beach"]);
         let lattice = a.background("lattice").unwrap();
@@ -402,7 +405,7 @@ mod tests {
     #[tokio::test]
     async fn built_in_images_are_served_from_the_binary() {
         let none = ArtworkDir::new("/nonexistent");
-        let a = Appearance::load(&[], &none, Path::new("/nonexistent"));
+        let a = Appearance::load(&[], &none, Path::new("/nonexistent"), &none);
         let bytes = a.background("dither").unwrap().bytes().await.unwrap();
         assert_eq!(&bytes[..4], b"RIFF", "WebP");
         assert_eq!(&bytes[8..12], b"WEBP");
@@ -416,7 +419,12 @@ mod tests {
         write_builtin(&builtin).unwrap();
         assert!(builtin.backgrounds().join("lattice.webp").is_file());
         assert!(builtin.systems().join("snes.webp").is_file());
-        let a = Appearance::load(&[], &builtin, Path::new("/nonexistent"));
+        let a = Appearance::load(
+            &[],
+            &builtin,
+            Path::new("/nonexistent"),
+            &ArtworkDir::new("/nonexistent"),
+        );
         let lattice = a.background("lattice").unwrap();
         assert!(lattice.builtin(), "still built in");
         assert!(matches!(&lattice.source, Source::BuiltinFile(p) if p.starts_with(&dir)));

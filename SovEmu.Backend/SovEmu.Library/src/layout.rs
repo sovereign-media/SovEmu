@@ -9,6 +9,7 @@
 //!   systems/<system>.webp|png|jpg       each system's photo
 //!   decorations/<set>/…                 bezels (Batocera's layout; the built-in set is `sovemu`)
 //!   ratings/esrb/<rating>.png           the ESRB's icons (ec, e, e10, t, m, ao, rp)
+//!   music/<id>.mp3|m4a                  the menus' music, played by every client
 //!   games/<game id>/                    downloaded per game (data folder only):
 //!     box.webp, shot.webp, marquee.webp, video.mp4
 //! ```
@@ -43,6 +44,11 @@ impl ArtworkDir {
     /// The ESRB's rating icons, `<rating>.png` ([`Esrb::file_stem`](crate::info::Esrb::file_stem)).
     pub fn esrb(&self) -> PathBuf {
         self.0.join("ratings").join("esrb")
+    }
+
+    /// The menus' music, `<id>.mp3` or `<id>.m4a`.
+    pub fn music(&self) -> PathBuf {
+        self.0.join("music")
     }
 
     /// Downloaded game art, a folder per game.

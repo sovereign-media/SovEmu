@@ -36,6 +36,7 @@ mod jobs;
 mod library;
 mod logs;
 mod metadata;
+mod music;
 mod notices;
 mod ops;
 mod patches;
@@ -978,6 +979,7 @@ impl AppState {
             &self.config.background_dirs(),
             &self.config.builtin_artwork(),
             &self.config.paths().artwork().systems(),
+            &self.config.paths().artwork(),
         ));
         *self.appearance.write().unwrap_or_else(|e| e.into_inner()) = fresh;
     }
@@ -1012,6 +1014,7 @@ pub fn router(state: AppState) -> Router {
                 .route("/media/decorations/{set}/{*path}", get(api::decoration_file))
                 .route("/media/backgrounds/{id}", get(appearance::background_file))
                 .route("/media/systems/{id}", get(appearance::photo_file))
+                .route("/media/music/{id}", get(music::track_file))
                 .route("/media/ratings/esrb/{file}", get(api::esrb_file))
                 .route("/media/backups/{name}", get(admin::backup_file))
                 .route_layer(middleware::from_fn_with_state(
@@ -1181,9 +1184,10 @@ fn metadata_providers(
 }
 
 /// Writes the built-in artwork into `dir`, laid out as `<data>/artwork`: the backgrounds and
-/// system photos, the `sovemu` decorations, and the ESRB icons.
+/// system photos, the `sovemu` decorations, the ESRB icons and the menus' music.
 fn write_builtin_artwork(dir: &sovemu_library::layout::ArtworkDir) -> std::io::Result<()> {
     appearance::write_builtin(dir)?;
+    music::write_builtin(dir)?;
     decorations::write_builtin(&dir.decorations())?;
     sovemu_library::layout::write_esrb(dir)
 }
@@ -1337,6 +1341,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         &config.background_dirs(),
         &config.builtin_artwork(),
         &config.paths().artwork().systems(),
+        &config.paths().artwork(),
     ));
     let clients = client_ids(&config.data_dir)?;
     let asset_key = sovemu_assets::load_key(config.asset_key.as_deref(), &config.data_dir)?;

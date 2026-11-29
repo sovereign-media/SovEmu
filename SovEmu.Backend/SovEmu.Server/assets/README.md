@@ -57,3 +57,13 @@ its `PHOTOS`, then an entry in `BUILTIN_PHOTOS` (`src/appearance.rs`) and a row 
 | `intellivision.webp` | `Mattel-Intellivision-Console-FL.jpg` (white background removed) | Public domain | Evan-Amos                                        |
 | `colecovision.webp`  | `ColecoVision-wController-L.png`                                 | CC0           | OliverGalvin                                     |
 | `vectrex.webp`       | `GCE-Vectrex-Bare-FL.jpg` (white background removed)             | Public domain | Evan-Amos                                        |
+
+## `music/`
+
+The menus' music, played by every client (`src/music.rs`): MP3s, written into the built-in
+artwork folder's `music/` and served as signed `/media/music/<id>` URLs. A new track is a file
+here, an entry in `BUILTIN_TRACKS` and a row below.
+
+| File      | Where it came from                                                         | Licence      |
+| --------- | -------------------------------------------------------------------------- | ------------ |
+| `007.mp3` | The Android app's menu music (`SovEmu.Android`, `common/feature/src/main/assets/music/`), moved here | Not recorded |

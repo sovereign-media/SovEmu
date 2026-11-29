@@ -1,5 +1,6 @@
-//! How the server looks in every client: the background behind every screen (one for everyone,
-//! the admin's choice), and each system's photo (`System.photoUrl`, in `library`).
+//! How the server looks and sounds in every client: the background behind every screen (one for
+//! everyone, the admin's choice), each system's photo (`System.photoUrl`, in `library`), and the
+//! menus' music.
 
 use super::*;
 use crate::activity::{Entry, Kind};
@@ -30,6 +31,24 @@ impl Background {
     }
 }
 
+/// A track the menus play: the built-in ones, and the admin's own from `<data>/artwork/music`.
+#[derive(SimpleObject)]
+pub(super) struct MusicTrack {
+    /// Its id in URLs, from its file's name: `007`, `green-hill-zone-masato-nakamura`.
+    pub(super) id: String,
+    /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
+    pub(super) filename: String,
+    /// From the file's name: "Green Hill Zone" from `Green Hill Zone(Masato Nakamura).mp3`,
+    /// underscores read as spaces; "Title theme" from `title-theme.mp3`.
+    pub(super) title: String,
+    /// From the file's name, in brackets at its end: "Masato Nakamura". Null without one.
+    pub(super) artist: Option<String>,
+    /// The track (MP3 or M4A): a URL signed for this user, served with range requests.
+    pub(super) url: String,
+    /// One SovEmu ships, rather than the admin's own.
+    pub(super) builtin: bool,
+}
+
 /// The backgrounds there are, and the one chosen.
 #[derive(SimpleObject)]
 pub(super) struct AppearanceSettings {
@@ -55,6 +74,26 @@ impl AppearanceQuery {
         let user = user(ctx).await?;
         let image = crate::appearance::current(state(ctx)).await.api()?;
         Ok(image.map(|i| Background::of(ctx, &user, &i)))
+    }
+
+    /// The music clients play in their menus, shuffled: the playlist, each track's file, title
+    /// and artist; empty for none. A client plays these rather than any of its own.
+    async fn menu_music(&self, ctx: &Context<'_>) -> Result<Vec<MusicTrack>> {
+        let user = user(ctx).await?;
+        let assets = &state(ctx).assets;
+        Ok(state(ctx)
+            .appearance()
+            .music
+            .iter()
+            .map(|t| MusicTrack {
+                id: t.id.clone(),
+                filename: t.filename.clone(),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                url: assets.sign(user.id, &format!("/media/music/{}", t.id)),
+                builtin: t.builtin,
+            })
+            .collect())
     }
 
     /// Admins: every background, and the one chosen.
