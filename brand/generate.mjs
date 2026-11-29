@@ -19,9 +19,8 @@
  *   SovEmu.Web/public/             favicon.svg, apple-touch-icon.png, sovemu-mark.svg (the brand mark)
  *   SovEmu.Docs/public/            favicon.svg (the mark, blue on light browsers, white on dark) with
  *                                  favicon-light.svg and favicon-dark.svg, the apps' icon as
- *                                  apple-touch-icon.png, and
- *                                  sovemu-banner.svg (the mark and the two-tone name on the apps' backdrop),
- *                                  sovemu-mark.svg (the brand mark, next to the name in the header)
+ *                                  apple-touch-icon.png, and sovemu-mark.svg (the brand mark, next to
+ *                                  the name in the header)
  *   SovEmu.Android/common/...      the launcher icon's foreground (and themed layer) and its
  *                                  background, the TV banner (mark and name), and the design system's mark
  *   SovEmu.iOS/Apps/Mobile/Assets.xcassets   the app icon and the mark
@@ -469,20 +468,16 @@ write(
   }),
 );
 
-// Docs: the apps' look, as the Android app has it. The favicon and home-screen icon are the
-// launcher icon (the mark 50% of the height on the apps' backdrop, as the adaptive icon's 54dp of
-// 108), rounded for the favicon; the banner is the TV banner's lockup, the mark and the two-tone
-// name on the backdrop, for the landing page.
-/** The apps' icon on a 512 square: the mark, half its height, on the backdrop; rounded or full bleed. */
-function appIcon(rounded) {
+// Docs: the brand mark, as the apps draw their corner, and the apps' icon for home screens (the
+// mark 50% of the height on the apps' backdrop, as the adaptive icon's 54dp of 108).
+/** The apps' icon, full bleed on a 512 square: the mark, half its height, on the backdrop. */
+function appIcon() {
   const scale = 256 / H;
-  const body =
-    appBackdrop(512, 512) +
-    `<g transform="translate(${n((512 - W * scale) / 2)} ${n((512 - H * scale) / 2)}) scale(${n(scale)})">${markShapes(WHITE)}</g>`;
   return svg(
     512,
     512,
-    rounded ? `<clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath><g clip-path="url(#tile)">${body}</g>` : body,
+    appBackdrop(512, 512) +
+      `<g transform="translate(${n((512 - W * scale) / 2)} ${n((512 - H * scale) / 2)}) scale(${n(scale)})">${markShapes(WHITE)}</g>`,
     'SovEmu',
   );
 }
@@ -506,7 +501,6 @@ write(
 write(join(docs, 'favicon-light.svg'), squareMark(BLUE));
 write(join(docs, 'favicon-dark.svg'), squareMark(WHITE));
 // Home screens want an opaque tile: the apps' icon.
-write(join(docs, 'apple-touch-icon.png'), png(appIcon(false), 180, true));
-write(join(docs, 'sovemu-banner.svg'), tvShelf(1280, 720));
+write(join(docs, 'apple-touch-icon.png'), png(appIcon(), 180, true));
 // The brand mark in the accent, alone, next to the two-tone name in the header (as the apps' corner).
 write(join(docs, 'sovemu-mark.svg'), mark(BLUE));
