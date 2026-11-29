@@ -833,7 +833,7 @@ async fn media_file(
 
 /// Serves `file`, with range support (so browsers can stream a video), kept a day by browsers:
 /// artwork changes only on a rescrape.
-async fn serve_media(
+pub(crate) async fn serve_media(
     file: std::path::PathBuf,
     request: axum::extract::Request,
 ) -> ApiResult<axum::response::Response> {

@@ -2751,6 +2751,62 @@ async fn backgrounds_and_system_photos_are_served_and_the_admin_chooses() {
 }
 
 #[tokio::test]
+async fn menu_music_is_served_signed_and_streams_by_range() {
+    let mut h = Harness::new("music", false).await;
+    h.sign_up_admin().await;
+    let music = "{ menuMusic { id name url builtin } }";
+
+    // None until the built-in artwork folder holds one (the harness's starts empty).
+    assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
+    // The built-in track, from the built-in artwork folder, as the image writes it.
+    crate::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
+    h.ok("mutation { scanLibrary { found } }", json!({})).await;
+    let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
+    assert_eq!(tracks.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (tracks[0]["id"].clone(), tracks[0]["builtin"].clone()),
+        (json!("007"), json!(true))
+    );
+    let url = tracks[0]["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("/media/music/007?") && url.contains("Sov-Signature="));
+    let (status, body, headers) = h.get_raw(&url).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/mpeg");
+    assert!(body.len() > 1_000_000, "the whole track");
+    assert_eq!(
+        h.call("GET", "/media/music/007", None).await.0,
+        StatusCode::UNAUTHORIZED,
+        "unsigned"
+    );
+
+    // A range: the apps' players (AVPlayer above all) stream audio only from a server that
+    // answers one.
+    let request = Request::builder()
+        .method("GET")
+        .uri(&url)
+        .header(header::RANGE, "bytes=0-99")
+        .body(Body::empty())
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(response.headers()[header::CONTENT_RANGE].to_str().unwrap().starts_with("bytes 0-99/"));
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes().len(), 100);
+
+    // The admin's own, found by the next scan, after the built-in one; a viewer gets them too.
+    std::fs::create_dir_all(h.dir.join("artwork/music")).unwrap();
+    std::fs::write(h.dir.join("artwork/music/title-theme.m4a"), b"not really aac").unwrap();
+    h.ok("mutation { scanLibrary { found } }", json!({})).await;
+    h.switch_to_new_viewer("kid").await;
+    let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
+    let names: Vec<&str> =
+        tracks.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["007", "Title theme"]);
+    let (status, body, _) = h.get_raw(tracks[1]["url"].as_str().unwrap()).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, b"not really aac".as_slice()));
+    assert_eq!(h.get_raw("/media/music/nope").await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn the_environment_locks_the_background() {
     let mut h =
         Harness::new_with("appearance-env", false, vec!["--background".into(), "screens".into()])

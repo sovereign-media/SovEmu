@@ -2163,6 +2163,28 @@ type MirrorSync {
 	error: String
 }
 
+"""
+A track the menus play: the built-in ones, and the admin's own from `<data>/artwork/music`.
+"""
+type MusicTrack {
+	"""
+	Its file's name without the extension: `007`, `title-theme`.
+	"""
+	id: String!
+	"""
+	As shown: "Title theme".
+	"""
+	name: String!
+	"""
+	The track (MP3 or M4A): a URL signed for this user, served with range requests.
+	"""
+	url: String!
+	"""
+	One SovEmu ships, rather than the admin's own.
+	"""
+	builtin: Boolean!
+}
+
 type Mutation {
 	"""
 	First run: creates the admin account. Only while no account exists. The browser is then
@@ -2899,6 +2921,11 @@ type Query {
 	time it is asked (`random`); null for none.
 	"""
 	background: Background
+	"""
+	The music clients play in their menus, shuffled; empty for none. A client plays these
+	rather than any of its own.
+	"""
+	menuMusic: [MusicTrack!]!
 	"""
 	Admins: every background, and the one chosen.
 	"""

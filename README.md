@@ -60,7 +60,8 @@ have the same layout: a file in `/sov-data/artwork` replaces the built-in one at
 │   ├── backgrounds/  dither, lattice, screens  │   ├── backgrounds/        your own, or replacements
 │   ├── systems/      <system>.webp photos      │   ├── systems/            <system>.webp replaces a photo
 │   ├── decorations/  sovemu/ frames            │   ├── decorations/        your sets (Batocera layout)
-│   └── ratings/esrb/ ec|e|e10|t|m|ao|rp.png    │   ├── ratings/esrb/       <rating>.png replaces an icon
+│   ├── ratings/esrb/ ec|e|e10|t|m|ao|rp.png    │   ├── ratings/esrb/       <rating>.png replaces an icon
+│   └── music/        the menus' music (.mp3)   │   ├── music/              .mp3 or .m4a, added to the menus'
 │                                               │   └── games/<game id>/    box, shot, marquee .webp; video.mp4
 ├── bin/          sovemu-server, sovemu-worker  ├── sovemu.db, server.json
 ├── cores/        cores, manifest.json, system/ ├── saves/<user>/<system>/
@@ -70,6 +71,10 @@ have the same layout: a file in `/sov-data/artwork` replaces the built-in one at
                                                 └── cache/                  safe to delete
 /sov-library/  (read-only)  the ROMs, never written
 ```
+
+Every client plays the server's menu music (`menuMusic`, signed `/media/music/<id>` URLs), so none
+ships its own: the built-in track, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, offered
+by file name and found again at each library scan. One named like the built-in track replaces it.
 
 An image that finds no database in `/sov-data` but one in `/data` (where data lived before)
 refuses to start, so a volume still mounted at the old place never looks like an empty server.
