@@ -17,7 +17,9 @@
  *   brand/sovemu-wordmark.svg ("Sov" white, "Emu" in the accent, for dark backgrounds),
  *   brand/png/                     the icon as PNG at store and general sizes
  *   SovEmu.Web/public/             favicon.svg, apple-touch-icon.png, sovemu-mark.svg (the brand mark)
- *   SovEmu.Docs/public/            the apps' icon as favicon.svg and apple-touch-icon.png, and
+ *   SovEmu.Docs/public/            favicon.svg (the mark, blue on light browsers, white on dark) with
+ *                                  favicon-light.svg and favicon-dark.svg, the apps' icon as
+ *                                  apple-touch-icon.png, and
  *                                  sovemu-banner.svg (the mark and the two-tone name on the apps' backdrop),
  *                                  sovemu-mark.svg (the brand mark, next to the name in the header)
  *   SovEmu.Android/common/...      the launcher icon's foreground (and themed layer) and its
@@ -484,8 +486,26 @@ function appIcon(rounded) {
     'SovEmu',
   );
 }
+/**
+ * The brand mark alone, transparent, centred on a square (a tab draws its icon square), with
+ * `style` (a style that colours it), if any, before the shapes.
+ */
+const squareMark = (fill, style = '') => {
+  const x = (H - W) / 2;
+  return svg(H, H, `${style}<g transform="translate(${n(x)} 0)">${markShapes(fill)}</g>`, 'SovEmu');
+};
 const docs = join(clients, 'SovEmu.Docs', 'public');
-write(join(docs, 'favicon.svg'), appIcon(true));
+// The favicon: the mark alone, so it is the tab's own colour behind it, in the blue on a light
+// browser and in white on a dark one, where the blue would sink. favicon.svg switches by itself
+// (a style for the colour scheme); favicon-light and -dark are the two fixed, for browsers that
+// read the page's media query instead of the icon's.
+write(
+  join(docs, 'favicon.svg'),
+  squareMark(BLUE, `<style>path{fill:${BLUE}}@media (prefers-color-scheme: dark){path{fill:${WHITE}}}</style>`),
+);
+write(join(docs, 'favicon-light.svg'), squareMark(BLUE));
+write(join(docs, 'favicon-dark.svg'), squareMark(WHITE));
+// Home screens want an opaque tile: the apps' icon.
 write(join(docs, 'apple-touch-icon.png'), png(appIcon(false), 180, true));
 write(join(docs, 'sovemu-banner.svg'), tvShelf(1280, 720));
 // The brand mark in the accent, alone, next to the two-tone name in the header (as the apps' corner).
