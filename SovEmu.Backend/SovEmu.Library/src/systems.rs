@@ -84,6 +84,17 @@ impl System {
             _ => 1,
         }
     }
+
+    /// Threads a VP8 frame of its games is encoded on, when neither
+    /// `SovEmu__Systems__<id>__VideoThreads` nor `SovEmu__Streaming__Video__Threads` says. One
+    /// for the 2D systems, where more only wait on each other and choose worse
+    /// (docs/research/encode-threads-2026-11.md); four for the 3D ones, whose busy pictures one
+    /// thread cannot keep up with. That was seen in live PlayStation 2 sessions at 640×448, not
+    /// benched: 14–17 ms a frame on one thread, all of a 60 Hz frame (the stream fell to 42–48
+    /// fps), and 2–7 ms on four. A bench on free 3D content would settle the number.
+    pub fn default_video_threads(&self) -> u32 {
+        if self.needs_gpu { 4 } else { 1 }
+    }
 }
 
 /// What a session's worker may use when neither the environment nor an admin says
@@ -777,6 +788,17 @@ mod tests {
         }
         assert_eq!(prescale("gb"), 1, "four greys: no colour to keep");
         assert_eq!(prescale("psx"), 1, "3D games not measured");
+    }
+
+    #[test]
+    fn the_3d_systems_encode_vp8_on_four_threads_by_default() {
+        let threads = |id| by_id(id).unwrap().default_video_threads();
+        for id in ["n64", "dreamcast", "gamecube", "ps2"] {
+            assert_eq!(threads(id), 4, "{id}");
+        }
+        for id in ["nes", "snes", "megadrive", "gba", "psx"] {
+            assert_eq!(threads(id), 1, "{id}");
+        }
     }
 
     #[test]
