@@ -19,8 +19,9 @@ const MAX_NAME: usize = 80;
 /// Widest and tallest display believed, in pixels.
 const MAX_DISPLAY: i32 = 16_384;
 
-/// A video codec a client may decode. The worker encodes VP8 and H.264 today; the rest are
-/// named so a client's document need not change when their encoders arrive.
+/// A video codec a client may decode. The worker encodes VP8 alone today (H.264 was removed,
+/// sovereign-media/SovEmu#336); the rest are named so a client's document need not change when
+/// their encoders arrive.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum VideoCodec {

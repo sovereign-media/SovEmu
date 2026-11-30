@@ -400,9 +400,9 @@ pub struct Pipeline {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoPath {
-    /// `h264` or `vp8`.
+    /// `vp8` (the only codec since sovereign-media/SovEmu#336; the field stays for the next).
     pub codec: String,
-    /// `vaapi`, `nvenc`, `x264` or `libvpx`.
+    /// `libvpx`.
     pub encoder: String,
     /// The encoder runs on a GPU.
     pub hardware: bool,
@@ -722,7 +722,9 @@ mod tests {
         assert!(matches!(ClientStats::decode(&long), Err(DecodeError::BadStats(_))));
     }
 
-    /// The same bytes as `protocol.test.ts` (and the apps' protocol tests decode them too).
+    /// The same bytes as `protocol.test.ts` (and the apps' protocol tests decode them too). Its
+    /// H.264 values are from before #336 removed H.264: they are only strings to the format, and
+    /// the vector is the clients' too, so it is left as it is.
     pub(crate) const PIPELINE_VECTOR: &[u8] = br#"{"renderer":"llvmpipe","renderer_software":true,"video":{"codec":"h264","encoder":"x264","hardware":false,"fallbacks":[{"encoder":"vaapi","reason":"no device"}],"width":256,"height":224,"fps":60.0,"kbps":3500,"limited_by":"client","estimate_kbps":4200},"audio":{"codec":"opus","source_hz":32040.0,"kbps":128},"run_ahead":1}"#;
 
     #[test]
@@ -762,7 +764,9 @@ mod tests {
         assert!(matches!(Pipeline::decode(b"\x04\x01{}"), Err(DecodeError::WrongType(0x04))));
     }
 
-    /// The same bytes as `protocol.test.ts` (and the apps' protocol tests decode them too).
+    /// The same bytes as `protocol.test.ts` (and the apps' protocol tests decode them too). Its
+    /// H.264 values are from before #336 removed H.264: they are only strings to the format, and
+    /// the vector is the clients' too, so it is left as it is.
     pub(crate) const LINK_VECTOR: &[u8] = br#"{"state":"done","elapsed_ms":640,"budget_ms":2000,"path":"relay-udp","estimate_kbps":18200,"start_kbps":12000,"rtt_ms":24.5,"stopped_by":"ceiling"}"#;
 
     #[test]

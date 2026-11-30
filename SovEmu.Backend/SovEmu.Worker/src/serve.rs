@@ -54,7 +54,6 @@ pub(crate) fn run(args: ServeArgs) -> Result<()> {
             input_lapse_ms: args.input_lapse_ms,
             gpu: args.gpu.0.clone(),
             video_codec: args.video_codec,
-            video_encoder: args.video_encoder,
             video_prescale: args.video_prescale,
             video_screen_content: args.video_screen_content,
             video_cpu_used: args.video_cpu_used,

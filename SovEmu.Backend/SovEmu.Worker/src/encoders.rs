@@ -9,12 +9,14 @@
 //! Every encoder runs exactly as a session would run it (the same settings, the same threads:
 //! VP8's speed and threads are the server's, `--video-cpu-used` and `--video-threads`),
 //! on a moving picture like a game's at that size (see [`SIZES`]), and the time measured is the
-//! whole step a session pays: colour conversion, the upload to a GPU where there is one, and the
-//! encode. They run one after another, never side by side, so one encoder's threads do not slow
+//! whole step a session pays: colour conversion and the encode. They run one after another, never side by side, so one encoder's threads do not slow
 //! another's timing. The whole test fits a budget (`--budget-ms`, 10 seconds): each encoder has
 //! an equal share. One still running when its share is up works at the sizes it finished and is
 //! reported too slow at the one it was on (`too_slow_at`), which the server will not send it at;
 //! one that finished no size does not work.
+//!
+//! VP8 (libvpx) is the only encoder today: H.264 was removed (sovereign-media/SovEmu#336). The
+//! report keeps its shape, a row per encoder, for the codecs to come.
 
 use std::io::Write;
 use std::sync::mpsc;
@@ -22,9 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Serialize;
-use sovemu_media::{
-    H264Backend, H264Config, H264Encoder, H264Preference, Vp8Config, Vp8Encoder, X264_THREADS,
-};
+use sovemu_media::{Vp8Config, Vp8Encoder};
 
 /// The sizes timed, and the picture at each: a 2D console's at 1× and at 2× (a Mega Drive's
 /// 320×224 doubled, as the 2D systems are sent by default), and 720p for a 3D system scaled up.
@@ -51,6 +51,9 @@ const TIMED: usize = 60;
 const PICTURES: usize = 12;
 /// The bitrate tested at, kbit/s: a stream's default start.
 const KBPS: u32 = 5000;
+/// How long past its deadline an encoder is waited for, for the frame being encoded as the
+/// deadline passes. It comes out of the encoder's share, so the test ends within its budget.
+const PATIENCE: Duration = Duration::from_millis(100);
 
 /// One size's result for an encoder.
 #[derive(Debug, Serialize)]
@@ -67,9 +70,9 @@ struct Timing {
 /// One encoder's result.
 #[derive(Debug, Serialize)]
 struct Encoder {
-    /// `vp8` or `h264`.
+    /// `vp8`.
     codec: &'static str,
-    /// `libvpx`, `vaapi`, `nvenc` or `x264`.
+    /// `libvpx`.
     encoder: &'static str,
     /// It encodes on a GPU.
     hardware: bool,
@@ -98,27 +101,17 @@ struct Report {
 #[derive(Debug, Clone, Copy)]
 enum Candidate {
     Vp8,
-    H264(H264Backend),
 }
 
 impl Candidate {
     /// Every encoder a session could use on this platform, in the order they are tested.
     fn all() -> Vec<Self> {
-        let mut all = vec![Self::Vp8];
-        if cfg!(target_os = "linux") {
-            all.extend([Self::H264(H264Backend::Vaapi), Self::H264(H264Backend::Nvenc)]);
-        }
-        all.push(Self::H264(H264Backend::Software));
-        all
+        vec![Self::Vp8]
     }
 
     fn describe(self, vp8: &Vp8Config) -> Encoder {
         let (codec, encoder, hardware, threads) = match self {
             Self::Vp8 => ("vp8", "libvpx", false, Some(vp8.threads)),
-            Self::H264(backend) => {
-                let threads = (!backend.is_hardware()).then_some(X264_THREADS);
-                ("h264", backend.name(), backend.is_hardware(), threads)
-            }
         };
         Encoder {
             codec,
@@ -208,26 +201,13 @@ enum Progress {
 fn test(
     candidate: Candidate,
     vp8_config: Vp8Config,
-    device: Option<String>,
     pictures: &[Vec<Vec<u8>>],
     deadline: Instant,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Option<(u32, u32)>, String> {
-    let mut vp8 = None;
-    let mut h264 = None;
-    match candidate {
-        Candidate::Vp8 => {
-            vp8 = Some(Vp8Encoder::new(Vp8Config { bitrate_kbps: KBPS, ..vp8_config }));
-        }
-        Candidate::H264(backend) => {
-            h264 = Some(H264Encoder::new(H264Config {
-                bitrate_kbps: KBPS,
-                preference: H264Preference::Only(backend),
-                device,
-                ..H264Config::default()
-            }));
-        }
-    }
+    let mut encoder = match candidate {
+        Candidate::Vp8 => Vp8Encoder::new(Vp8Config { bitrate_kbps: KBPS, ..vp8_config }),
+    };
     for (i, (&(width, height, _), frames)) in SIZES.iter().zip(pictures).enumerate() {
         let mut times = Vec::with_capacity(TIMED);
         for n in 0..WARM_UP + TIMED {
@@ -239,20 +219,9 @@ fn test(
             }
             let rgba = &frames[n % frames.len()];
             let from = Instant::now();
-            let encoded = match (&mut vp8, &mut h264) {
-                (Some(encoder), _) => encoder.encode(rgba, width, height),
-                (_, Some(encoder)) => encoder.encode(rgba, width, height),
-                _ => unreachable!("one encoder is made above"),
-            };
+            let encoded = encoder.encode(rgba, width, height);
             let took = from.elapsed();
             encoded.map_err(|e| e.to_string())?;
-            // Asked for one encoder only: a fall back to x264 is this one not working.
-            if let (Candidate::H264(backend), Some(encoder)) = (candidate, &h264)
-                && encoder.backend() != Some(backend)
-            {
-                let why = encoder.fallbacks().map(|(_, why)| why.to_owned()).next();
-                return Err(why.unwrap_or_else(|| "it did not open".into()));
-            }
             if n >= WARM_UP {
                 times.push(took.as_secs_f64() * 1000.0);
             }
@@ -276,15 +245,11 @@ fn round(ms: f64) -> f64 {
 }
 
 /// Runs the test and prints its report. `vp8` is how sessions encode VP8 (its bitrate aside).
-pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64, vp8: Vp8Config) -> Result<()> {
+pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
     // Drivers may print to stdout; the JSON report must be the only thing on it.
     let mut out = sovemu_retro_host::take_stdout()?;
     let started = Instant::now();
     let budget = Duration::from_millis(budget_ms);
-    let device = match &gpu.0 {
-        Some(sovemu_retro_host::GpuChoice::Device(node)) => Some(node.clone()),
-        _ => None,
-    };
     let pictures: std::sync::Arc<Vec<Vec<Vec<u8>>>> = std::sync::Arc::new(
         SIZES
             .iter()
@@ -297,20 +262,20 @@ pub(crate) fn run(gpu: &crate::GpuArg, budget_ms: u64, vp8: Vp8Config) -> Result
     for (i, candidate) in candidates.iter().copied().enumerate() {
         let mut result = candidate.describe(&vp8);
         // An equal share of what is left: an encoder that fails at once leaves its share to
-        // the rest.
+        // the rest. The wait past the deadline comes out of it.
         let left = budget.saturating_sub(started.elapsed());
         let share = left / (candidates.len() - i) as u32;
-        let deadline = Instant::now() + share;
+        let deadline = Instant::now() + share.saturating_sub(PATIENCE);
         let (tx, rx) = mpsc::channel();
-        let (device, pictures) = (device.clone(), pictures.clone());
+        let pictures = pictures.clone();
         // On a thread of its own, so an encoder stuck inside its library cannot hold the
         // report up: it is left behind, and ends with the process.
         std::thread::spawn(move || {
-            let done = test(candidate, vp8, device, &pictures, deadline, &tx);
+            let done = test(candidate, vp8, &pictures, deadline, &tx);
             let _ = tx.send(Progress::Done(done));
         });
         // A little past the deadline, for the frame being encoded as it passes.
-        let patience = deadline + Duration::from_millis(100);
+        let patience = deadline + PATIENCE;
         loop {
             match rx.recv_timeout(patience.saturating_duration_since(Instant::now())) {
                 Ok(Progress::Timing(timing)) => result.timings.push(timing),

@@ -25,7 +25,7 @@ pub struct Timing {
     pub height: u32,
     /// Frames timed.
     pub frames: u32,
-    /// Milliseconds a frame: colour conversion, any upload to a GPU, and the encode.
+    /// Milliseconds a frame: colour conversion and the encode.
     pub mean_ms: f64,
     pub p95_ms: f64,
 }
@@ -33,9 +33,10 @@ pub struct Timing {
 /// One encoder the worker tried.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Encoder {
-    /// `vp8` or `h264`.
+    /// `vp8` (a report stored by a server from before sovereign-media/SovEmu#336 may also hold
+    /// `h264` rows, which nothing chooses any more).
     pub codec: String,
-    /// `libvpx`, `vaapi`, `nvenc` or `x264`.
+    /// `libvpx`.
     pub encoder: String,
     /// It encodes on a GPU.
     pub hardware: bool,
@@ -127,19 +128,11 @@ pub struct Vp8Settings {
     pub threads: u32,
 }
 
-/// Runs the test in a worker (with the workers' cleared environment). `gpu` is what sessions
-/// get as `--gpu`: a render node is where VA-API encodes.
-pub async fn test(
-    worker: &Path,
-    gpu: &str,
-    vp8: Vp8Settings,
-    env: &[(String, String)],
-) -> EncoderTest {
+/// Runs the test in a worker (with the workers' cleared environment).
+pub async fn test(worker: &Path, vp8: Vp8Settings, env: &[(String, String)]) -> EncoderTest {
     let mut command = tokio::process::Command::new(worker);
     command
         .arg("encoders")
-        .arg("--gpu")
-        .arg(gpu)
         // Joined with `=`: as two words, a negative speed would read as a flag of its own.
         .arg(format!("--video-cpu-used={}", vp8.cpu_used))
         .arg(format!("--video-threads={}", vp8.threads))
@@ -183,6 +176,7 @@ mod tests {
 
     #[test]
     fn the_workers_report_reads_and_summarises() {
+        // As an older server stored it, with H.264's rows: it still reads.
         let json = r#"{
             "encoders": [
                 {"codec": "vp8", "encoder": "libvpx", "hardware": false, "threads": 1, "works": true,
@@ -218,7 +212,7 @@ mod tests {
     #[tokio::test]
     async fn a_worker_that_cannot_be_run_leaves_a_note_not_an_error() {
         let vp8 = super::Vp8Settings { cpu_used: -2, threads: 1 };
-        let test = super::test(Path::new("/no/such/sovemu-worker"), "auto", vp8, &[]).await;
+        let test = super::test(Path::new("/no/such/sovemu-worker"), vp8, &[]).await;
         assert!(test.encoders.is_empty());
         assert!(test.note.as_deref().unwrap().starts_with("running the encoder test"));
         assert!(test.summary().contains("gave no answer"));

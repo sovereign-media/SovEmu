@@ -149,7 +149,7 @@ fn round1(x: f64) -> f64 {
 /// What the session knows at report time, beyond the counts.
 pub(crate) struct Now {
     pub(crate) video_kbps_target: u32,
-    /// The video encoder in use (`vaapi`, `x264`, `libvpx`…), once one has opened.
+    /// The video encoder in use (`libvpx`), once one has opened.
     pub(crate) video_encoder: Option<&'static str>,
     pub(crate) estimate_kbps: Option<u64>,
     /// The limit the client's own stats have put on the bitrate, while there is one.
@@ -399,7 +399,7 @@ mod tests {
     fn now() -> Now {
         Now {
             video_kbps_target: 2500,
-            video_encoder: Some("x264"),
+            video_encoder: Some("libvpx"),
             estimate_kbps: Some(4000),
             client_limit_kbps: None,
             run_ahead: 1,

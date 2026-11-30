@@ -3473,11 +3473,11 @@ type StreamPipeline {
 	"""
 	rendererSoftware: Boolean!
 	"""
-	`h264` or `vp8`.
+	`vp8`.
 	"""
 	videoCodec: String!
 	"""
-	`vaapi`, `nvenc`, `x264` or `libvpx`.
+	`libvpx`.
 	"""
 	videoEncoder: String!
 	"""
@@ -3697,11 +3697,11 @@ A video encoder the startup test ran, exactly as a game's session would run it.
 """
 type TestedEncoder {
 	"""
-	`vp8` or `h264`.
+	`vp8`.
 	"""
 	codec: String!
 	"""
-	`libvpx`, `vaapi`, `nvenc` or `x264`.
+	`libvpx`.
 	"""
 	encoder: String!
 	"""
@@ -3799,8 +3799,9 @@ type UserStorage {
 }
 
 """
-A video codec a client may decode. The worker encodes VP8 and H.264 today; the rest are
-named so a client's document need not change when their encoders arrive.
+A video codec a client may decode. The worker encodes VP8 alone today (H.264 was removed,
+sovereign-media/SovEmu#336); the rest are named so a client's document need not change when
+their encoders arrive.
 """
 enum VideoCodec {
 	VP8
