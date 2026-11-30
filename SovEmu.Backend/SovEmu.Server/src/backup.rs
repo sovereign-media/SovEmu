@@ -130,7 +130,8 @@ fn write_zip(
     manifest: &Manifest,
 ) -> Result<BackupFile> {
     let partial = dir.join(format!(".{name}.partial"));
-    let mut zip = zip::ZipWriter::new(io::BufWriter::new(File::create(&partial)?));
+    let out = File::create(&partial).with_context(|| format!("creating {}", partial.display()))?;
+    let mut zip = zip::ZipWriter::new(io::BufWriter::new(out));
     let options = |bytes: u64| {
         zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
@@ -152,7 +153,7 @@ fn write_zip(
     }
     zip.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     let path = dir.join(name);
-    fs::rename(&partial, &path)?;
+    fs::rename(&partial, &path).with_context(|| format!("naming {}", path.display()))?;
     describe(&path).with_context(|| format!("reading {}", path.display()))
 }
 
@@ -247,7 +248,8 @@ fn prune(dir: &Path, keep: u32) -> Result<usize> {
     }
     let old: Vec<BackupFile> = list(dir)?.into_iter().skip(keep as usize).collect();
     for b in &old {
-        fs::remove_file(dir.join(&b.name))?;
+        let old = dir.join(&b.name);
+        fs::remove_file(&old).with_context(|| format!("deleting {}", old.display()))?;
     }
     Ok(old.len())
 }
@@ -312,7 +314,7 @@ pub(crate) fn restore(paths: &DataPaths, backup: &Path) -> Result<Restored> {
     }
 
     let aside = paths.root().join(format!("before-restore-{}", stamp(SystemTime::now())));
-    fs::create_dir_all(&aside)?;
+    fs::create_dir_all(&aside).with_context(|| format!("creating {}", aside.display()))?;
     let database = paths.database();
     let db_name = database.file_name().unwrap_or_default().to_owned();
     for (from, to) in [
@@ -322,8 +324,13 @@ pub(crate) fn restore(paths: &DataPaths, backup: &Path) -> Result<Restored> {
         (paths.root().join(KEYS), aside.join(KEYS)),
         (paths.all_saves(), aside.join("saves")),
     ] {
-        if from.exists() {
-            fs::rename(&from, &to).with_context(|| format!("moving {} aside", from.display()))?;
+        // Moved if it is there. SQLite's `-wal` and `-shm` come and go with its connections, so
+        // one can be gone between a check and the move: nothing to keep, not an error.
+        match fs::rename(&from, &to) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("moving {} aside", from.display()));
+            }
+            _ => {}
         }
     }
 
@@ -339,14 +346,17 @@ pub(crate) fn restore(paths: &DataPaths, backup: &Path) -> Result<Restored> {
             _ => continue,
         };
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         // Each file whole, or not at all: beside its name, then renamed.
         let partial = with_suffix(&target, ".restoring");
-        io::copy(&mut entry, &mut File::create(&partial)?)?;
-        fs::rename(&partial, &target)?;
+        let written = File::create(&partial).and_then(|mut f| io::copy(&mut entry, &mut f));
+        written.with_context(|| format!("writing {}", partial.display()))?;
+        fs::rename(&partial, &target).with_context(|| format!("restoring {}", target.display()))?;
     }
-    fs::write(&marker_file, serde_json::to_vec_pretty(&marker)?)?;
+    let marker_json = serde_json::to_vec_pretty(&marker)?;
+    fs::write(&marker_file, marker_json)
+        .with_context(|| format!("writing {}", marker_file.display()))?;
     Ok(Restored::Done { aside })
 }
 
