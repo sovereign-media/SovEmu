@@ -1,6 +1,6 @@
 //! A frame as a core draws it (RGBA, XRGB8888, RGB565 or 0RGB1555) → I420 (planar 4:2:0) or
 //! NV12 (the same, chroma interleaved), with BT.601 limited-range coefficients, which is what
-//! VP8 and H.264 decoders assume when the stream carries no colour metadata.
+//! video decoders assume when the stream carries no colour metadata.
 //!
 //! Chroma is the average of each 2×2 block; with an odd width or height the last column or row
 //! is averaged with itself. 5- and 6-bit channels are widened as RetroHost widens them
@@ -125,37 +125,6 @@ impl Source<'_> {
                 copy_plane(y, width, out.y, out.y_stride);
                 copy_plane(u, chroma_len(width), out.u, out.u_stride);
                 copy_plane(v, chroma_len(width), out.v, out.v_stride);
-            }
-        }
-    }
-
-    /// Writes the frame into NV12 planes.
-    pub(crate) fn write_nv12(
-        &self,
-        width: usize,
-        height: usize,
-        y: &mut [u8],
-        y_stride: usize,
-        uv: &mut [u8],
-        uv_stride: usize,
-    ) {
-        match self {
-            Self::Packed(pixels, layout) => {
-                convert(pixels, *layout, width, height, y, y_stride, Interleaved { uv, uv_stride })
-            }
-            Self::I420(src) => {
-                let (sy, su, sv) = split_i420(src, width, height);
-                copy_plane(sy, width, y, y_stride);
-                let cw = chroma_len(width);
-                for (row, (u, v)) in
-                    uv.chunks_mut(uv_stride).zip(su.chunks_exact(cw).zip(sv.chunks_exact(cw)))
-                {
-                    for (pair, (&u, &v)) in
-                        row.as_chunks_mut::<2>().0.iter_mut().zip(u.iter().zip(v))
-                    {
-                        *pair = [u, v];
-                    }
-                }
             }
         }
     }
@@ -486,7 +455,8 @@ mod tests {
         );
 
         let (mut ny, mut nuv) = (vec![0; w * h], vec![0; 2 * cw * ch]);
-        Source::Packed(pixels, layout).write_nv12(w, h, &mut ny, w, &mut nuv, 2 * cw);
+        let uv = Interleaved { uv: &mut nuv, uv_stride: 2 * cw };
+        super::convert(pixels, layout, w, h, &mut ny, w, uv);
         let interleaved: Vec<u8> = u.iter().zip(&v).flat_map(|(&u, &v)| [u, v]).collect();
         assert_eq!(
             (&ny, &nuv),
@@ -603,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn an_i420_source_is_copied_into_either_layout() {
+    fn an_i420_source_is_copied_into_padded_planes() {
         let (w, h) = (5, 3);
         let rgba: Vec<u8> =
             (0..w * h).flat_map(|i| [(i * 17) as u8, (i * 5) as u8, 200, 255]).collect();
@@ -625,12 +595,6 @@ mod tests {
         assert_eq!(unpad(&y, w, 8), iy);
         assert_eq!(unpad(&u, cw, 4), iu);
         assert_eq!(unpad(&v, cw, 4), iv);
-
-        let (mut ny, mut nuv) = (vec![0; w * h], vec![0; cw * 2 * ch]);
-        source.write_nv12(w, h, &mut ny, w, &mut nuv, cw * 2);
-        let (mut ry, mut ruv) = (vec![0; w * h], vec![0; cw * 2 * ch]);
-        Source::Packed(&rgba, PixelLayout::Rgba8888).write_nv12(w, h, &mut ry, w, &mut ruv, cw * 2);
-        assert_eq!((ny, nuv), (ry, ruv), "the same NV12 from RGBA and from its I420");
     }
 
     #[test]

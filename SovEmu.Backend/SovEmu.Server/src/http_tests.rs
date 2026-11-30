@@ -3299,7 +3299,7 @@ async fn admins_see_the_streaming_settings_and_test_a_connection() {
         (&vp8["codec"], &vp8["hardware"], &vp8["threads"]),
         (&json!("vp8"), &json!(false), &json!(1))
     );
-    assert!(encoders.iter().any(|e| e["encoder"] == "x264" && e["codec"] == "h264"), "{test}");
+    assert_eq!(encoders.len(), 1, "VP8 alone: H.264 was removed: {test}");
     for e in encoders {
         // An error is why it does not work, or why a working one stopped short of a size.
         if e["works"] == true {

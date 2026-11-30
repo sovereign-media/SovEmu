@@ -1,16 +1,14 @@
-//! The session's video encoder: H.264 or VP8, whichever the client and `SovEmu__Streaming__Video__Codec`
+//! The session's video encoder, for the codec the client and `SovEmu__Streaming__Video__Codec`
 //! agree on.
 //!
-//! H.264 is preferred: every client decodes it in hardware (a TV's or a phone's decoder is
-//! made for it), and it can be encoded on the GPU. VP8 stays for a client that offers no
-//! H.264. The codec is decided per client, from its offer, while the encoder belongs to the
-//! session (it outlives clients), so a client that negotiates the other codec gets a new
-//! encoder, starting with a keyframe.
+//! VP8 is the only codec today: H.264 was removed (sovereign-media/SovEmu#336), since neither
+//! x264 nor a GPU's encoder kept up with play. The codec is still decided per client, from its
+//! offer, while the encoder belongs to the session (it outlives clients), so a codec added
+//! later joins [`VideoCodec`] and [`Encoder`], and a client that negotiates another codec than
+//! the last gets a new encoder, starting with a keyframe.
 
-use sovemu_media::{
-    EncodedFrame, H264Config, H264Encoder, H264Preference, PixelLayout, Vp8Config, Vp8Encoder,
-};
-use sovemu_protocol::{Fallback, VideoPath};
+use sovemu_media::{EncodedFrame, PixelLayout, Vp8Config, Vp8Encoder};
+use sovemu_protocol::VideoPath;
 use sovemu_retro_host::{PixelFormat, VideoFrame};
 
 /// Keeps a frame the core drew as the picture to encode, as it came: the encoder converts
@@ -33,20 +31,18 @@ fn layout(format: PixelFormat) -> Option<PixelLayout> {
 /// A video codec the worker can send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoCodec {
-    H264,
     Vp8,
 }
 
 impl VideoCodec {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::H264 => "h264",
             Self::Vp8 => "vp8",
         }
     }
 }
 
-/// `--video-codec`: `auto` (H.264 if the client offers it, else VP8), `h264` or `vp8`.
+/// `--video-codec`: `auto` (the codec the client offers) or `vp8`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum CodecSetting {
     #[default]
@@ -59,9 +55,11 @@ impl std::str::FromStr for CodecSetting {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s.trim() {
             "" | "auto" => Self::Auto,
-            "h264" => Self::Only(VideoCodec::H264),
             "vp8" => Self::Only(VideoCodec::Vp8),
-            other => return Err(format!("unknown video codec {other:?} (auto, h264 or vp8)")),
+            "h264" => {
+                return Err("H.264 was removed (sovereign-media/SovEmu#336): auto or vp8".into());
+            }
+            other => return Err(format!("unknown video codec {other:?} (auto or vp8)")),
         })
     }
 }
@@ -73,13 +71,9 @@ impl CodecSetting {
     }
 
     /// The codec to send, given what the client's offer has.
-    fn pick(self, h264: bool, vp8: bool) -> Option<VideoCodec> {
+    fn pick(self, vp8: bool) -> Option<VideoCodec> {
         match self {
-            Self::Auto if h264 => Some(VideoCodec::H264),
-            Self::Auto if vp8 => Some(VideoCodec::Vp8),
-            Self::Only(c) if (c == VideoCodec::H264 && h264) || (c == VideoCodec::Vp8 && vp8) => {
-                Some(c)
-            }
+            Self::Auto | Self::Only(VideoCodec::Vp8) if vp8 => Some(VideoCodec::Vp8),
             _ => None,
         }
     }
@@ -89,9 +83,6 @@ impl CodecSetting {
 #[derive(Debug, Clone)]
 pub(crate) struct VideoSettings {
     pub(crate) codec: CodecSetting,
-    pub(crate) encoder: H264Preference,
-    /// The render node for VA-API (the GPU the server chose), if there is one.
-    pub(crate) device: Option<String>,
     pub(crate) bitrate_kbps: u32,
     pub(crate) fps: u32,
     pub(crate) keyframe_interval: u32,
@@ -115,7 +106,6 @@ pub(crate) struct VideoSettings {
 const PRESCALE_MAX: (u32, u32) = (704, 480);
 
 enum Encoder {
-    H264(H264Encoder),
     Vp8(Vp8Encoder),
 }
 
@@ -136,8 +126,8 @@ pub(crate) struct Video {
 impl Video {
     pub(crate) fn new(settings: VideoSettings) -> Self {
         let codec = match settings.codec {
-            CodecSetting::Only(VideoCodec::Vp8) => VideoCodec::Vp8,
-            _ => VideoCodec::H264,
+            CodecSetting::Only(codec) => codec,
+            CodecSetting::Auto => VideoCodec::Vp8,
         };
         let encoder = Self::make(&settings, codec, settings.bitrate_kbps);
         Self {
@@ -152,13 +142,6 @@ impl Video {
 
     fn make(settings: &VideoSettings, codec: VideoCodec, bitrate_kbps: u32) -> Encoder {
         match codec {
-            VideoCodec::H264 => Encoder::H264(H264Encoder::new(H264Config {
-                bitrate_kbps,
-                fps: settings.fps,
-                keyframe_interval: settings.keyframe_interval,
-                preference: settings.encoder,
-                device: settings.device.clone(),
-            })),
             VideoCodec::Vp8 => Encoder::Vp8(Vp8Encoder::new(Vp8Config {
                 bitrate_kbps,
                 fps: settings.fps,
@@ -182,15 +165,14 @@ impl Video {
 
     pub(crate) fn codec(&self) -> VideoCodec {
         match self.encoder {
-            Encoder::H264(_) => VideoCodec::H264,
             Encoder::Vp8(_) => VideoCodec::Vp8,
         }
     }
 
     /// Picks the codec for a client whose offer has (or lacks) each one, switching encoders if
-    /// the last client used the other. `None`: nothing in common.
-    pub(crate) fn negotiate(&mut self, h264: bool, vp8: bool) -> Option<VideoCodec> {
-        let codec = self.client_codec.pick(h264, vp8)?;
+    /// the last client used another. `None`: nothing in common.
+    pub(crate) fn negotiate(&mut self, vp8: bool) -> Option<VideoCodec> {
+        let codec = self.client_codec.pick(vp8)?;
         if codec != self.codec() {
             self.encoder = Self::make(&self.settings, codec, self.bitrate_kbps());
             self.logged = None;
@@ -200,16 +182,14 @@ impl Video {
 
     pub(crate) fn bitrate_kbps(&self) -> u32 {
         match &self.encoder {
-            Encoder::H264(e) => e.config().bitrate_kbps,
             Encoder::Vp8(e) => e.config().bitrate_kbps,
         }
     }
 
-    /// The encoder in use: `vaapi`, `nvenc`, `x264` or `libvpx` (none until H.264 has opened
-    /// one on its first frame).
+    /// The encoder in use: `libvpx`. `None` is for an encoder that picks its backend on its
+    /// first frame and has not yet.
     pub(crate) fn encoder_name(&self) -> Option<&'static str> {
         match &self.encoder {
-            Encoder::H264(e) => e.backend().map(|b| b.name()),
             Encoder::Vp8(_) => Some("libvpx"),
         }
     }
@@ -222,13 +202,8 @@ impl Video {
 
     /// The video half of the pipeline the client and the server are told about.
     pub(crate) fn path(&self, width: u32, height: u32, fps: f64) -> VideoPath {
+        // Nothing encodes on a GPU, or falls back from one, today.
         let (hardware, fallbacks) = match &self.encoder {
-            Encoder::H264(e) => (
-                e.backend().is_some_and(|b| b.is_hardware()),
-                e.fallbacks()
-                    .map(|(b, why)| Fallback { encoder: b.name().into(), reason: why.into() })
-                    .collect(),
-            ),
             Encoder::Vp8(_) => (false, Vec::new()),
         };
         VideoPath {
@@ -248,23 +223,20 @@ impl Video {
 
     pub(crate) fn request_keyframe(&mut self) {
         match &mut self.encoder {
-            Encoder::H264(e) => e.request_keyframe(),
             Encoder::Vp8(e) => e.request_keyframe(),
         }
     }
 
-    /// Whether changing the bitrate reopens the encoder (with a keyframe): the hardware
-    /// encoders take their rate control at open.
+    /// Whether changing the bitrate reopens the encoder (with a keyframe), as hardware encoders
+    /// that take their rate control at open do. libvpx changes it in place.
     pub(crate) fn rate_change_reopens(&self) -> bool {
         match &self.encoder {
-            Encoder::H264(e) => e.backend().is_some_and(|b| b.is_hardware()),
             Encoder::Vp8(_) => false,
         }
     }
 
     pub(crate) fn set_bitrate(&mut self, kbps: u32) -> Result<(), sovemu_media::Error> {
         match &mut self.encoder {
-            Encoder::H264(e) => e.set_bitrate(kbps),
             Encoder::Vp8(e) => e.set_bitrate(kbps),
         }
     }
@@ -288,7 +260,6 @@ impl Video {
             return encoded;
         }
         let encoded = match &mut self.encoder {
-            Encoder::H264(e) => e.encode_i420(&picture.data, width, height),
             Encoder::Vp8(e) => e.encode_i420(&picture.data, width, height),
         }?;
         self.log_encoder();
@@ -322,7 +293,6 @@ impl Video {
             _ => (pixels, width, height),
         };
         let encoded = match &mut self.encoder {
-            Encoder::H264(e) => e.encode_pixels(pixels, layout, width, height),
             Encoder::Vp8(e) => e.encode_pixels(pixels, layout, width, height),
         }?;
         self.log_encoder();
@@ -337,7 +307,7 @@ impl Video {
             tracing::info!(
                 codec = self.codec().name(),
                 encoder = name.unwrap_or_default(),
-                hardware = !matches!(name, Some("x264" | "libvpx")),
+                hardware = !matches!(name, Some("libvpx")),
                 "video encoder"
             );
         }
@@ -363,24 +333,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_prefers_h264_and_falls_back_to_vp8() {
-        let auto = CodecSetting::Auto;
-        assert_eq!(auto.pick(true, true), Some(VideoCodec::H264));
-        assert_eq!(auto.pick(false, true), Some(VideoCodec::Vp8));
-        assert_eq!(auto.pick(false, false), None);
-        let vp8: CodecSetting = "vp8".parse().unwrap();
-        assert_eq!(vp8.pick(true, true), Some(VideoCodec::Vp8));
-        assert!(!vp8.allows(VideoCodec::H264));
-        let h264: CodecSetting = "h264".parse().unwrap();
-        assert_eq!(h264.pick(false, true), None, "only H.264: a VP8-only client gets no video");
+    fn auto_and_vp8_send_vp8_to_a_client_that_offers_it() {
+        for setting in ["auto", "vp8", ""] {
+            let codecs: CodecSetting = setting.parse().unwrap();
+            assert_eq!(codecs.pick(true), Some(VideoCodec::Vp8), "{setting:?}");
+            assert_eq!(codecs.pick(false), None, "{setting:?}: nothing in common");
+            assert!(codecs.allows(VideoCodec::Vp8));
+        }
+        let removed = "h264".parse::<CodecSetting>().unwrap_err();
+        assert!(removed.contains("removed"), "{removed}");
         assert!("av1".parse::<CodecSetting>().is_err());
     }
 
     fn settings(codec: CodecSetting) -> VideoSettings {
         VideoSettings {
             codec,
-            encoder: "software".parse().unwrap(),
-            device: None,
             bitrate_kbps: 1000,
             fps: 60,
             keyframe_interval: 600,
@@ -403,25 +370,17 @@ mod tests {
 
     #[test]
     fn a_prescaled_stream_is_twice_the_size_and_says_so() {
-        for codec in [VideoCodec::Vp8, VideoCodec::H264] {
-            let mut video =
-                Video::new(VideoSettings { prescale: 2, ..settings(CodecSetting::Only(codec)) });
-            let rgba = [200u8, 30, 30, 255].repeat(64 * 48);
-            let frame = video.encode(&rgba, 64, 48).unwrap().expect("a frame");
-            let size = match codec {
-                VideoCodec::Vp8 => {
-                    let pic = sovemu_media::Vp8Decoder::new().unwrap().decode(&frame.data);
-                    pic.unwrap().map(|p| (p.width, p.height))
-                }
-                VideoCodec::H264 => {
-                    let pic = sovemu_media::H264Decoder::new().unwrap().decode(&frame.data);
-                    pic.unwrap().map(|p| (p.width, p.height))
-                }
-            };
-            assert_eq!(size, Some((128, 96)), "{codec:?}");
-            let path = video.path(64, 48, 60.0);
-            assert_eq!((path.width, path.height), (128, 96), "{codec:?}");
-        }
+        let mut video = Video::new(VideoSettings {
+            prescale: 2,
+            ..settings(CodecSetting::Only(VideoCodec::Vp8))
+        });
+        let rgba = [200u8, 30, 30, 255].repeat(64 * 48);
+        let frame = video.encode(&rgba, 64, 48).unwrap().expect("a frame");
+        let pic = sovemu_media::Vp8Decoder::new().unwrap().decode(&frame.data);
+        assert_eq!(pic.unwrap().map(|p| (p.width, p.height)), Some((128, 96)));
+        let path = video.path(64, 48, 60.0);
+        assert_eq!((path.width, path.height), (128, 96));
+        assert_eq!((path.codec.as_str(), path.encoder.as_str()), ("vp8", "libvpx"));
     }
 
     #[test]
@@ -451,10 +410,11 @@ mod tests {
     fn an_i420_picture_encodes_as_its_rgba_does_prescaled_or_not() {
         for prescale in [1, 2] {
             let video = || {
-                // x264: libvpx on several threads does not make the same stream twice.
+                // One thread (the settings'): on several, libvpx does not make the same stream
+                // twice.
                 Video::new(VideoSettings {
                     prescale,
-                    ..settings(CodecSetting::Only(VideoCodec::H264))
+                    ..settings(CodecSetting::Only(VideoCodec::Vp8))
                 })
             };
             let (mut from_rgba, mut from_i420) = (video(), video());
@@ -502,10 +462,11 @@ mod tests {
         ] {
             for prescale in [1, 2] {
                 let video = || {
-                    // x264: libvpx on several threads does not make the same stream twice.
+                    // One thread (the settings'): on several, libvpx does not make the same
+                    // stream twice.
                     Video::new(VideoSettings {
                         prescale,
-                        ..settings(CodecSetting::Only(VideoCodec::H264))
+                        ..settings(CodecSetting::Only(VideoCodec::Vp8))
                     })
                 };
                 let len = (w * h) as usize * format.bytes_per_pixel();
@@ -532,33 +493,17 @@ mod tests {
     }
 
     #[test]
-    fn the_servers_choice_for_a_client_is_used_over_the_setting() {
-        // The setting says VP8; the server chose H.264 for this client, so its answer offered
-        // only H.264, and that is what it is sent. The next client is the setting's again.
-        let mut video = Video::new(settings(CodecSetting::Only(VideoCodec::Vp8)));
-        assert_eq!(video.codec(), VideoCodec::Vp8);
-        video.allow_for_client("h264".parse().unwrap());
-        assert_eq!(video.negotiate(true, false), Some(VideoCodec::H264));
-        assert_eq!(video.codec(), VideoCodec::H264);
-        video.allow_for_client(video.codec_setting());
-        assert_eq!(video.negotiate(true, true), Some(VideoCodec::Vp8));
-    }
-
-    #[test]
-    fn a_client_with_the_other_codec_gets_a_new_encoder_at_the_same_bitrate() {
+    fn the_servers_choice_for_a_client_is_used_and_the_bitrate_kept() {
         let mut video = Video::new(settings(CodecSetting::Auto));
-        assert_eq!(video.codec(), VideoCodec::H264);
+        assert_eq!(video.codec(), VideoCodec::Vp8);
         video.set_bitrate(700).unwrap();
-        assert_eq!(video.negotiate(false, true), Some(VideoCodec::Vp8));
+        video.allow_for_client("vp8".parse().unwrap());
+        assert_eq!(video.negotiate(true), Some(VideoCodec::Vp8));
+        assert_eq!(video.negotiate(false), None, "a client that offers no VP8 gets no video");
         assert_eq!((video.codec(), video.bitrate_kbps()), (VideoCodec::Vp8, 700));
         let rgba = vec![128; 64 * 64 * 4];
         assert!(video.encode(&rgba, 64, 64).unwrap().unwrap().keyframe);
         assert_eq!(video.encoder_name(), Some("libvpx"));
-        assert_eq!(video.negotiate(true, true), Some(VideoCodec::H264));
-        assert!(
-            video.encode(&rgba, 64, 64).unwrap().unwrap().keyframe,
-            "a new encoder starts with a keyframe"
-        );
-        assert_eq!(video.encoder_name(), Some("x264"));
+        assert!(!video.rate_change_reopens(), "libvpx changes its rate in place");
     }
 }

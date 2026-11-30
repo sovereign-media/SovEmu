@@ -18,7 +18,7 @@ pub const MAX_RUN_AHEAD: u32 = 4;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     /// A client's SDP offer; answered with [`Reply::Answer`]. `codec` is the video codec the
-    /// server chose for this client (`vp8`, `h264`); absent, the worker keeps to its own
+    /// server chose for this client (`vp8`); absent, the worker keeps to its own
     /// `--video-codec`. Optional on purpose: the connection test's offer carries no media, so it
     /// names none.
     Offer {
@@ -246,10 +246,10 @@ mod tests {
         );
         // The server's choice of codec rides with a game's offer; the connection test's names none.
         let Request::Offer { offer: description, .. } = offer.clone() else { unreachable!() };
-        let chosen = Request::Offer { id: 7, offer: description, codec: Some("h264".into()) };
+        let chosen = Request::Offer { id: 7, offer: description, codec: Some("vp8".into()) };
         assert_eq!(
             serde_json::to_string(&chosen).unwrap(),
-            r#"{"type":"offer","id":7,"offer":{"type":"offer","sdp":"v=0"},"codec":"h264"}"#
+            r#"{"type":"offer","id":7,"offer":{"type":"offer","sdp":"v=0"},"codec":"vp8"}"#
         );
         assert_eq!(
             serde_json::from_str::<Request>(&serde_json::to_string(&offer).unwrap()).unwrap(),

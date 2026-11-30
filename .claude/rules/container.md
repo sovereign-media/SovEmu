@@ -22,10 +22,8 @@ Never split it into per-GPU images.
 
 Stages: `web` (the web client's released bundle, from `.web/`: never built here, see below); `cores`
 (`scripts/install-cores.sh` over `scripts/cores.list`, refusing anything but `linux/amd64`);
-`ffmpeg` (libavcodec and libavutil from a pinned FFmpeg release, built for H.264 only: the x264,
-VA-API and NVENC encoders and the H.264 decoder the tests use, #236); `toolchain`
-(`rust:<ver>-trixie` with Debian's libvpx and libopus, the `ffmpeg` stage's libraries, and the
-pinned nextest and cargo-about); `notices` (cargo-about with `about.toml`/`about.hbs`, writing
+`toolchain` (`rust:<ver>-trixie` with Debian's libvpx and libopus, and the pinned nextest and
+cargo-about); `notices` (cargo-about with `about.toml`/`about.hbs`, writing
 `third-party-notices.json`); `sources` and `planner` (cargo-chef's recipe: the manifests and the
 lockfile); `deps-release` and `build` (release binaries); `test-base`, `deps-test` and `test`
 (`cargo nextest run --workspace --profile ci` with Mesa's llvmpipe); `coverage-run` and
@@ -46,8 +44,7 @@ copied there too; the server reads both beside its binary at startup. Both bake 
 same secrets: a difference between them would split `build` into two compiles.
 
 `runtime` is `debian:trixie-slim` with the codecs' and GL's run-time libraries (libvpx, libopus,
-the `ffmpeg` stage's libavcodec with Debian's x264, libva with Intel's and Mesa's VA-API drivers, libglvnd and Mesa GL/EGL, no
-Vulkan drivers yet), `tini`, and what the release's cores link (`libxi6`, `libusb-1.0-0`,
+libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`, and what the release's cores link (`libxi6`, `libusb-1.0-0`,
 `libgomp1` …). It:
 
 - sets `NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility` and runs as uid 1000;
@@ -138,9 +135,7 @@ licensed homebrew, chosen as [test-roms.md](test-roms.md) says (Artemio's 240p T
 
 ## Codecs
 
-**SovEmu builds its own FFmpeg, for H.264 only** (`ffmpeg` stage). Never install Debian's
-`libavcodec61` or `libavcodec-dev` in the image or the toolchain: it brings every codec Debian
-builds (~90 MB) for three encoders. A new codec or encoder SovEmu.Media opens by name is added to
-the stage's `--enable-encoder`/`--enable-decoder` list, or it is missing at run time
-(`avcodec_find_encoder_by_name` returns null). Moving FFMPEG_VERSION also moves the About page's
-entry (`about.rs`; a test checks they agree).
+**The image has no FFmpeg** (removed with H.264, #336). VP8 and Opus come from Debian's libvpx and
+libopus. Never install Debian's `libavcodec61` or `libavcodec-dev`: it brings every codec Debian
+builds (~90 MB). A codec that needs FFmpeg again gets a stage of its own, built for exactly the
+encoders SovEmu opens, as this image had before #336.
