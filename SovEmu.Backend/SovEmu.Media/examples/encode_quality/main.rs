@@ -13,7 +13,7 @@
 //! each value its own `--out` or `--csv`, since rows do not record it.
 //!
 //! `--cpu-used`, `--sharpness` and `--threads` are VP8's speed, loop-filter sharpness and encoding
-//! threads (`Vp8Config`), the session's own by default; each row ends with the three it was
+//! threads (`VpxConfig`), the session's own by default; each row ends with the three it was
 //! encoded with.
 //!
 //! A clip is a folder of `frame_NNNNNN.png` (the core's own frames, from
@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sovemu_media::yuv::{I420Planes, chroma_len, rgba_to_i420};
-use sovemu_media::{DecodedFrame, EncodedFrame, Vp8Config, VpxDecoder, VpxEncoder};
+use sovemu_media::{DecodedFrame, EncodedFrame, VpxConfig, VpxDecoder, VpxEncoder};
 
 use colour::YuvToRgb;
 use score::{FrameScore, Picture, Reference};
@@ -152,7 +152,7 @@ impl Variant {
             self.screen_content,
             self.kbps
         );
-        let defaults = Vp8Config::default();
+        let defaults = VpxConfig::default();
         if self.cpu_used == defaults.cpu_used && self.sharpness == defaults.sharpness {
             if self.threads == defaults.threads {
                 return base; // the names the first runs' crops have
@@ -262,7 +262,7 @@ enum Encoder {
 
 impl Encoder {
     fn new(v: &Variant) -> Result<Self> {
-        let config = Vp8Config {
+        let config = VpxConfig {
             bitrate_kbps: v.kbps,
             fps: FPS,
             screen_content: v.screen_content,
@@ -272,10 +272,10 @@ impl Encoder {
             min_quantizer: v.min_q,
             error_resilient: v.error_resilient,
             chroma_444: v.chroma_444,
-            ..Vp8Config::default()
+            ..VpxConfig::default()
         };
         Ok(match v.codec {
-            Codec::Vp8 => Self::Vpx(VpxEncoder::new(config), VpxDecoder::new()?),
+            Codec::Vp8 => Self::Vpx(VpxEncoder::vp8(config), VpxDecoder::vp8()?),
             Codec::Vp9 => Self::Vpx(VpxEncoder::vp9(config), VpxDecoder::vp9()?),
         })
     }
@@ -465,7 +465,7 @@ fn bench(o: &Options) -> Result<()> {
     let codecs: Vec<Codec> = o.list("codecs", "vp8")?;
     let prescales: Vec<usize> = o.list("prescale", "1,2")?;
     let modes: Vec<u8> = o.list("screen-content", "0")?;
-    let defaults = Vp8Config::default();
+    let defaults = VpxConfig::default();
     let speeds: Vec<i32> = o.list("cpu-used", &defaults.cpu_used.to_string())?;
     // VP9's speeds are its own: real time runs 5 to 9, faster the higher.
     let vp9_speeds: Vec<i32> = o.list("vp9-cpu-used", "7")?;

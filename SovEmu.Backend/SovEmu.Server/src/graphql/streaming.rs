@@ -19,7 +19,7 @@ pub(super) struct EncoderTiming {
 /// A video encoder the startup test ran, exactly as a game's session would run it.
 #[derive(SimpleObject)]
 pub(super) struct TestedEncoder {
-    /// `vp8` or `vp9`.
+    /// `vp9`.
     pub(super) codec: String,
     /// `libvpx`.
     pub(super) encoder: String,

@@ -33,8 +33,8 @@ pub struct Timing {
 /// One encoder the worker tried.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Encoder {
-    /// `vp8` or `vp9` (a report stored by a server from before sovereign-media/SovEmu#336 may also hold
-    /// `h264` rows, which nothing chooses any more).
+    /// `vp9` (a report stored by an older server may also hold `vp8` or `h264` rows, which
+    /// nothing chooses any more: VP8 was removed in #348, H.264 in #336).
     pub codec: String,
     /// `libvpx`.
     pub encoder: String,
@@ -119,54 +119,49 @@ impl EncoderTest {
     }
 }
 
-/// How sessions encode VP8, for the test to time the same: `SovEmu__Streaming__Video__CpuUsed`,
-/// `SovEmu__Streaming__Video__MinQuantizer` and `SovEmu__Streaming__Video__Threads` (one when unset, as a 2D game is encoded: the test's
-/// sizes are a 2D game's).
+/// The VP9 encoder's settings every session shares (`SovEmu__Streaming__Video__*`, #348); its
+/// threads and screen-content tuning are each system's ([`crate::workers::Launch`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Vp8Settings {
-    pub cpu_used: i32,
-    pub min_quantizer: u32,
-    pub threads: u32,
-    /// VP9's own settings, which the test times VP9 with.
-    pub vp9: Vp9Settings,
-}
-
-/// VP9's settings beside those it shares with VP8 (`SovEmu__Streaming__Video__Vp9__*`, #342).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Vp9Settings {
+pub struct VideoSettings {
     /// Its speed, `cpu_used`: real time runs 5 to 9, faster the higher.
     pub cpu_used: i32,
-    /// Tuned for screen content rather than camera pictures.
-    pub screen_content: bool,
+    /// The lowest quantizer, 0 to 63.
+    pub min_quantizer: u32,
     /// libvpx's error-resilient mode, which in VP9 also turns off probability adaptation.
     pub error_resilient: bool,
-    /// Offer VP9 in 4:4:4 (profile 1), sent unscaled to a client that takes it.
+    /// Offer 4:4:4 (profile 1), sent unscaled to a client that takes it, when pre-scaled.
     pub chroma_444: bool,
 }
 
-impl Vp9Settings {
-    /// The worker's flags for these settings, each joined with `=` (a negative speed must not
-    /// read as a flag of its own).
+impl VideoSettings {
+    /// The worker's flags, each joined with `=` (a negative speed must not read as a flag).
     pub fn args(&self) -> [String; 4] {
         [
-            format!("--video-vp9-cpu-used={}", self.cpu_used),
-            format!("--video-vp9-screen-content={}", self.screen_content),
-            format!("--video-vp9-error-resilient={}", self.error_resilient),
-            format!("--video-vp9-chroma-444={}", self.chroma_444),
+            format!("--video-cpu-used={}", self.cpu_used),
+            format!("--video-min-quantizer={}", self.min_quantizer),
+            format!("--video-error-resilient={}", self.error_resilient),
+            format!("--video-chroma-444={}", self.chroma_444),
         ]
     }
 }
 
+/// How the test times the encoder: as a session of a 2D game is encoded (the test's sizes are a
+/// 2D game's), with `SovEmu__Streaming__Video__Threads` and `ScreenContent` when set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestSettings {
+    pub video: VideoSettings,
+    pub threads: u32,
+    pub screen_content: bool,
+}
+
 /// Runs the test in a worker (with the workers' cleared environment).
-pub async fn test(worker: &Path, vp8: Vp8Settings, env: &[(String, String)]) -> EncoderTest {
+pub async fn test(worker: &Path, settings: TestSettings, env: &[(String, String)]) -> EncoderTest {
     let mut command = tokio::process::Command::new(worker);
     command
         .arg("encoders")
-        // Joined with `=`: as two words, a negative speed would read as a flag of its own.
-        .arg(format!("--video-cpu-used={}", vp8.cpu_used))
-        .arg(format!("--video-min-quantizer={}", vp8.min_quantizer))
-        .args(vp8.vp9.args())
-        .arg(format!("--video-threads={}", vp8.threads))
+        .args(settings.video.args())
+        .arg(format!("--video-threads={}", settings.threads))
+        .arg(format!("--video-screen-content={}", settings.screen_content))
         .arg("--budget-ms")
         .arg(BUDGET.as_millis().to_string())
         .env_clear()
@@ -242,18 +237,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_cannot_be_run_leaves_a_note_not_an_error() {
-        let vp8 = super::Vp8Settings {
-            cpu_used: -2,
-            min_quantizer: 2,
-            threads: 1,
-            vp9: Vp9Settings {
+        let settings = super::TestSettings {
+            video: super::VideoSettings {
                 cpu_used: 6,
-                screen_content: true,
+                min_quantizer: 2,
                 error_resilient: false,
-                chroma_444: false,
+                chroma_444: true,
             },
+            threads: 1,
+            screen_content: true,
         };
-        let test = super::test(Path::new("/no/such/sovemu-worker"), vp8, &[]).await;
+        let test = super::test(Path::new("/no/such/sovemu-worker"), settings, &[]).await;
         assert!(test.encoders.is_empty());
         assert!(test.note.as_deref().unwrap().starts_with("running the encoder test"));
         assert!(test.summary().contains("gave no answer"));

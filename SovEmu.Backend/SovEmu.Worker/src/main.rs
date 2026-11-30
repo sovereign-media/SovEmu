@@ -122,48 +122,48 @@ struct EncodersArgs {
     /// The longest the whole test may take, in milliseconds.
     #[arg(long, default_value_t = 10_000)]
     budget_ms: u64,
-    /// VP8's speed, as sessions get it (`--video-cpu-used` of `session`).
-    #[arg(long, default_value_t = -2, allow_negative_numbers = true,
-          value_parser = clap::value_parser!(i32).range(-16..=16))]
-    video_cpu_used: i32,
-    /// VP8's lowest quantizer, as sessions get it (`--video-min-quantizer` of `session`).
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
-    video_min_quantizer: u32,
-    /// VP8's threads, as sessions get them (`--video-threads` of `session`).
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
-    video_threads: u32,
     /// VP9's settings, as sessions get them.
     #[command(flatten)]
-    vp9: Vp9Args,
+    video: VideoArgs,
 }
 
-/// VP9's own settings (#342); the rest it shares with VP8.
+/// The VP9 encoder's settings (#348), the same for `session`, `serve` and `encoders`.
 #[derive(Debug, Clone, clap::Args)]
-pub(crate) struct Vp9Args {
+pub(crate) struct VideoArgs {
     /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher.
     #[arg(long, default_value_t = 6, allow_negative_numbers = true,
           value_parser = clap::value_parser!(i32).range(-9..=9))]
-    video_vp9_cpu_used: i32,
-    /// Tune VP9 for screen content (flat colour, sharp edges): `true` or `false`.
+    pub(crate) video_cpu_used: i32,
+    /// The lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
+    pub(crate) video_min_quantizer: u32,
+    /// Threads a frame is encoded on (1 to 8).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
+    pub(crate) video_threads: u32,
+    /// Tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures:
+    /// `true` or `false`.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    video_vp9_screen_content: bool,
-    /// libvpx's error-resilient mode for VP9, which also turns off its probability adaptation
+    pub(crate) video_screen_content: bool,
+    /// libvpx's error-resilient mode, which in VP9 also turns off its probability adaptation
     /// between frames: `true` or `false`.
     #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-    video_vp9_error_resilient: bool,
-    /// Offer VP9 in 4:4:4 (profile 1) and send it, unscaled, to a client that accepts it:
-    /// `true` or `false`.
-    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-    video_vp9_chroma_444: bool,
+    pub(crate) video_error_resilient: bool,
+    /// Offer 4:4:4 (VP9 profile 1) and send it, unscaled, to a client that accepts it, when the
+    /// picture would be pre-scaled: `true` or `false`.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    pub(crate) video_chroma_444: bool,
 }
 
-impl Vp9Args {
-    pub(crate) fn settings(&self) -> video::Vp9Settings {
-        video::Vp9Settings {
-            cpu_used: self.video_vp9_cpu_used,
-            screen_content: self.video_vp9_screen_content,
-            error_resilient: self.video_vp9_error_resilient,
-            chroma_444: self.video_vp9_chroma_444,
+impl VideoArgs {
+    /// The encoder's settings, with the test's bitrate and frame rate left as the defaults.
+    pub(crate) fn encoder(&self) -> sovemu_media::VpxConfig {
+        sovemu_media::VpxConfig {
+            cpu_used: self.video_cpu_used,
+            min_quantizer: self.video_min_quantizer,
+            threads: self.video_threads,
+            screen_content: u8::from(self.video_screen_content),
+            error_resilient: self.video_error_resilient,
+            ..sovemu_media::VpxConfig::default()
         }
     }
 }
@@ -370,38 +370,15 @@ struct SessionArgs {
     #[arg(long, default_value = "auto")]
     gpu: GpuArg,
 
-    /// The video codec: `auto` (the codec the client offers) or `vp8`. VP8 is the only one.
-    #[arg(long, default_value = "auto")]
-    video_codec: video::CodecSetting,
-
     /// Scale each picture up this many times (1 or 2) by repeating pixels before it is encoded:
     /// at 2 each pixel is a 2×2 block, so 4:2:0 chroma keeps every pixel's colour. Only frames
     /// that still fit 704×480 are scaled.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=2))]
     video_prescale: u32,
 
-    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control.
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
-    video_screen_content: u8,
-
-    /// VP8's speed (libvpx's `cpu_used`): negative a fixed speed, lower being slower and
-    /// better; positive chosen by libvpx from how long frames take.
-    #[arg(long, default_value_t = -2, allow_negative_numbers = true,
-          value_parser = clap::value_parser!(i32).range(-16..=16))]
-    video_cpu_used: i32,
-
-    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), and VP9's.
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
-    video_min_quantizer: u32,
-
-    /// Threads a VP8 frame is encoded on (1 to 8), and a VP9 one. One sends the same picture
-    /// or a better one in fewer bits for half the CPU, slower only on the largest frames.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
-    video_threads: u32,
-
-    /// VP9's own settings.
+    /// The VP9 encoder's settings.
     #[command(flatten)]
-    vp9: Vp9Args,
+    video: VideoArgs,
 
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
@@ -556,38 +533,15 @@ struct ServeArgs {
     #[arg(long, default_value = "auto")]
     gpu: GpuArg,
 
-    /// The video codec: `auto` (the codec the client offers) or `vp8`. VP8 is the only one.
-    #[arg(long, default_value = "auto")]
-    video_codec: video::CodecSetting,
-
     /// Scale each picture up this many times (1 or 2) by repeating pixels before it is encoded:
     /// at 2 each pixel is a 2×2 block, so 4:2:0 chroma keeps every pixel's colour. Only frames
     /// that still fit 704×480 are scaled.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=2))]
     video_prescale: u32,
 
-    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control.
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
-    video_screen_content: u8,
-
-    /// VP8's speed (libvpx's `cpu_used`): negative a fixed speed, lower being slower and
-    /// better; positive chosen by libvpx from how long frames take.
-    #[arg(long, default_value_t = -2, allow_negative_numbers = true,
-          value_parser = clap::value_parser!(i32).range(-16..=16))]
-    video_cpu_used: i32,
-
-    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), and VP9's.
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
-    video_min_quantizer: u32,
-
-    /// Threads a VP8 frame is encoded on (1 to 8), and a VP9 one. One sends the same picture
-    /// or a better one in fewer bits for half the CPU, slower only on the largest frames.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
-    video_threads: u32,
-
-    /// VP9's own settings.
+    /// The VP9 encoder's settings.
     #[command(flatten)]
-    vp9: Vp9Args,
+    video: VideoArgs,
 
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
@@ -682,22 +636,7 @@ fn main() -> ExitCode {
         Command::Headless(args) => headless::run(args),
         Command::Probe(args) => probe::run(args),
         Command::Gpu => gpu::run(),
-        Command::Encoders(args) => {
-            let vp8 = sovemu_media::Vp8Config {
-                cpu_used: args.video_cpu_used,
-                min_quantizer: args.video_min_quantizer,
-                threads: args.video_threads,
-                ..sovemu_media::Vp8Config::default()
-            };
-            let vp9 = args.vp9.settings();
-            let vp9 = sovemu_media::Vp8Config {
-                cpu_used: vp9.cpu_used,
-                screen_content: u8::from(vp9.screen_content),
-                error_resilient: vp9.error_resilient,
-                ..vp8
-            };
-            encoders::run(args.budget_ms, vp8, vp9)
-        }
+        Command::Encoders(args) => encoders::run(args.budget_ms, args.video.encoder()),
         Command::ConnectionTest(args) => connection_test::run(args),
     };
     match result {
@@ -728,8 +667,8 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_vp8_speed_parses_in_both_streaming_commands() {
-        // A fixed speed is negative, which clap would otherwise take for a flag.
+    fn a_negative_vp9_speed_parses_in_both_streaming_commands() {
+        // A negative speed (good-quality mode) would otherwise read as a flag.
         use clap::Args as _;
         for args in [
             SessionArgs::augment_args(clap::Command::new("w")),
@@ -745,16 +684,16 @@ mod tests {
                     .try_get_matches_from(argv)
                     .map(|m| m.get_one::<i32>("video_cpu_used").copied())
             };
-            assert_eq!(speed(&[]).unwrap(), Some(-2), "the default is a fixed 2");
+            assert_eq!(speed(&[]).unwrap(), Some(6), "real time, speed 6");
             assert_eq!(speed(&["--video-cpu-used=-2"]).unwrap(), Some(-2));
-            assert_eq!(speed(&["--video-cpu-used", "-16"]).unwrap(), Some(-16));
-            assert_eq!(speed(&["--video-cpu-used=8"]).unwrap(), Some(8));
-            assert!(speed(&["--video-cpu-used=17"]).is_err());
+            assert_eq!(speed(&["--video-cpu-used", "-9"]).unwrap(), Some(-9));
+            assert_eq!(speed(&["--video-cpu-used=9"]).unwrap(), Some(9));
+            assert!(speed(&["--video-cpu-used=10"]).is_err());
         }
     }
 
     #[test]
-    fn vp8_is_encoded_on_one_thread_unless_set() {
+    fn a_frame_is_encoded_on_one_thread_unless_set() {
         use clap::Args as _;
         for args in [
             SessionArgs::augment_args(clap::Command::new("w")),

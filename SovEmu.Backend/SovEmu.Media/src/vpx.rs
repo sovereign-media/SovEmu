@@ -1,17 +1,15 @@
-//! VP8, and VP9, through the system libvpx.
+//! VP9, and VP8, through the system libvpx.
 //!
 //! Both codecs share libvpx's encoder interface, so one encoder ([`VpxEncoder`]) serves both,
-//! made with [`VpxEncoder::new`] for VP8 or [`VpxEncoder::vp9`]; each codec has its own controls.
+//! made with [`VpxEncoder::vp9`] (the stream's codec, sovereign-media/SovEmu#348) or
+//! [`VpxEncoder::vp8`] (kept for the quality bench's comparisons); each has its own controls.
 //!
-//! Tuned for interactive streaming rather than quality per bit: one pass, constant bitrate,
-//! no frame lag (every input frame produces its output immediately), error-resilient mode so a
-//! lost packet damages one frame rather than everything until the next keyframe, small rate
-//! control buffers, and keyframes forced on request (a client asks after loss or on join).
-//! A frame is encoded on one thread by default and cut into four parts, which a client's
-//! decoder with several cores decodes side by side. More threads only waited on each other at
-//! console sizes (a third of the worker's CPU spent spinning) and made worse choices: one sends
-//! the same picture or a better one in up to a quarter fewer bits, for half the CPU, and is
-//! slower only on the largest frames (`docs/research/encode-threads-2026-11.md`).
+//! Tuned for interactive streaming rather than quality per bit: one pass, constant bitrate, no
+//! frame lag (every input frame produces its output immediately), small rate control buffers,
+//! and keyframes forced on request (a client asks after loss or on join). VP9 takes WebRTC's
+//! real-time controls: cyclic-refresh adaptive quantization, rows encoded in parallel, and tile
+//! columns a decoder with several cores decodes side by side. It can send 4:4:4 (profile 1),
+//! a colour for every pixel, which spares a 2D game the 2× pre-scale (#342).
 
 use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
@@ -22,7 +20,7 @@ use crate::{EncodedFrame, Error};
 
 /// Encoder settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Vp8Config {
+pub struct VpxConfig {
     /// Target bitrate in kbit/s.
     pub bitrate_kbps: u32,
     /// Frames per second of the source; used for timestamps and rate control.
@@ -57,7 +55,7 @@ pub struct Vp8Config {
     pub chroma_444: bool,
 }
 
-impl Default for Vp8Config {
+impl Default for VpxConfig {
     fn default() -> Self {
         Self {
             bitrate_kbps: 2_500,
@@ -143,16 +141,11 @@ impl VpxCodec {
     }
 }
 
-/// The VP8 encoder: [`VpxEncoder`] as [`VpxEncoder::new`] makes it.
-pub type Vp8Encoder = VpxEncoder;
-/// The VP8 decoder: [`VpxDecoder`] as [`VpxDecoder::new`] makes it.
-pub type Vp8Decoder = VpxDecoder;
-
 /// A real-time libvpx encoder, VP8 or VP9. It reopens itself if the frame size changes.
 #[derive(Debug)]
 pub struct VpxEncoder {
     codec: VpxCodec,
-    config: Vp8Config,
+    config: VpxConfig,
     context: Option<Context>,
     frames: i64,
     force_keyframe: bool,
@@ -162,18 +155,18 @@ pub struct VpxEncoder {
 unsafe impl Send for VpxEncoder {}
 
 impl VpxEncoder {
-    /// A VP8 encoder.
-    pub fn new(config: Vp8Config) -> Self {
+    /// A VP8 encoder: for the quality bench's comparisons; no session sends VP8 (#348).
+    pub fn vp8(config: VpxConfig) -> Self {
         Self::of(VpxCodec::Vp8, config)
     }
 
     /// A VP9 encoder. `config.cpu_used` is VP9's speed (real time runs 5 to 9, faster the
     /// higher); `screen_content` above 0 tunes it for screen content.
-    pub fn vp9(config: Vp8Config) -> Self {
+    pub fn vp9(config: VpxConfig) -> Self {
         Self::of(VpxCodec::Vp9, config)
     }
 
-    fn of(codec: VpxCodec, config: Vp8Config) -> Self {
+    fn of(codec: VpxCodec, config: VpxConfig) -> Self {
         Self { codec, config, context: None, frames: 0, force_keyframe: true }
     }
 
@@ -181,7 +174,7 @@ impl VpxEncoder {
         self.codec
     }
 
-    pub fn config(&self) -> &Vp8Config {
+    pub fn config(&self) -> &VpxConfig {
         &self.config
     }
 
@@ -203,7 +196,7 @@ impl VpxEncoder {
 
     fn enc_config(
         codec: VpxCodec,
-        config: &Vp8Config,
+        config: &VpxConfig,
         width: u32,
         height: u32,
     ) -> Result<ffi::vpx_codec_enc_cfg_t, Error> {
@@ -522,8 +515,8 @@ pub(crate) unsafe fn pack_plane(
 }
 
 impl VpxDecoder {
-    /// A VP8 decoder.
-    pub fn new() -> Result<Self, Error> {
+    /// A VP8 decoder, for the bench and tests.
+    pub fn vp8() -> Result<Self, Error> {
         Self::of(VpxCodec::Vp8)
     }
 
@@ -583,7 +576,7 @@ impl VpxDecoder {
     }
 }
 
-impl Drop for Vp8Decoder {
+impl Drop for VpxDecoder {
     fn drop(&mut self) {
         // SAFETY: initialised in `new`, destroyed once.
         unsafe { ffi::vpx_codec_destroy(&mut *self.ctx) };
@@ -606,8 +599,8 @@ mod tests {
 
     #[test]
     fn encodes_and_decodes_at_native_resolution() {
-        let mut enc = Vp8Encoder::new(Vp8Config::default());
-        let mut dec = Vp8Decoder::new().unwrap();
+        let mut enc = VpxEncoder::vp8(VpxConfig::default());
+        let mut dec = VpxDecoder::vp8().unwrap();
         for n in 0..30 {
             let frame = enc.encode(&gradient(256, 224, n), 256, 224).unwrap().expect("a frame");
             assert_eq!(frame.keyframe, n == 0, "only the first frame is a keyframe");
@@ -619,9 +612,9 @@ mod tests {
     #[test]
     fn an_i420_frame_encodes_as_its_rgba_does() {
         // One thread (the default): on several, libvpx's output is not the same run to run.
-        let config = Vp8Config::default();
+        let config = VpxConfig::default();
         assert_eq!(config.threads, 1);
-        let (mut from_rgba, mut from_i420) = (Vp8Encoder::new(config), Vp8Encoder::new(config));
+        let (mut from_rgba, mut from_i420) = (VpxEncoder::vp8(config), VpxEncoder::vp8(config));
         for n in 0..3 {
             let rgba = gradient(255, 223, n);
             let i420 = crate::yuv::packed_i420(&rgba, 255, 223);
@@ -637,7 +630,7 @@ mod tests {
 
     #[test]
     fn keyframes_on_request_and_on_resize() {
-        let mut enc = Vp8Encoder::new(Vp8Config::default());
+        let mut enc = VpxEncoder::vp8(VpxConfig::default());
         assert!(enc.encode(&gradient(256, 224, 0), 256, 224).unwrap().unwrap().keyframe);
         assert!(!enc.encode(&gradient(256, 224, 1), 256, 224).unwrap().unwrap().keyframe);
         enc.request_keyframe();
@@ -645,15 +638,15 @@ mod tests {
         // A size change (e.g. SNES 256x224 -> 512x448 hi-res mode) reopens the encoder.
         let frame = enc.encode(&gradient(160, 144, 0), 160, 144).unwrap().unwrap();
         assert!(frame.keyframe);
-        let pic = Vp8Decoder::new().unwrap().decode(&frame.data).unwrap().unwrap();
+        let pic = VpxDecoder::vp8().unwrap().decode(&frame.data).unwrap().unwrap();
         assert_eq!((pic.width, pic.height), (160, 144));
     }
 
     #[test]
     fn odd_sizes_and_bitrate_changes_work() {
-        let mut enc = Vp8Encoder::new(Vp8Config::default());
+        let mut enc = VpxEncoder::vp8(VpxConfig::default());
         let frame = enc.encode(&gradient(255, 223, 0), 255, 223).unwrap().unwrap();
-        let pic = Vp8Decoder::new().unwrap().decode(&frame.data).unwrap().unwrap();
+        let pic = VpxDecoder::vp8().unwrap().decode(&frame.data).unwrap().unwrap();
         assert_eq!((pic.width, pic.height), (255, 223));
         enc.set_bitrate(800).unwrap();
         assert!(enc.encode(&gradient(255, 223, 1), 255, 223).unwrap().is_some());
@@ -662,8 +655,8 @@ mod tests {
     #[test]
     fn every_thread_count_makes_a_stream_that_decodes() {
         for threads in [0, 1, 2, 4, 8] {
-            let mut enc = Vp8Encoder::new(Vp8Config { threads, ..Vp8Config::default() });
-            let mut dec = Vp8Decoder::new().unwrap();
+            let mut enc = VpxEncoder::vp8(VpxConfig { threads, ..VpxConfig::default() });
+            let mut dec = VpxDecoder::vp8().unwrap();
             for n in 0..10 {
                 let frame = enc.encode(&gradient(640, 448, n), 640, 448).unwrap().expect("a frame");
                 let pic = dec.decode(&frame.data).unwrap().expect("a picture");
@@ -685,16 +678,16 @@ mod tests {
         out
     }
 
-    fn stream(config: Vp8Config, frames: u32) -> Vec<Option<EncodedFrame>> {
-        let mut enc = Vp8Encoder::new(config);
+    fn stream(config: VpxConfig, frames: u32) -> Vec<Option<EncodedFrame>> {
+        let mut enc = VpxEncoder::vp8(config);
         (0..frames).map(|n| enc.encode(&blocks(256, 224, n), 256, 224).unwrap()).collect()
     }
 
     #[test]
     fn every_screen_content_mode_makes_a_stream_that_decodes() {
         for screen_content in [0, 1, 2] {
-            let config = Vp8Config { screen_content, bitrate_kbps: 800, ..Vp8Config::default() };
-            let mut dec = Vp8Decoder::new().unwrap();
+            let config = VpxConfig { screen_content, bitrate_kbps: 800, ..VpxConfig::default() };
+            let mut dec = VpxDecoder::vp8().unwrap();
             let mut pictures = 0;
             for frame in stream(config, 30).into_iter().flatten() {
                 let pic = dec.decode(&frame.data).unwrap().expect("a picture");
@@ -715,10 +708,10 @@ mod tests {
         // machine encodes differently from run to run: a fixed speed (negative) and one thread
         // make the bytes repeatable.
         let tight =
-            Vp8Config { bitrate_kbps: 800, cpu_used: -8, threads: 1, ..Vp8Config::default() };
+            VpxConfig { bitrate_kbps: 800, cpu_used: -8, threads: 1, ..VpxConfig::default() };
         let off = stream(tight, 20);
-        assert_eq!(off, stream(Vp8Config { screen_content: 0, ..tight }, 20));
-        assert_ne!(off, stream(Vp8Config { screen_content: 1, ..tight }, 20));
+        assert_eq!(off, stream(VpxConfig { screen_content: 0, ..tight }, 20));
+        assert_ne!(off, stream(VpxConfig { screen_content: 1, ..tight }, 20));
     }
 
     #[test]
@@ -727,12 +720,12 @@ mod tests {
         // sends what it did before; 7 filters block edges less, which changes the bytes where the
         // rate is tight, and still decodes.
         let tight =
-            Vp8Config { bitrate_kbps: 800, cpu_used: -8, threads: 1, ..Vp8Config::default() };
+            VpxConfig { bitrate_kbps: 800, cpu_used: -8, threads: 1, ..VpxConfig::default() };
         let off = stream(tight, 20);
-        assert_eq!(off, stream(Vp8Config { sharpness: 0, ..tight }, 20));
-        let sharp = stream(Vp8Config { sharpness: 7, ..tight }, 20);
+        assert_eq!(off, stream(VpxConfig { sharpness: 0, ..tight }, 20));
+        let sharp = stream(VpxConfig { sharpness: 7, ..tight }, 20);
         assert_ne!(off, sharp);
-        let mut dec = Vp8Decoder::new().unwrap();
+        let mut dec = VpxDecoder::vp8().unwrap();
         for frame in sharp.into_iter().flatten() {
             let pic = dec.decode(&frame.data).unwrap().expect("a picture");
             assert_eq!((pic.width, pic.height), (256, 224));
@@ -744,8 +737,8 @@ mod tests {
         // A solid colour comes back with its own chroma in every sample of each plane.
         let (w, h) = (33, 17);
         let rgba = [255u8, 0, 0, 255].repeat((w * h) as usize);
-        let frame = Vp8Encoder::new(Vp8Config::default()).encode(&rgba, w, h).unwrap().unwrap();
-        let pic = Vp8Decoder::new().unwrap().decode(&frame.data).unwrap().unwrap();
+        let frame = VpxEncoder::vp8(VpxConfig::default()).encode(&rgba, w, h).unwrap().unwrap();
+        let pic = VpxDecoder::vp8().unwrap().decode(&frame.data).unwrap().unwrap();
         let chroma = chroma_len(w as usize) * chroma_len(h as usize);
         assert_eq!((pic.luma.len(), pic.u.len(), pic.v.len()), ((w * h) as usize, chroma, chroma));
         // BT.601 limited red is (82, 90, 240); allow the codec a little rounding.
@@ -755,13 +748,13 @@ mod tests {
 
     #[test]
     fn rejects_a_wrong_sized_buffer() {
-        let mut enc = Vp8Encoder::new(Vp8Config::default());
+        let mut enc = VpxEncoder::vp8(VpxConfig::default());
         assert!(matches!(enc.encode(&[0; 10], 4, 4), Err(Error::BadFrame { expected: 64, .. })));
     }
 
     #[test]
     fn vp9_encodes_and_decodes_with_keyframes_on_request_and_on_resize() {
-        let mut enc = VpxEncoder::vp9(Vp8Config { cpu_used: 7, ..Vp8Config::default() });
+        let mut enc = VpxEncoder::vp9(VpxConfig { cpu_used: 7, ..VpxConfig::default() });
         assert_eq!(enc.codec(), VpxCodec::Vp9);
         let mut dec = VpxDecoder::vp9().unwrap();
         for n in 0..10 {
@@ -778,7 +771,7 @@ mod tests {
         let pic = VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
         assert_eq!((pic.width, pic.height), (255, 223));
         // A VP8 decoder cannot read it: the two really are different codecs.
-        assert!(VpxDecoder::new().unwrap().decode(&frame.data).is_err());
+        assert!(VpxDecoder::vp8().unwrap().decode(&frame.data).is_err());
     }
 
     #[test]
@@ -788,8 +781,8 @@ mod tests {
         let rgba: Vec<u8> = (0..w * h)
             .flat_map(|i| if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })
             .collect();
-        let config = Vp8Config { bitrate_kbps: 4000, cpu_used: 6, ..Vp8Config::default() };
-        let mut enc = VpxEncoder::vp9(Vp8Config { chroma_444: true, ..config });
+        let config = VpxConfig { bitrate_kbps: 4000, cpu_used: 6, ..VpxConfig::default() };
+        let mut enc = VpxEncoder::vp9(VpxConfig { chroma_444: true, ..config });
         let frame = enc.encode(&rgba, w, h).unwrap().expect("a frame");
         let pic = VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
         assert!(pic.chroma_full, "profile 1 decodes as 4:4:4");

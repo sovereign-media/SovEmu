@@ -1,8 +1,9 @@
 //! Encoding for the SovEmu stream.
 //!
-//! - [`yuv`]: RGBA → I420 or NV12 (BT.601, limited range), the input every video codec wants.
-//! - [`vp8`]: VP8 through the system libvpx, tuned for real time: one pass, CBR, no lag, error
-//!   resilient, keyframes on demand.
+//! - [`yuv`]: a core's frame → I420, I444 or NV12 (BT.601, limited range), what the encoders take.
+//! - [`vpx`]: VP9 (the stream's codec, sovereign-media/SovEmu#348) and VP8 (for the quality
+//!   bench) through the system libvpx, tuned for real time: one pass, CBR, no lag, keyframes on
+//!   demand; VP9 also in 4:4:4 (profile 1).
 //! - [`opus`]: Opus through the system libopus, restricted-low-delay mode.
 //! - [`audio`]: [`AudioEncoder`], which takes a core's 16-bit stereo at whatever rate it runs
 //!   (32 040.5 Hz for a SNES), resamples to 48 kHz and cuts it into 10 ms Opus packets.
@@ -14,12 +15,12 @@ mod ffi;
 
 pub mod audio;
 pub mod opus;
-pub mod vp8;
+pub mod vpx;
 pub mod yuv;
 
 pub use audio::AudioEncoder;
 pub use opus::{OpusDecoder, OpusEncoder};
-pub use vp8::{DecodedFrame, Vp8Config, Vp8Decoder, Vp8Encoder, VpxCodec, VpxDecoder, VpxEncoder};
+pub use vpx::{DecodedFrame, VpxCodec, VpxConfig, VpxDecoder, VpxEncoder};
 pub use yuv::PixelLayout;
 
 /// One encoded frame.

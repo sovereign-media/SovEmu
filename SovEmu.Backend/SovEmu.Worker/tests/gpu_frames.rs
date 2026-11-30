@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 mod locate;
 
 use sovemu_media::yuv::{I420Planes, chroma_len, i420_len, rgba_to_i420};
-use sovemu_media::{Vp8Config, Vp8Encoder};
+use sovemu_media::{VpxConfig, VpxEncoder};
 use sovemu_retro_host::{Core, CoreOptions, GpuChoice, PixelFormat, VideoFrame};
 
 /// The test core's sized GL modes (`SovEmu.TestCore`'s `GL_SIZES`).
@@ -76,7 +76,7 @@ fn run(gpu: &GpuChoice, path: Path, w: u32, h: u32) -> (Times, String, bool) {
     core.load_game(None).expect("a GL context");
     core.set_gpu_i420(path == Path::GpuI420);
     let renderer = core.renderer().map(|r| r.renderer.clone()).unwrap_or_default();
-    let mut encoder = Vp8Encoder::new(Vp8Config::default());
+    let mut encoder = VpxEncoder::vp9(VpxConfig { cpu_used: 6, ..VpxConfig::default() });
     let (mut picture, mut times, mut gpu_converted) =
         (VideoFrame::default(), Times::default(), false);
     let (cw, ch) = (chroma_len(w as usize), chroma_len(h as usize));
@@ -136,7 +136,7 @@ fn gpu_frames_bench() {
     }
     let gpu: GpuChoice = std::env::var("SOVEMU_BENCH_GPU").unwrap_or_default().parse().unwrap();
     println!(
-        "| Frame | Path | Read back | Keep | To I420 | VP8 encode (with its conversion) | \
+        "| Frame | Path | Read back | Keep | To I420 | VP9 encode (with its conversion) | \
          Frame to encoder input |"
     );
     println!("|---|---|---:|---:|---:|---:|---:|");

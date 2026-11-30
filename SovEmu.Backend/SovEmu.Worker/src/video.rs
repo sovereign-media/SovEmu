@@ -1,13 +1,13 @@
-//! The session's video encoder, for the codec the client and `SovEmu__Streaming__Video__Codec`
-//! agree on.
+//! The session's video encoder: VP9 through libvpx, on the CPU (sovereign-media/SovEmu#348).
 //!
-//! VP8 is the default; VP9 (both through libvpx, on the CPU) is sent when the setting or the
-//! server's choice for a client names it (#342). H.264 was removed (sovereign-media/SovEmu#336),
-//! since neither x264 nor a GPU's encoder kept up with play. The codec is decided per client,
-//! from its offer, while the encoder belongs to the session (it outlives clients), so a client
-//! that negotiates another codec than the last gets a new encoder, starting with a keyframe.
+//! VP9 is the only codec: on SovEmu's clips it needs about half VP8's bits for a 3D game's
+//! picture, and in 4:4:4 (profile 1) it sends a 2D game every pixel's colour with no 2× pre-scale
+//! (#342). VP8 and H.264 (#336) were removed. A system sent with the pre-scale goes in 4:4:4 to a
+//! client that takes it, unscaled, and in 4:2:0, doubled, to one that does not; the encoder
+//! belongs to the session (it outlives clients), so a client that needs the other gets a new
+//! encoder, starting with a keyframe.
 
-use sovemu_media::{EncodedFrame, PixelLayout, Vp8Config, VpxCodec, VpxEncoder};
+use sovemu_media::{EncodedFrame, PixelLayout, VpxConfig, VpxEncoder};
 use sovemu_protocol::VideoPath;
 use sovemu_retro_host::{PixelFormat, VideoFrame};
 
@@ -28,25 +28,21 @@ fn layout(format: PixelFormat) -> Option<PixelLayout> {
     })
 }
 
-/// A video codec the worker can send.
+/// A video codec the worker can send: VP9 alone, the enum kept for the codecs to come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoCodec {
-    Vp8,
     Vp9,
 }
 
 impl VideoCodec {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Vp8 => "vp8",
             Self::Vp9 => "vp9",
         }
     }
 }
 
-/// `--video-codec`: `auto` (VP8 if the client offers it, else VP9), `vp8` or `vp9`. The server
-/// names the codec for each client it chooses for, so `auto` here is only a client with no
-/// choice made.
+/// The codec the server chose for a client (`vp9`), from the offer's IPC message.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum CodecSetting {
     #[default]
@@ -59,77 +55,49 @@ impl std::str::FromStr for CodecSetting {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s.trim() {
             "" | "auto" => Self::Auto,
-            "vp8" => Self::Only(VideoCodec::Vp8),
             "vp9" => Self::Only(VideoCodec::Vp9),
-            "h264" => {
-                return Err(
-                    "H.264 was removed (sovereign-media/SovEmu#336): auto, vp8 or vp9".into()
-                );
-            }
-            other => return Err(format!("unknown video codec {other:?} (auto, vp8 or vp9)")),
+            "vp8" => return Err("VP8 was removed (sovereign-media/SovEmu#348): vp9".into()),
+            "h264" => return Err("H.264 was removed (sovereign-media/SovEmu#336): vp9".into()),
+            other => return Err(format!("unknown video codec {other:?} (vp9)")),
         })
     }
 }
 
 impl CodecSetting {
-    /// Whether to offer this codec in the answer at all.
-    pub(crate) fn allows(self, codec: VideoCodec) -> bool {
-        self == Self::Auto || self == Self::Only(codec)
-    }
-
-    /// The codec to send, given what the client's offer has.
-    fn pick(self, vp8: bool, vp9: bool) -> Option<VideoCodec> {
+    /// The codec to send, given whether the client's offer has VP9.
+    fn pick(self, vp9: bool) -> Option<VideoCodec> {
         match self {
-            Self::Auto if vp8 => Some(VideoCodec::Vp8),
-            Self::Auto if vp9 => Some(VideoCodec::Vp9),
-            Self::Only(VideoCodec::Vp8) if vp8 => Some(VideoCodec::Vp8),
-            Self::Only(VideoCodec::Vp9) if vp9 => Some(VideoCodec::Vp9),
+            Self::Auto | Self::Only(VideoCodec::Vp9) if vp9 => Some(VideoCodec::Vp9),
             _ => None,
         }
     }
 }
 
-/// What the session's encoders are made with.
+/// What the session's encoder is made with.
 #[derive(Debug, Clone)]
 pub(crate) struct VideoSettings {
-    pub(crate) codec: CodecSetting,
     pub(crate) bitrate_kbps: u32,
     pub(crate) fps: u32,
     pub(crate) keyframe_interval: u32,
     /// Pictures are scaled up this many times (1 or 2) by repeating pixels before encoding
     /// (`SovEmu__Systems__<id>__Prescale`), while the result fits [`PRESCALE_MAX`].
     pub(crate) prescale: u32,
-    /// VP8's screen-content mode, 0 to 2 (`SovEmu__Streaming__Video__ScreenContent`).
-    pub(crate) screen_content: u8,
-    /// VP8's speed, `cpu_used` (`SovEmu__Streaming__Video__CpuUsed`).
+    /// VP9's speed, `cpu_used`: real time runs 5 to 9, faster the higher
+    /// (`SovEmu__Streaming__Video__CpuUsed`).
     pub(crate) cpu_used: i32,
-    /// VP8's lowest quantizer (`SovEmu__Streaming__Video__MinQuantizer`).
+    /// The lowest quantizer (`SovEmu__Streaming__Video__MinQuantizer`).
     pub(crate) min_quantizer: u32,
-    /// Threads a frame is encoded on, VP8 or VP9 (`SovEmu__Streaming__Video__Threads`).
+    /// Threads a frame is encoded on (`SovEmu__Streaming__Video__Threads`).
     pub(crate) threads: u32,
-    /// VP9's own settings (`SovEmu__Streaming__Video__Vp9__*`).
-    pub(crate) vp9: Vp9Settings,
-}
-
-/// VP9's settings beside the ones it shares with VP8 (bitrates, keyframes, threads, the lowest
-/// quantizer).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Vp9Settings {
-    /// Its speed, `cpu_used`: real time runs 5 to 9, faster the higher.
-    pub(crate) cpu_used: i32,
-    /// Tuned for screen content (flat colour, sharp edges) rather than camera pictures.
+    /// Tuned for screen content (flat colour, sharp edges) rather than camera pictures: the
+    /// system's (`SovEmu__Streaming__Video__ScreenContent`, on for the 2D systems).
     pub(crate) screen_content: bool,
-    /// libvpx's error-resilient mode, which in VP9 also turns off probability adaptation.
+    /// libvpx's error-resilient mode, which in VP9 also turns off probability adaptation
+    /// (`SovEmu__Streaming__Video__ErrorResilient`).
     pub(crate) error_resilient: bool,
-    /// Offer VP9 in 4:4:4 (profile 1) and send it, unscaled, to a client that accepts it.
+    /// Offer 4:4:4 (profile 1) and send it, unscaled, to a client that accepts it, on a system
+    /// sent with the pre-scale (`SovEmu__Streaming__Video__Chroma444`).
     pub(crate) chroma_444: bool,
-}
-
-impl Default for Vp9Settings {
-    /// What #342's bench found best on SovEmu's clips.
-    fn default() -> Self {
-        Self { cpu_used: 6, screen_content: true, error_resilient: false, chroma_444: false }
-    }
 }
 
 /// The largest picture a pre-scale makes, width by height: a PC Engine's 352×240 doubled, the
@@ -147,8 +115,7 @@ enum Encoder {
 
 pub(crate) struct Video {
     settings: VideoSettings,
-    /// The codecs allowed for the client being answered: the server's choice for it, when it
-    /// made one, else the setting.
+    /// The codec allowed for the client being answered: the server's choice for it, if any.
     client_codec: CodecSetting,
     encoder: Encoder,
     /// The encoder sends 4:4:4 (VP9 profile 1): a colour for every pixel, so no pre-scale.
@@ -163,13 +130,9 @@ pub(crate) struct Video {
 
 impl Video {
     pub(crate) fn new(settings: VideoSettings) -> Self {
-        let codec = match settings.codec {
-            CodecSetting::Only(codec) => codec,
-            CodecSetting::Auto => VideoCodec::Vp8,
-        };
-        let encoder = Self::make(&settings, codec, false, settings.bitrate_kbps);
+        let encoder = Self::make(&settings, VideoCodec::Vp9, false, settings.bitrate_kbps);
         Self {
-            client_codec: settings.codec,
+            client_codec: CodecSetting::Auto,
             settings,
             encoder,
             full_chroma: false,
@@ -185,55 +148,38 @@ impl Video {
         full_chroma: bool,
         bitrate_kbps: u32,
     ) -> Encoder {
-        let shared = Vp8Config {
+        let config = VpxConfig {
             bitrate_kbps,
             fps: settings.fps,
             keyframe_interval: settings.keyframe_interval,
             min_quantizer: settings.min_quantizer,
             threads: settings.threads,
-            ..Vp8Config::default()
+            screen_content: u8::from(settings.screen_content),
+            cpu_used: settings.cpu_used,
+            error_resilient: settings.error_resilient,
+            chroma_444: full_chroma,
+            ..VpxConfig::default()
         };
         match codec {
-            VideoCodec::Vp8 => Encoder::Vpx(VpxEncoder::new(Vp8Config {
-                screen_content: settings.screen_content,
-                cpu_used: settings.cpu_used,
-                ..shared
-            })),
-            VideoCodec::Vp9 => Encoder::Vpx(VpxEncoder::vp9(Vp8Config {
-                screen_content: u8::from(settings.vp9.screen_content),
-                cpu_used: settings.vp9.cpu_used,
-                error_resilient: settings.vp9.error_resilient,
-                chroma_444: full_chroma,
-                ..shared
-            })),
+            VideoCodec::Vp9 => Encoder::Vpx(VpxEncoder::vp9(config)),
         }
     }
 
-    pub(crate) fn codec_setting(&self) -> CodecSetting {
-        self.settings.codec
-    }
-
-    /// The codecs the next client may be sent: what its answer offered it.
+    /// The codec the next client may be sent: the server's choice for it, if any.
     pub(crate) fn allow_for_client(&mut self, codecs: CodecSetting) {
         self.client_codec = codecs;
     }
 
     pub(crate) fn codec(&self) -> VideoCodec {
-        match &self.encoder {
-            Encoder::Vpx(e) => match e.codec() {
-                VpxCodec::Vp8 => VideoCodec::Vp8,
-                VpxCodec::Vp9 => VideoCodec::Vp9,
-            },
-        }
+        VideoCodec::Vp9
     }
 
-    /// Picks the codec for a client whose offer has (or lacks) each one, switching encoders if
-    /// the last client used another. `vp9_444`: the client takes VP9 in 4:4:4 (profile 1), sent
-    /// when the setting asks. `None`: nothing in common.
-    pub(crate) fn negotiate(&mut self, vp8: bool, vp9: bool, vp9_444: bool) -> Option<VideoCodec> {
-        let codec = self.client_codec.pick(vp8, vp9 || vp9_444)?;
-        let full_chroma = codec == VideoCodec::Vp9 && vp9_444 && self.offers_444();
-        if codec != self.codec() || full_chroma != self.full_chroma {
+    /// Picks the codec for a client whose offer has VP9 in 4:2:0 (`vp9`) or 4:4:4 (`vp9_444`),
+    /// making a new encoder if the last client had the other. `None`: no VP9 in its offer.
+    pub(crate) fn negotiate(&mut self, vp9: bool, vp9_444: bool) -> Option<VideoCodec> {
+        let codec = self.client_codec.pick(vp9 || vp9_444)?;
+        let full_chroma = vp9_444 && self.offers_444();
+        if full_chroma != self.full_chroma {
             self.encoder = Self::make(&self.settings, codec, full_chroma, self.bitrate_kbps());
             self.full_chroma = full_chroma;
             self.logged = None;
@@ -246,7 +192,7 @@ impl Video {
     /// A 3D system's frames come from the GPU already in 4:2:0, so 4:4:4 would cost more to
     /// encode and decode for no colour the picture still has.
     pub(crate) fn offers_444(&self) -> bool {
-        self.settings.vp9.chroma_444 && self.settings.prescale > 1
+        self.settings.chroma_444 && self.settings.prescale > 1
     }
 
     /// Whether the stream is 4:4:4 (VP9 profile 1).
@@ -388,7 +334,7 @@ impl Video {
             tracing::info!(
                 codec = self.codec().name(),
                 encoder = name.unwrap_or_default(),
-                hardware = !matches!(name, Some("libvpx")),
+                hardware = false,
                 "video encoder"
             );
         }
@@ -414,39 +360,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_prefers_vp8_and_a_named_codec_is_sent_only_if_offered() {
-        for setting in ["auto", ""] {
+    fn vp9_is_sent_to_a_client_that_offers_it_and_the_old_codecs_are_refused() {
+        for setting in ["auto", "", "vp9"] {
             let codecs: CodecSetting = setting.parse().unwrap();
-            assert_eq!(codecs.pick(true, true), Some(VideoCodec::Vp8), "{setting:?}");
-            assert_eq!(codecs.pick(false, true), Some(VideoCodec::Vp9), "{setting:?}");
-            assert_eq!(codecs.pick(false, false), None, "{setting:?}: nothing in common");
-            assert!(codecs.allows(VideoCodec::Vp8) && codecs.allows(VideoCodec::Vp9));
+            assert_eq!(codecs.pick(true), Some(VideoCodec::Vp9), "{setting:?}");
+            assert_eq!(codecs.pick(false), None, "{setting:?}: a client without VP9 gets nothing");
         }
-        let vp8: CodecSetting = "vp8".parse().unwrap();
-        assert_eq!(vp8.pick(true, true), Some(VideoCodec::Vp8));
-        assert_eq!(vp8.pick(false, true), None);
-        assert!(!vp8.allows(VideoCodec::Vp9));
-        let vp9: CodecSetting = "vp9".parse().unwrap();
-        assert_eq!(vp9.pick(true, true), Some(VideoCodec::Vp9));
-        assert_eq!(vp9.pick(true, false), None, "a client that offers no VP9 gets no video");
-        assert!(!vp9.allows(VideoCodec::Vp8));
-        let removed = "h264".parse::<CodecSetting>().unwrap_err();
-        assert!(removed.contains("removed"), "{removed}");
+        for removed in ["vp8", "h264"] {
+            let e = removed.parse::<CodecSetting>().unwrap_err();
+            assert!(e.contains("removed"), "{e}");
+        }
         assert!("av1".parse::<CodecSetting>().is_err());
     }
 
-    fn settings(codec: CodecSetting) -> VideoSettings {
+    /// One thread: on several, libvpx does not make the same stream twice.
+    fn settings() -> VideoSettings {
         VideoSettings {
-            codec,
             bitrate_kbps: 1000,
             fps: 60,
             keyframe_interval: 600,
             prescale: 1,
-            screen_content: 0,
-            cpu_used: -2,
+            cpu_used: 6,
             min_quantizer: 2,
             threads: 1,
-            vp9: Vp9Settings::default(),
+            screen_content: true,
+            error_resilient: false,
+            chroma_444: true,
         }
     }
 
@@ -462,25 +401,19 @@ mod tests {
 
     #[test]
     fn a_prescaled_stream_is_twice_the_size_and_says_so() {
-        let mut video = Video::new(VideoSettings {
-            prescale: 2,
-            ..settings(CodecSetting::Only(VideoCodec::Vp8))
-        });
+        let mut video = Video::new(VideoSettings { prescale: 2, ..settings() });
         let rgba = [200u8, 30, 30, 255].repeat(64 * 48);
         let frame = video.encode(&rgba, 64, 48).unwrap().expect("a frame");
-        let pic = sovemu_media::Vp8Decoder::new().unwrap().decode(&frame.data);
+        let pic = sovemu_media::VpxDecoder::vp9().unwrap().decode(&frame.data);
         assert_eq!(pic.unwrap().map(|p| (p.width, p.height)), Some((128, 96)));
         let path = video.path(64, 48, 60.0);
         assert_eq!((path.width, path.height), (128, 96));
-        assert_eq!((path.codec.as_str(), path.encoder.as_str()), ("vp8", "libvpx"));
+        assert_eq!((path.codec.as_str(), path.encoder.as_str()), ("vp9", "libvpx"));
     }
 
     #[test]
     fn only_frames_that_fit_once_doubled_are_prescaled() {
-        let video = Video::new(VideoSettings {
-            prescale: 2,
-            ..settings(CodecSetting::Only(VideoCodec::Vp8))
-        });
+        let video = Video::new(VideoSettings { prescale: 2, ..settings() });
         // NES, SNES, GBA, Game Boy, Genesis (and PAL), PC Engine.
         for (w, h) in
             [(256, 240), (256, 224), (240, 160), (160, 144), (320, 224), (320, 240), (352, 240)]
@@ -494,21 +427,14 @@ mod tests {
         }
         let path = video.path(512, 448, 60.0);
         assert_eq!((path.width, path.height), (512, 448), "hi-res keeps the 2× stream's size");
-        let off = Video::new(settings(CodecSetting::Only(VideoCodec::Vp8)));
+        let off = Video::new(settings());
         assert_eq!(off.scale(160, 144), 1);
     }
 
     #[test]
     fn an_i420_picture_encodes_as_its_rgba_does_prescaled_or_not() {
         for prescale in [1, 2] {
-            let video = || {
-                // One thread (the settings'): on several, libvpx does not make the same stream
-                // twice.
-                Video::new(VideoSettings {
-                    prescale,
-                    ..settings(CodecSetting::Only(VideoCodec::Vp8))
-                })
-            };
+            let video = || Video::new(VideoSettings { prescale, ..settings() });
             let (mut from_rgba, mut from_i420) = (video(), video());
             // Flat colour in 2×2 blocks: I420 loses nothing, so the two pictures are the same.
             let rgba: Vec<u8> = (0..32 * 24)
@@ -553,14 +479,7 @@ mod tests {
             PixelFormat::Rgb1555,
         ] {
             for prescale in [1, 2] {
-                let video = || {
-                    // One thread (the settings'): on several, libvpx does not make the same
-                    // stream twice.
-                    Video::new(VideoSettings {
-                        prescale,
-                        ..settings(CodecSetting::Only(VideoCodec::Vp8))
-                    })
-                };
+                let video = || Video::new(VideoSettings { prescale, ..settings() });
                 let len = (w * h) as usize * format.bytes_per_pixel();
                 let data = (0..len).map(|i| (i.wrapping_mul(2_654_435_761) >> 11) as u8).collect();
                 let frame = VideoFrame { width: w, height: h, format, data };
@@ -585,59 +504,54 @@ mod tests {
     }
 
     #[test]
-    fn the_servers_choice_for_a_client_is_used_and_the_bitrate_kept() {
-        let mut video = Video::new(settings(CodecSetting::Auto));
-        assert_eq!(video.codec(), VideoCodec::Vp8);
+    fn the_bitrate_is_kept_and_a_client_without_vp9_gets_nothing() {
+        let mut video = Video::new(settings());
+        assert_eq!(video.codec(), VideoCodec::Vp9);
         video.set_bitrate(700).unwrap();
-        video.allow_for_client("vp8".parse().unwrap());
-        assert_eq!(video.negotiate(true, true, false), Some(VideoCodec::Vp8));
-        assert_eq!(video.negotiate(false, false, false), None, "nothing in common: no video");
-        assert_eq!((video.codec(), video.bitrate_kbps()), (VideoCodec::Vp8, 700));
+        video.allow_for_client("vp9".parse().unwrap());
+        assert_eq!(video.negotiate(true, false), Some(VideoCodec::Vp9));
+        assert_eq!(video.negotiate(false, false), None, "no VP9 in the offer: no video");
+        assert_eq!(video.bitrate_kbps(), 700);
         let rgba = vec![128; 64 * 64 * 4];
-        assert!(video.encode(&rgba, 64, 64).unwrap().unwrap().keyframe);
+        let frame = video.encode(&rgba, 64, 64).unwrap().unwrap();
+        assert!(frame.keyframe);
+        let pic = sovemu_media::VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap();
+        assert_eq!(pic.map(|p| (p.width, p.height)), Some((64, 64)));
         assert_eq!(video.encoder_name(), Some("libvpx"));
         assert!(!video.rate_change_reopens(), "libvpx changes its rate in place");
     }
 
     #[test]
-    fn a_client_sent_vp9_gets_a_new_vp9_encoder_at_the_same_bitrate_and_back() {
-        let mut video = Video::new(settings(CodecSetting::Auto));
-        video.set_bitrate(900).unwrap();
-        let rgba = vec![128; 64 * 64 * 4];
-        assert!(video.encode(&rgba, 64, 64).unwrap().is_some());
-        // The server chose VP9 for this client.
-        video.allow_for_client("vp9".parse().unwrap());
-        assert_eq!(video.negotiate(true, true, false), Some(VideoCodec::Vp9));
-        assert_eq!((video.codec(), video.bitrate_kbps()), (VideoCodec::Vp9, 900));
-        let frame = video.encode(&rgba, 64, 64).unwrap().unwrap();
-        assert!(frame.keyframe, "a new encoder starts with a keyframe");
-        let pic = sovemu_media::VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap();
-        assert_eq!(pic.map(|p| (p.width, p.height)), Some((64, 64)));
-        let path = video.path(64, 64, 60.0);
-        assert_eq!((path.codec.as_str(), path.encoder.as_str()), ("vp9", "libvpx"));
-        // The next client, with no choice made, is the setting's again.
-        video.allow_for_client(video.codec_setting());
-        assert_eq!(video.negotiate(true, true, false), Some(VideoCodec::Vp8));
-        assert!(video.encode(&rgba, 64, 64).unwrap().unwrap().keyframe);
-    }
-
-    #[test]
-    fn four_four_four_goes_only_to_a_system_sent_doubled() {
-        let with = |prescale| {
-            let vp9 = Vp9Settings { chroma_444: true, ..Vp9Settings::default() };
-            Video::new(VideoSettings { prescale, vp9, ..settings(CodecSetting::Auto) })
-        };
-        // A 2D system (pre-scaled): offered, and sent to a client that takes it.
+    fn four_four_four_goes_only_to_a_system_sent_doubled_and_back() {
+        let with = |prescale| Video::new(VideoSettings { prescale, ..settings() });
+        // A 2D system (pre-scaled): offered, and sent unscaled to a client that takes it.
         let mut two_d = with(2);
         assert!(two_d.offers_444());
-        two_d.allow_for_client("vp9".parse().unwrap());
-        assert_eq!(two_d.negotiate(false, true, true), Some(VideoCodec::Vp9));
+        two_d.set_bitrate(900).unwrap();
+        assert_eq!(two_d.negotiate(true, true), Some(VideoCodec::Vp9));
         assert!(two_d.full_chroma());
+        assert_eq!(two_d.bitrate_kbps(), 900, "the new encoder keeps the rate");
+        let rgba = [200u8, 30, 30, 255].repeat(64 * 48);
+        let frame = two_d.encode(&rgba, 64, 48).unwrap().unwrap();
+        let pic = sovemu_media::VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
+        assert!(pic.chroma_full && (pic.width, pic.height) == (64, 48), "unscaled 4:4:4");
+        assert_eq!(two_d.encoder_name(), Some("libvpx 4:4:4"));
+        // The next client takes 4:2:0 only: doubled again, with a keyframe.
+        assert_eq!(two_d.negotiate(true, false), Some(VideoCodec::Vp9));
+        assert!(!two_d.full_chroma());
+        let frame = two_d.encode(&rgba, 64, 48).unwrap().unwrap();
+        assert!(frame.keyframe);
+        let pic = sovemu_media::VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
+        assert!(!pic.chroma_full && (pic.width, pic.height) == (128, 96), "doubled 4:2:0");
         // A 3D system (no pre-scale): never offered, and 4:2:0 even if a client takes 4:4:4.
         let mut three_d = with(1);
         assert!(!three_d.offers_444());
-        three_d.allow_for_client("vp9".parse().unwrap());
-        assert_eq!(three_d.negotiate(false, true, true), Some(VideoCodec::Vp9));
+        assert_eq!(three_d.negotiate(true, true), Some(VideoCodec::Vp9));
         assert!(!three_d.full_chroma());
+        // Off by the setting, nobody gets it.
+        let mut off = Video::new(VideoSettings { prescale: 2, chroma_444: false, ..settings() });
+        assert!(!off.offers_444());
+        off.negotiate(true, true);
+        assert!(!off.full_chroma());
     }
 }

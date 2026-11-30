@@ -135,7 +135,7 @@ licensed homebrew, chosen as [test-roms.md](test-roms.md) says (Artemio's 240p T
 
 ## Codecs
 
-**The image has no FFmpeg** (removed with H.264, #336). VP8 and Opus come from Debian's libvpx and
+**The image has no FFmpeg** (removed with H.264, #336). VP9 and Opus come from Debian's libvpx and
 libopus. Never install Debian's `libavcodec61` or `libavcodec-dev`: it brings every codec Debian
 builds (~90 MB). A codec that needs FFmpeg again gets a stage of its own, built for exactly the
 encoders SovEmu opens, as this image had before #336.
