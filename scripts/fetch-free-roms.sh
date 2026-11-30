@@ -74,5 +74,11 @@ psx|240p Test Suite.cue|63f64dcd61bd35d277f9164d17563afc2de8e1adcd316a8e0a45ea75
 snes|240p Test Suite.sfc|880696689fa9bfdf395cc47dd4be8a312192f63594f249382945e31f00db7b0c|itch:artemiourbina/240p-test-suite/19403154|240pSuite.sfc|GPL-2.0, ArtemioUrbina/240pTestSuite
 n64|240p Test Suite.z64|5b10602187a2c65f87cacbab7f2e70bde1240ee75792eb60ac3eaf8fe21665c0|itch:artemiourbina/240p-test-suite/17334416|240pSuite.z64|GPL-2.0, ArtemioUrbina/240pTestSuite
 dreamcast|240p Test Suite.cdi|630cd8aed3f0481ccc4c0351f9bddf53cb99ff360820c60427be3ebd30bde9f7|itch:artemiourbina/240p-test-suite/6581879|240pSuite.cdi|GPL-2.0, ArtemioUrbina/240pTestSuite
+# 3D gameplay for the encoder bench (#342): the author's own games, MIT, his terrain procedural and
+# his textures made for them. They come from a rolling "continuous" release, so a new build means
+# new checksums here. Both boot through the author's shared splash (a joke licence screen with a
+# borrowed character) for under 20 frames; the clips' lead-ins leave it out.
+dreamcast|Ridgeline.cdi|9781d96c12f6ea49e1a2df6df8bfbdd816ce8851f80395757a6005e84a67f384|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/ridgeline.cdi||MIT, richstokes/dreamcast-homebrew
+dreamcast|Gravity Wave.cdi|4a6df3230b1e5905b15224bdcfe722a88eaa3b3560bcd60f3caa5d54a6ad7960|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/gravity-wave.cdi||MIT, richstokes/dreamcast-homebrew
 gamecube|240p Test Suite.iso|c263a18be2250bebb839e9ca1fcd3e457c0fdd7144968f1f485c8d090d90eb38|itch:artemiourbina/240p-test-suite/17035732|GameCube-240pSuite-1.20.iso|GPL-2.0, ArtemioUrbina/240pTestSuite
 EOF
