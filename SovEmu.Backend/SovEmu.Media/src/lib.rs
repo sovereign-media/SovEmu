@@ -19,7 +19,7 @@ pub mod yuv;
 
 pub use audio::AudioEncoder;
 pub use opus::{OpusDecoder, OpusEncoder};
-pub use vp8::{DecodedFrame, Vp8Config, Vp8Decoder, Vp8Encoder};
+pub use vp8::{DecodedFrame, Vp8Config, Vp8Decoder, Vp8Encoder, VpxCodec, VpxDecoder, VpxEncoder};
 pub use yuv::PixelLayout;
 
 /// One encoded frame.

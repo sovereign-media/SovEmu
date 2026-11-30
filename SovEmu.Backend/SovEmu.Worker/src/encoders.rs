@@ -15,8 +15,8 @@
 //! reported too slow at the one it was on (`too_slow_at`), which the server will not send it at;
 //! one that finished no size does not work.
 //!
-//! VP8 (libvpx) is the only encoder today: H.264 was removed (sovereign-media/SovEmu#336). The
-//! report keeps its shape, a row per encoder, for the codecs to come.
+//! The encoders are libvpx's VP8 and VP9 (#342), each with the session's settings for it. H.264
+//! was removed (sovereign-media/SovEmu#336).
 
 use std::io::Write;
 use std::sync::mpsc;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Serialize;
-use sovemu_media::{Vp8Config, Vp8Encoder};
+use sovemu_media::{Vp8Config, VpxEncoder};
 
 /// The sizes timed, and the picture at each: a 2D console's at 1× and at 2× (a Mega Drive's
 /// 320×224 doubled, as the 2D systems are sent by default), and 720p for a 3D system scaled up.
@@ -70,7 +70,7 @@ struct Timing {
 /// One encoder's result.
 #[derive(Debug, Serialize)]
 struct Encoder {
-    /// `vp8`.
+    /// `vp8` or `vp9`.
     codec: &'static str,
     /// `libvpx`.
     encoder: &'static str,
@@ -101,17 +101,19 @@ struct Report {
 #[derive(Debug, Clone, Copy)]
 enum Candidate {
     Vp8,
+    Vp9,
 }
 
 impl Candidate {
     /// Every encoder a session could use on this platform, in the order they are tested.
     fn all() -> Vec<Self> {
-        vec![Self::Vp8]
+        vec![Self::Vp8, Self::Vp9]
     }
 
-    fn describe(self, vp8: &Vp8Config) -> Encoder {
+    fn describe(self, config: &Vp8Config) -> Encoder {
         let (codec, encoder, hardware, threads) = match self {
-            Self::Vp8 => ("vp8", "libvpx", false, Some(vp8.threads)),
+            Self::Vp8 => ("vp8", "libvpx", false, Some(config.threads)),
+            Self::Vp9 => ("vp9", "libvpx", false, Some(config.threads)),
         };
         Encoder {
             codec,
@@ -200,13 +202,14 @@ enum Progress {
 /// `Ok(Some(size))`: it ran out of time at `size`, having finished the sizes before it.
 fn test(
     candidate: Candidate,
-    vp8_config: Vp8Config,
+    config: Vp8Config,
     pictures: &[Vec<Vec<u8>>],
     deadline: Instant,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Option<(u32, u32)>, String> {
     let mut encoder = match candidate {
-        Candidate::Vp8 => Vp8Encoder::new(Vp8Config { bitrate_kbps: KBPS, ..vp8_config }),
+        Candidate::Vp8 => VpxEncoder::new(Vp8Config { bitrate_kbps: KBPS, ..config }),
+        Candidate::Vp9 => VpxEncoder::vp9(Vp8Config { bitrate_kbps: KBPS, ..config }),
     };
     for (i, (&(width, height, _), frames)) in SIZES.iter().zip(pictures).enumerate() {
         let mut times = Vec::with_capacity(TIMED);
@@ -244,8 +247,9 @@ fn round(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-/// Runs the test and prints its report. `vp8` is how sessions encode VP8 (its bitrate aside).
-pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
+/// Runs the test and prints its report. `vp8` and `vp9` are how sessions encode each (their
+/// bitrate aside).
+pub(crate) fn run(budget_ms: u64, vp8: Vp8Config, vp9: Vp8Config) -> Result<()> {
     // Drivers may print to stdout; the JSON report must be the only thing on it.
     let mut out = sovemu_retro_host::take_stdout()?;
     let started = Instant::now();
@@ -260,7 +264,11 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
     let candidates = Candidate::all();
     let mut encoders = Vec::with_capacity(candidates.len());
     for (i, candidate) in candidates.iter().copied().enumerate() {
-        let mut result = candidate.describe(&vp8);
+        let config = match candidate {
+            Candidate::Vp8 => vp8,
+            Candidate::Vp9 => vp9,
+        };
+        let mut result = candidate.describe(&config);
         // An equal share of what is left: an encoder that fails at once leaves its share to
         // the rest. The wait past the deadline comes out of it.
         let left = budget.saturating_sub(started.elapsed());
@@ -271,7 +279,7 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
         // On a thread of its own, so an encoder stuck inside its library cannot hold the
         // report up: it is left behind, and ends with the process.
         std::thread::spawn(move || {
-            let done = test(candidate, vp8, &pictures, deadline, &tx);
+            let done = test(candidate, config, &pictures, deadline, &tx);
             let _ = tx.send(Progress::Done(done));
         });
         // A little past the deadline, for the frame being encoded as it passes.
@@ -291,8 +299,19 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
                     result.error = Some(why);
                     break;
                 }
+                // Still inside a frame past its deadline and the wait: too slow at the size it
+                // was on, having finished the ones before (a slow 720p frame on a loaded machine
+                // is not an encoder that fails), or, with none finished, of no use.
                 Err(_) => {
-                    result.error = Some("ran out of time: it stopped answering".into());
+                    if let Some(&(w, h, _)) = SIZES.get(result.timings.len())
+                        && !result.timings.is_empty()
+                    {
+                        result.works = true;
+                        result.too_slow_at = Some((w, h));
+                        result.error = Some(format!("too slow at {w}×{h}: ran out of time"));
+                    } else {
+                        result.error = Some("ran out of time: it stopped answering".into());
+                    }
                     break;
                 }
             }

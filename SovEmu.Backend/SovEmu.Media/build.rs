@@ -30,6 +30,8 @@ fn main() {
         .allowlist_var("OPUS_.*")
         .allowlist_var("vpx_codec_vp8_cx_algo")
         .allowlist_var("vpx_codec_vp8_dx_algo")
+        .allowlist_var("vpx_codec_vp9_cx_algo")
+        .allowlist_var("vpx_codec_vp9_dx_algo")
         .allowlist_type("vp8e_enc_control_id")
         .default_enum_style(bindgen::EnumVariation::ModuleConsts)
         .generate_comments(false)

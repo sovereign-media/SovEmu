@@ -71,6 +71,8 @@ pub struct WorkerConfig {
     /// `--video-min-quantizer` (`SovEmu__Streaming__Video__MinQuantizer`): VP8's lowest
     /// quantizer, 0 to 63.
     pub video_min_quantizer: u32,
+    /// VP9's own settings, as `--video-vp9-*` (`SovEmu__Streaming__Video__Vp9__*`).
+    pub video_vp9: crate::encoders::Vp9Settings,
     /// Testing only: `--replay-frames` (`SovEmu__Streaming__Debug__ReplayFrames`).
     pub replay_frames: Option<PathBuf>,
     /// How long a worker may take to load its core and game. Generous by default: a disc image
@@ -670,7 +672,7 @@ impl Session {
         result
     }
 
-    /// Answers a client's offer. `codec` is the video codec chosen for this client (`vp8`;
+    /// Answers a client's offer. `codec` is the video codec chosen for this client (`vp8`, `vp9`;
     /// none leaves it to the worker's setting) and `choice` why, in a line; `device`
     /// names the client's device, for what its decoder then measures
     /// ([`crate::Observer::decode_measured`]).
@@ -873,6 +875,7 @@ impl Workers {
             .arg(self.config.video_screen_content.to_string())
             .arg(format!("--video-cpu-used={}", self.config.video_cpu_used))
             .arg(format!("--video-min-quantizer={}", self.config.video_min_quantizer))
+            .args(self.config.video_vp9.args())
             .arg(format!("--video-threads={}", launch.video_threads))
             .arg("--core")
             .arg(&launch.core)
@@ -1355,6 +1358,11 @@ done
             video_screen_content: 0,
             video_cpu_used: -2,
             video_min_quantizer: 2,
+            video_vp9: crate::encoders::Vp9Settings {
+                cpu_used: 7,
+                screen_content: true,
+                error_resilient: false,
+            },
             replay_frames: None,
             start_timeout: Duration::from_secs(10),
             stop_timeout,
@@ -1561,6 +1569,9 @@ sleep 0.3
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--video-cpu-used=-2"), "{args}");
         assert!(args.contains("--video-min-quantizer=2"), "{args}");
+        assert!(args.contains("--video-vp9-cpu-used=7"), "{args}");
+        assert!(args.contains("--video-vp9-screen-content=true"), "{args}");
+        assert!(args.contains("--video-vp9-error-resilient=false"), "{args}");
         assert!(args.contains("--video-threads=1"), "{args}");
         workers.stop_all().await;
         settle(&workers, 2).await;

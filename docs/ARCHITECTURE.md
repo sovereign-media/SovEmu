@@ -15,7 +15,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 | Multiplayer | Single-player first. The data model allows multiple players and spectators later. |
 | Mobile clients | Native Kotlin (Android) and Swift (iOS), both using libwebrtc |
 | Auth | Local accounts (argon2) with a role (`viewer` or `admin`). Sign-in is `SovEmu.Identity`: an OAuth 2.1 authorization server from the `oauth-as` crate, stored in SQLite, with OpenID Connect over it. The web client signs in with the code flow and PKCE; the apps with the device grant, or a password fallback; the API takes bearer access tokens |
-| Video | VP8 (libvpx realtime, on the CPU's threads), encoded at the console's native resolution. The codec is still chosen for each client as it connects (`SovEmu__Streaming__Video__Codec=auto`, `codec.rs`), the cheapest to encode here and decode there, so a codec added later is priced against VP8. H.264 (libavcodec over VA-API, NVENC or x264) was removed in #336: x264 held frames back, the GPU encoders did no better in play, and a TV's hardware H.264 decoder can be far slower than its software VP8 one (23 ms against 3.6 ms a frame at 640×448 on an Amlogic TV) |
+| Video | VP8 (libvpx realtime, on the CPU's threads), encoded at the console's native resolution; VP9 through the same libvpx encoder when `SovEmu__Streaming__Video__Codec=vp9` names it, or `auto` weighs it (`SovEmu__Streaming__Video__Vp9__Auto`, #342). The codec is still chosen for each client as it connects (`SovEmu__Streaming__Video__Codec=auto`, `codec.rs`), the cheapest to encode here and decode there, so a codec added later is priced against VP8. H.264 (libavcodec over VA-API, NVENC or x264) was removed in #336: x264 held frames back, the GPU encoders did no better in play, and a TV's hardware H.264 decoder can be far slower than its software VP8 one (23 ms against 3.6 ms a frame at 640×448 on an Amlogic TV) |
 | Audio | Opus at 48 kHz, resampled from the core's own rate with `rubato`, sent as redundant audio (RED, RFC 2198) to clients that offer it, so a lost packet is rebuilt without a retransmission |
 | Input | Unreliable, unordered WebRTC DataChannel; each packet carries a sequence number and the full button state |
 | Designed for, not in v1 | Rewind/fast-forward, cheats, RetroAchievements (rcheevos), per-game controller remapping |
@@ -258,7 +258,7 @@ browser names no decoder and has no low-latency switch, every row says low laten
 **The startup encoder test.** Before it listens, the server runs `sovemu-worker encoders` once
 (`SovEmu.Sessions/src/encoders.rs`), as it runs `sovemu-worker gpu` for rendering: an encoder's
 presence is not proof that it works. The worker runs each encoder a session could use (libvpx
-VP8, the only one since H.264 was removed in #336) exactly as a session would, threads included (VP8's
+VP8 and VP9, both libvpx's, since H.264 was removed in #336) exactly as a session would, threads included (VP8's
 speed and threads are the server's settings), on a moving picture like a game's at that size: a
 2D game's flat tiles and sprites at 256×224 and at 640×448 (a 320×224 picture doubled, as the 2D
 systems are sent), a 3D scene at 1280×720. It reports whether each worked and the time a frame

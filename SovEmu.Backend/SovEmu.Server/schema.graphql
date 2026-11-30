@@ -3473,7 +3473,7 @@ type StreamPipeline {
 	"""
 	rendererSoftware: Boolean!
 	"""
-	`vp8`.
+	`vp8` or `vp9`.
 	"""
 	videoCodec: String!
 	"""
@@ -3697,7 +3697,7 @@ A video encoder the startup test ran, exactly as a game's session would run it.
 """
 type TestedEncoder {
 	"""
-	`vp8`.
+	`vp8` or `vp9`.
 	"""
 	codec: String!
 	"""
