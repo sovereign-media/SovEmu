@@ -299,8 +299,19 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config, vp9: Vp8Config) -> Result<()> 
                     result.error = Some(why);
                     break;
                 }
+                // Still inside a frame past its deadline and the wait: too slow at the size it
+                // was on, having finished the ones before (a slow 720p frame on a loaded machine
+                // is not an encoder that fails), or, with none finished, of no use.
                 Err(_) => {
-                    result.error = Some("ran out of time: it stopped answering".into());
+                    if let Some(&(w, h, _)) = SIZES.get(result.timings.len())
+                        && !result.timings.is_empty()
+                    {
+                        result.works = true;
+                        result.too_slow_at = Some((w, h));
+                        result.error = Some(format!("too slow at {w}×{h}: ran out of time"));
+                    } else {
+                        result.error = Some("ran out of time: it stopped answering".into());
+                    }
                     break;
                 }
             }
