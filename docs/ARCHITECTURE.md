@@ -16,7 +16,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 | Mobile clients | Native Kotlin (Android) and Swift (iOS), both using libwebrtc |
 | Auth | Local accounts (argon2) with a role (`viewer` or `admin`). Sign-in is `SovEmu.Identity`: an OAuth 2.1 authorization server from the `oauth-as` crate, stored in SQLite, with OpenID Connect over it. The web client signs in with the code flow and PKCE; the apps with the device grant, or a password fallback; the API takes bearer access tokens |
 | Video | VP9 (libvpx real time, on the CPU), the only codec (#348): encoded at the console's native resolution, the 2D systems in 4:4:4 (profile 1, unscaled) to a client that takes it and in 4:2:0 doubled to one that does not, the 3D systems in 4:2:0 with camera tuning. On SovEmu's clips it needs about half VP8's bits for a 3D picture, and its 4:4:4 beats doubled VP8 on 2D (#342). The Android app decodes it itself, on four threads (WebRTC's own decoder used one). VP8 and H.264 (#336) were removed; the per-client codec choice (`codec.rs`) stays for the codecs to come |
-| Audio | Opus at 48 kHz, resampled from the core's own rate with `rubato`, sent as redundant audio (RED, RFC 2198) to clients that offer it, so a lost packet is rebuilt without a retransmission |
+| Audio | Opus at 48 kHz, resampled from the core's own rate with `rubato`, each emulated frame's sound sent at once as one packet of 5 ms Opus frames (none of it waits for the next frame), sent as redundant audio (RED, RFC 2198) to clients that offer it, so a lost packet is rebuilt without a retransmission |
 | Input | Unreliable, unordered WebRTC DataChannel; each packet carries a sequence number and the full button state |
 | Designed for, not in v1 | Rewind/fast-forward, cheats, RetroAchievements (rcheevos), per-game controller remapping |
 
@@ -375,7 +375,7 @@ exited workers are reaped.
 
 ### Latency target
 
-The target is under ~80 ms from button press to photon on a good network. The largest variable costs are frame alignment (up to 16.7 ms), encoding (1–3 ms at native resolution), the client's jitter buffer (reduce it with `playoutDelayHint` on the web and the equivalent native settings on mobile), and the network round trip. Run-ahead (single-instance, per system, `SovEmu__Systems__<id>__RunAhead`) hides the games' own input lag on the 2D systems.
+The target is under ~80 ms from button press to photon on a good network. The largest variable costs are frame alignment (up to 16.7 ms), encoding (1–3 ms at native resolution), the client's jitter buffer (reduce it with `playoutDelayHint` on the web and the equivalent native settings on mobile), and the network round trip. Run-ahead (single-instance, per system, `SovEmu__Systems__<id>__RunAhead`, off by default) hides the games' own input lag on the 2D systems, at the cost of the picture running ahead of the sound.
 
 ## Open questions
 

@@ -2081,7 +2081,7 @@ async fn admins_change_emulator_settings() {
 }
 
 #[tokio::test]
-async fn run_ahead_is_on_by_default_admins_change_it_and_the_environment_locks_it() {
+async fn run_ahead_is_off_by_default_admins_change_it_and_the_environment_locks_it() {
     let mut h = Harness::new("runahead", true).await;
     h.sign_up_admin().await;
     let get = "query($s: ID!) { emulatorSettings(system: $s) {
@@ -2089,11 +2089,11 @@ async fn run_ahead_is_on_by_default_admins_change_it_and_the_environment_locks_i
     let set = "mutation($s: ID!, $f: Int) { setRunAhead(system: $s, frames: $f) {
         environment runAhead { frames source } } }";
 
-    // One frame until someone changes it.
+    // Off until someone changes it.
     let body = h.ok(get, json!({"s": "nes"})).await["emulatorSettings"].clone();
     assert_eq!(
         body["runAhead"],
-        json!({"frames": 1, "max": 4, "source": "SOVEMU", "supported": true})
+        json!({"frames": 0, "max": 4, "source": "SOVEMU", "supported": true})
     );
 
     // Changed, offered as an environment line, refused where it cannot go, turned off, and
@@ -2108,7 +2108,7 @@ async fn run_ahead_is_on_by_default_admins_change_it_and_the_environment_locks_i
     assert_eq!(body["runAhead"], json!({"frames": 0, "source": "ADMIN"}));
     assert_eq!(body["environment"], json!(["SovEmu__Systems__nes__RunAhead=0"]));
     let body = h.ok(set, json!({"s": "nes", "f": null})).await["setRunAhead"].clone();
-    assert_eq!(body["runAhead"], json!({"frames": 1, "source": "SOVEMU"}));
+    assert_eq!(body["runAhead"], json!({"frames": 0, "source": "SOVEMU"}));
     assert_eq!(body["environment"], json!([]));
 
     // The environment wins and is locked.

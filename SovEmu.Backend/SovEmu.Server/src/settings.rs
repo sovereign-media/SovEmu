@@ -281,7 +281,7 @@ pub(crate) struct RunAhead {
 }
 
 /// The run-ahead a game of `system` starts with: the environment's, else the admin's, else
-/// SovEmu's default (`System::default_run_ahead`: on for the 2D systems).
+/// SovEmu's default (`System::default_run_ahead`: off).
 pub(crate) fn layered_run_ahead(
     system: &System,
     admin: Option<u32>,
@@ -573,10 +573,10 @@ mod tests {
     }
 
     #[test]
-    fn run_ahead_comes_from_the_environment_then_the_admin_else_is_one_frame() {
+    fn run_ahead_comes_from_the_environment_then_the_admin_else_is_off() {
         let snes = sovemu_library::systems::by_id("snes").unwrap();
         let default = layered_run_ahead(snes, None, None);
-        assert_eq!((default.frames, default.source, default.supported), (1, Source::Sovemu, true));
+        assert_eq!((default.frames, default.source, default.supported), (0, Source::Sovemu, true));
         let admin = layered_run_ahead(snes, Some(2), None);
         assert_eq!((admin.frames, admin.source), (2, Source::Admin));
         let off = layered_run_ahead(snes, Some(0), None);

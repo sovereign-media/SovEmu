@@ -1503,16 +1503,18 @@ impl Session {
         // The sound is always the real timeline's. Rewinding plays silence (the browser fills
         // the gap).
         let audio: &[i16] = if hotkeys.rewind { &[] } else { out.audio };
+        // All of the frame's sound goes out now, usually as one packet (`AudioEncoder`), so
+        // none of it waits a frame for the next.
         for packet in self.audio.push(audio)? {
             if let Some((mid, pt)) = p.audio
                 && let Some(writer) = p.rtc.writer(mid)
             {
                 let rtp_time = MediaTime::new(self.audio_samples, Frequency::FORTY_EIGHT_KHZ);
-                if !queued(writer.write(pt, now, rtp_time, packet))? {
+                if !queued(writer.write(pt, now, rtp_time, packet.data))? {
                     self.health.unsent();
                 }
             }
-            self.audio_samples += sovemu_media::audio::PACKET_FRAMES as u64;
+            self.audio_samples += packet.samples as u64;
         }
 
         // The picture runs ahead of the real frame, hiding the game's own input lag; not while

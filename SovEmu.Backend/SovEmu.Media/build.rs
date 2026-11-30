@@ -25,6 +25,7 @@ fn main() {
         .allowlist_function("opus_decoder_.*")
         .allowlist_function("opus_strerror")
         .allowlist_function("opus_packet_get_nb_samples")
+        .allowlist_function("opus_repacketizer_.*")
         .allowlist_var("VPX_.*")
         .allowlist_var("VP8.*")
         .allowlist_var("OPUS_.*")

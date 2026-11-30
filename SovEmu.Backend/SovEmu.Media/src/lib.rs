@@ -6,7 +6,7 @@
 //!   demand; VP9 also in 4:4:4 (profile 1).
 //! - [`opus`]: Opus through the system libopus, restricted-low-delay mode.
 //! - [`audio`]: [`AudioEncoder`], which takes a core's 16-bit stereo at whatever rate it runs
-//!   (32 040.5 Hz for a SNES), resamples to 48 kHz and cuts it into 10 ms Opus packets.
+//!   (32 040.5 Hz for a SNES), resamples to 48 kHz and sends each burst on at once as Opus packets of 5 ms frames.
 //!
 //! This crate knows nothing about libretro: it takes RGBA frames and interleaved samples.
 //! Video is encoded at the console's native resolution; clients scale it up.
@@ -18,7 +18,7 @@ pub mod opus;
 pub mod vpx;
 pub mod yuv;
 
-pub use audio::AudioEncoder;
+pub use audio::{AudioEncoder, AudioPacket};
 pub use opus::{OpusDecoder, OpusEncoder};
 pub use vpx::{DecodedFrame, VpxCodec, VpxConfig, VpxDecoder, VpxEncoder};
 pub use yuv::PixelLayout;

@@ -211,9 +211,10 @@ skips ahead. Only the picture shown is drawn: the core is told it may skip drawi
 frame and every frame ahead but the last, and their sound. Each frame still costs N more
 emulated frames and a save state, so it is only for the
 systems that render in software (not N64, Dreamcast, GameCube or PS2), and a worker that
-cannot keep up runs fewer frames ahead by itself. It is on by default, 1 frame on every
-system that supports it; change it per system with `SovEmu__Systems__<id>__RunAhead` (0 to 4,
-0 turns it off; this wins) or as an admin (`setRunAhead`).
+cannot keep up runs fewer frames ahead by itself. It is off by default: the stream's own lag
+is small enough that the frame it hides rarely matters, and the sound stays the real frame's,
+so with run-ahead on the picture is ahead of it. Turn it on per system with
+`SovEmu__Systems__<id>__RunAhead` (0 to 4, 0 off; this wins) or as an admin (`setRunAhead`).
 
 ## Loading progress
 
@@ -597,7 +598,7 @@ SovEmu__Systems__psx__Options__pcsx_rearmed_cd_readahead=512   # libretro core o
 SovEmu__Systems__nes__Core=nestopia                  # use this core (if installed)
 SovEmu__Systems__gamegear__Enabled=false             # hide a system
 SovEmu__Systems__gba__Decoration=none                # no frame around GBA games
-SovEmu__Systems__snes__RunAhead=2                   # hide two frames of input lag (default 1)
+SovEmu__Systems__snes__RunAhead=2                   # hide two frames of input lag (default 0, off)
 SovEmu__Systems__gb__Prescale=2                     # send Game Boy pixels as 2×2 blocks too
 ```
 
