@@ -894,11 +894,23 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn passes_the_oauth_as_conformance_harness() {
+        // Each race's racers are held until the last is handed over, then spawned together. The
+        // harness's racers spin a fixed number of polls waiting for one another; spawned one by
+        // one, the first could spend them all before the rest had started on a loaded machine
+        // ("the 16 racers never overlapped", once in CI), and the race proved nothing.
+        const RACERS: usize = 16;
+        let held = std::sync::Mutex::new(Vec::with_capacity(RACERS));
         let violations = StorageConformance::new(fresh_store)
-            .with_spawn(|task| {
-                tokio::spawn(task);
+            .with_spawn(move |task| {
+                let mut held = held.lock().unwrap();
+                held.push(task);
+                if held.len() == RACERS {
+                    for task in held.drain(..) {
+                        tokio::spawn(task);
+                    }
+                }
             })
-            .racers(16)
+            .racers(RACERS)
             .run()
             .await;
         assert!(violations.is_empty(), "{violations:#?}");
