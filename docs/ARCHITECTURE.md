@@ -15,7 +15,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 | Multiplayer | Single-player first. The data model allows multiple players and spectators later. |
 | Mobile clients | Native Kotlin (Android) and Swift (iOS), both using libwebrtc |
 | Auth | Local accounts (argon2) with a role (`viewer` or `admin`). Sign-in is `SovEmu.Identity`: an OAuth 2.1 authorization server from the `oauth-as` crate, stored in SQLite, with OpenID Connect over it. The web client signs in with the code flow and PKCE; the apps with the device grant, or a password fallback; the API takes bearer access tokens |
-| Video | VP8 (libvpx realtime, on the CPU's threads) or H.264, chosen for each client as it connects (`SovEmu__Streaming__Video__Codec=auto`, `codec.rs`): the cheapest to encode here and decode there; encoded at the console's native resolution. H.264 goes through libavcodec on the GPU's encoder (VA-API, NVENC) where one opens and returns every frame at once, else x264 (`superfast` + `zerolatency`): Constrained Baseline, no B-frames, keyframes on demand. A TV's hardware H.264 decoder can be far slower than its software VP8 one (23 ms against 3.6 ms a frame at 640×448 on an Amlogic TV), which is why a device's measured decode time replaces what it declares |
+| Video | VP8 (libvpx realtime, on the CPU's threads), encoded at the console's native resolution. The codec is still chosen for each client as it connects (`SovEmu__Streaming__Video__Codec=auto`, `codec.rs`), the cheapest to encode here and decode there, so a codec added later is priced against VP8. H.264 (libavcodec over VA-API, NVENC or x264) was removed in #336: x264 held frames back, the GPU encoders did no better in play, and a TV's hardware H.264 decoder can be far slower than its software VP8 one (23 ms against 3.6 ms a frame at 640×448 on an Amlogic TV) |
 | Audio | Opus at 48 kHz, resampled from the core's own rate with `rubato`, sent as redundant audio (RED, RFC 2198) to clients that offer it, so a lost packet is rebuilt without a retransmission |
 | Input | Unreliable, unordered WebRTC DataChannel; each packet carries a sequence number and the full button state |
 | Designed for, not in v1 | Rewind/fast-forward, cheats, RetroAchievements (rcheevos), per-game controller remapping |
@@ -35,7 +35,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
                 ▼
  ┌──────── sovemu-worker (1 per session) ────────┐
  │ libretro core (dlopen via libloading)         │
- │ frame loop → pixel convert → VP8/H.264 ───────┼──► WebRTC video track
+ │ frame loop → pixel convert → VP8 ─────────────┼──► WebRTC video track
  │            → resample → Opus ─────────────────┼──► WebRTC audio track
  │ input_state ◄── DataChannel (unreliable) ◄────┼─── gamepad / touch input
  │ SRAM / savestates ──► disk                    │
@@ -258,11 +258,11 @@ browser names no decoder and has no low-latency switch, every row says low laten
 **The startup encoder test.** Before it listens, the server runs `sovemu-worker encoders` once
 (`SovEmu.Sessions/src/encoders.rs`), as it runs `sovemu-worker gpu` for rendering: an encoder's
 presence is not proof that it works. The worker runs each encoder a session could use (libvpx
-VP8, H.264 on VA-API, on NVENC and on x264) exactly as a session would, threads included (VP8's
+VP8, the only one since H.264 was removed in #336) exactly as a session would, threads included (VP8's
 speed and threads are the server's settings), on a moving picture like a game's at that size: a
 2D game's flat tiles and sprites at 256×224 and at 640×448 (a 320×224 picture doubled, as the 2D
 systems are sent), a 3D scene at 1280×720. It reports whether each worked and the time a frame
-took (colour conversion, any upload to the GPU, and the encode). The encoders run one after
+took (colour conversion and the encode). The encoders run one after
 another so they do not slow each other, and the whole test has 10 seconds, split evenly. An
 encoder still running when its share is up works at the sizes it finished and is too slow at the
 one it was on (`too_slow_at`); one that finished none does not work. No game can start before
@@ -343,7 +343,7 @@ exited workers are reaped.
   the image is x86_64 only.
 - **GPU drivers are found at run time:** libglvnd's libEGL dispatches to Mesa or to NVIDIA's
   driver, whichever the host provides; the image sets `NVIDIA_DRIVER_CAPABILITIES` so the
-  toolkit injects graphics (and video, for NVENC later), not only compute.
+  toolkit injects graphics, not only compute.
 - **Every shipped core is probed at image build time** (`sovemu-worker probe`), which writes
   `/opt/sovemu/cores/manifest.json`. The server will read it to map file extensions to cores.
 - The image runs as uid 1000. What it ships is in `/opt/sovemu` (`bin/`, `cores/`, `web/`,
@@ -351,9 +351,8 @@ exited workers are reaped.
   `saves/`, `bios/`, `artwork/`, `cache/`), whose `artwork/` mirrors `/opt/sovemu/artwork`: a file
   there replaces the built-in one at the same path. The library is a read-only mount,
   `/sov-library`.
-- The runtime image carries `libvpx`, `libopus` and FFmpeg's `libavcodec` (with x264) for
-  encoding, and libva with Intel's (`intel-media-va-driver`, from Debian main: low-power encoding
-  only, which is what SovEmu uses) and Mesa's VA-API drivers, from Debian.
+- The runtime image carries `libvpx` and `libopus` for encoding, from Debian. It carried
+  FFmpeg's `libavcodec` (with x264) and the VA-API drivers for H.264 until #336.
 
 ### Draft schema
 

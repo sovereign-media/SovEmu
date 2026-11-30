@@ -320,20 +320,15 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
     pub video_max_kbps: u32,
 
-    /// Video codec for game streams: `auto`, `vp8` or `h264`. `auto` chooses for each client
-    /// as it connects: the cheapest of the codecs this server encodes and the client decodes,
-    /// by what the startup encoder test measured here and what the client's decoder measured
-    /// last time (or, until it has, what it declares). A client that sends no capabilities
-    /// gets VP8. Naming a codec sends it to every client.
+    /// Video codec for game streams: `auto` or `vp8`. `auto` chooses for each client as it
+    /// connects: the cheapest of the codecs this server encodes and the client decodes, by
+    /// what the startup encoder test measured here and what the client's decoder measured last
+    /// time (or, until it has, what it declares). VP8 is the only codec encoded today (H.264
+    /// was removed, sovereign-media/SovEmu#336), so both send VP8. Naming a codec sends it to
+    /// every client.
     #[arg(long, env = "SovEmu__Streaming__Video__Codec", default_value = "auto",
-          value_parser = ["auto", "h264", "vp8"])]
+          value_parser = ["auto", "vp8"])]
     pub video_codec: String,
-
-    /// H.264 encoder: `auto` (the GPU's, VA-API or NVENC, else x264), `vaapi`, `nvenc` or
-    /// `software` (x264). One that does not open, or holds frames back, falls back to x264.
-    #[arg(long, env = "SovEmu__Streaming__Video__Encoder", default_value = "auto",
-          value_parser = ["auto", "vaapi", "nvenc", "software"])]
-    pub video_encoder: String,
 
     /// Scale each game's picture up this many times (1 or 2) by repeating pixels before it is
     /// encoded. At 2 every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each
@@ -345,7 +340,7 @@ pub struct Config {
     pub video_prescale: Option<u32>,
 
     /// VP8's screen-content mode, tuned for flat colour and sharp edges: 0 off, 1 on, 2 on with
-    /// more aggressive rate control (it may drop frames). H.264 has no such mode.
+    /// more aggressive rate control (it may drop frames).
     #[arg(long, env = "SovEmu__Streaming__Video__ScreenContent", default_value_t = 0,
           value_parser = clap::value_parser!(u8).range(0..=2))]
     pub video_screen_content: u8,
@@ -354,7 +349,7 @@ pub struct Config {
     /// slower and better; positive lets libvpx choose its speed from how long frames take,
     /// which on a fast machine settles at 4. The default, a fixed 2, sends a better picture in
     /// the same or fewer bits (so clients decode no more) for about 1 ms more encoding a frame
-    /// (`docs/research/encode-speed-2026-11.md`). H.264 has no such setting.
+    /// (`docs/research/encode-speed-2026-11.md`).
     #[arg(long, env = "SovEmu__Streaming__Video__CpuUsed", default_value_t = -2,
           allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-16..=16))]
     pub video_cpu_used: i32,
@@ -373,7 +368,7 @@ pub struct Config {
     /// console sizes (`docs/research/encode-threads-2026-11.md`). A 3D game's busy picture needs
     /// more. Unset, each system has SovEmu's choice (`System::default_video_threads`: 1 for the
     /// 2D systems, 4 for the 3D ones); per system, `SovEmu__Systems__<id>__VideoThreads` wins over
-    /// both. H.264 has its own.
+    /// both.
     #[arg(long, env = "SovEmu__Streaming__Video__Threads",
           value_parser = clap::value_parser!(u32).range(1..=8))]
     pub video_threads: Option<u32>,
@@ -708,6 +703,13 @@ pub enum LibraryMode {
     Cache,
     Mirror,
 }
+
+/// Settings SovEmu no longer has, with why: one still set is logged at startup, not refused,
+/// since nothing reads it.
+const REMOVED_SETTINGS: &[(&str, &str)] = &[(
+    "SovEmu__Streaming__Video__Encoder",
+    "it chose the H.264 encoder, and H.264 was removed (sovereign-media/SovEmu#336)",
+)];
 
 /// Settings that hold secrets: redacted in the startup log and on the Configuration page. They
 /// come as any other setting, from Docker or Kubernetes secrets put in the environment.
@@ -1246,7 +1248,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         min_quantizer: config.video_min_quantizer,
         threads: config.video_threads.unwrap_or(1),
     };
-    let encoders = encoders::test(&worker_bin, &gpu.worker_arg, vp8, &workers::worker_env()).await;
+    let encoders = encoders::test(&worker_bin, vp8, &workers::worker_env()).await;
     tracing::info!(
         took_ms = encoders.took_ms,
         working = encoders.encoders.iter().filter(|e| e.works).count(),
@@ -1283,7 +1285,6 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_max_kbps: config.video_max_kbps,
         audio_kbps: config.audio_kbps,
         video_codec: config.video_codec.clone(),
-        video_encoder: config.video_encoder.clone(),
         video_screen_content: config.video_screen_content,
         video_cpu_used: config.video_cpu_used,
         video_min_quantizer: config.video_min_quantizer,
@@ -1590,6 +1591,11 @@ fn main() -> Result<()> {
 async fn run(mut config: Config) -> Result<()> {
     config.clear_empty_secrets();
     let vars: Vec<(String, String)> = std::env::vars().collect();
+    for (name, why) in REMOVED_SETTINGS {
+        if vars.iter().any(|(k, _)| k.eq_ignore_ascii_case(name)) {
+            tracing::warn!(setting = name, "a removed setting is set, and ignored: {why}");
+        }
+    }
     config.given.keep_environment(&vars);
     config.users = structured::users(&vars)?;
     config.systems = structured::systems(&vars)?;

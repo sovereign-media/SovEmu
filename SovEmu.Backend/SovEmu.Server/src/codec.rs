@@ -14,6 +14,10 @@
 //!   H.264 decoder took 23 ms a frame where its software VP8 took 4), so a measurement always
 //!   replaces the judgement.
 //!
+//! VP8 is the only codec encoded today: H.264 was removed (sovereign-media/SovEmu#336), as
+//! neither x264 nor a GPU's encoder kept up with play. A codec added later joins [`ENCODED`] and
+//! [`session_encoder`], and is priced against VP8 for each client.
+//!
 //! Prices closer than [`TIE_MS`] are a tie, since a short test at startup is not that exact: a
 //! tie goes to the codec encoded on the GPU (it leaves the CPU to the emulator), then to the
 //! one decoded in hardware, then to VP8.
@@ -37,15 +41,13 @@ const SOFTWARE_DECODE_MS: f64 = 6.0;
 const SOFTWARE_DECODE_RANGE_MS: (f64, f64) = (2.0, 30.0);
 
 /// The codecs the worker can encode, in the order a tie between equals falls.
-const ENCODED: [VideoCodec; 2] = [VideoCodec::H264, VideoCodec::Vp8];
+const ENCODED: [VideoCodec; 1] = [VideoCodec::Vp8];
 
 /// What the decision reads.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    /// `SovEmu__Streaming__Video__Codec`: `auto`, `vp8` or `h264`.
+    /// `SovEmu__Streaming__Video__Codec`: `auto` or `vp8`.
     pub(crate) setting: &'a str,
-    /// `SovEmu__Streaming__Video__Encoder`: `auto`, `vaapi`, `nvenc` or `software`.
-    pub(crate) encoder: &'a str,
     pub(crate) test: &'a EncoderTest,
     /// What the client sent with its offer, if it sent a document.
     pub(crate) capabilities: Option<&'a ClientCapabilities>,
@@ -115,25 +117,12 @@ fn offered(sdp: &str, codec: VideoCodec) -> bool {
     })
 }
 
-/// The encoder a session would get for `codec`, if one works: VP8 is libvpx's; H.264 follows
-/// `SovEmu__Streaming__Video__Encoder` as the worker does (the GPU's, falling back to x264).
-fn session_encoder<'a>(
-    test: &'a EncoderTest,
-    codec: VideoCodec,
-    preference: &str,
-) -> Option<&'a Encoder> {
+/// The encoder a session would get for `codec`, if one works: VP8 is libvpx's. No other codec
+/// is encoded.
+fn session_encoder(test: &EncoderTest, codec: VideoCodec) -> Option<&Encoder> {
     let working = |name: &str| test.encoders.iter().find(|e| e.encoder == name && e.works);
     match codec {
         VideoCodec::Vp8 => working("libvpx"),
-        VideoCodec::H264 => {
-            let order: &[&str] = match preference.trim() {
-                "vaapi" => &["vaapi", "x264"],
-                "nvenc" => &["nvenc", "x264"],
-                "software" | "x264" => &["x264"],
-                _ => &["vaapi", "nvenc", "x264"],
-            };
-            order.iter().find_map(|name| working(name))
-        }
         _ => None,
     }
 }
@@ -186,7 +175,7 @@ pub(crate) fn choose(i: &Inputs<'_>) -> Choice {
         .filter(|&&codec| offered(i.sdp, codec))
         .filter_map(|&codec| {
             let decoder = capabilities.video_decoders.iter().find(|d| d.codec == codec)?;
-            let encoder = session_encoder(i.test, codec, i.encoder)?;
+            let encoder = session_encoder(i.test, codec)?;
             let measured = i.measured.iter().find(|(name, _)| name == codec.name()).map(|m| m.1);
             Some(Priced {
                 codec,
@@ -234,7 +223,7 @@ mod tests {
             codec: codec.into(),
             encoder: name.into(),
             hardware,
-            threads: (!hardware).then_some(4),
+            threads: (!hardware).then_some(1),
             works,
             error: (!works).then(|| "it did not open".into()),
             timings: if works {
@@ -250,23 +239,9 @@ mod tests {
         EncoderTest { encoders, took_ms: 1000, note: None, tested_at: None }
     }
 
-    /// The cluster's server: an Intel GPU that encodes H.264, beside both software encoders.
-    fn intel_server() -> EncoderTest {
-        test_of(vec![
-            encoder("vp8", "libvpx", false, true, 3.0),
-            encoder("h264", "vaapi", true, true, 2.0),
-            encoder("h264", "nvenc", true, false, 0.0),
-            encoder("h264", "x264", false, true, 1.0),
-        ])
-    }
-
-    /// A server with no GPU.
-    fn cpu_server() -> EncoderTest {
-        test_of(vec![
-            encoder("vp8", "libvpx", false, true, 3.0),
-            encoder("h264", "vaapi", true, false, 0.0),
-            encoder("h264", "x264", false, true, 1.0),
-        ])
+    /// A server's test: libvpx, working.
+    fn server() -> EncoderTest {
+        test_of(vec![encoder("vp8", "libvpx", false, true, 3.0)])
     }
 
     fn decoder(codec: VideoCodec, hardware: bool, low_latency: bool) -> VideoDecoder {
@@ -281,211 +256,93 @@ mod tests {
         }
     }
 
-    fn choose_for(
-        setting: &str,
-        test: &EncoderTest,
-        capabilities: Option<&ClientCapabilities>,
-        measured: &[(&str, f64)],
-    ) -> Choice {
-        let measured: Vec<(String, f64)> =
-            measured.iter().map(|(c, ms)| ((*c).to_owned(), *ms)).collect();
-        choose(&Inputs {
-            setting,
-            encoder: "auto",
-            test,
-            capabilities,
-            sdp: BOTH,
-            measured: &measured,
-            size: (640, 448),
-        })
+    fn inputs<'a>(
+        test: &'a EncoderTest,
+        capabilities: Option<&'a ClientCapabilities>,
+        measured: &'a [(String, f64)],
+    ) -> Inputs<'a> {
+        Inputs { setting: "auto", test, capabilities, sdp: BOTH, measured, size: (640, 448) }
     }
 
     /// An offer's video codecs, as browsers and libwebrtc write them.
     const BOTH: &str = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 102\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\n";
-    const VP8_ONLY: &str = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n";
-
-    #[test]
-    fn a_codec_the_offer_does_not_carry_is_never_chosen() {
-        // The document says H.264 in hardware (the cheaper pair), but the offer has only VP8:
-        // a browser built without H.264 can say it decodes it and still not offer it.
-        let phone = device(vec![
-            decoder(VideoCodec::Vp8, false, true),
-            decoder(VideoCodec::H264, true, true),
-        ]);
-        let measured: Vec<(String, f64)> = Vec::new();
-        let inputs = Inputs {
-            setting: "auto",
-            encoder: "auto",
-            test: &intel_server(),
-            capabilities: Some(&phone),
-            sdp: BOTH,
-            measured: &measured,
-            size: (640, 448),
-        };
-        assert_eq!(choose(&inputs).codec, Some(VideoCodec::H264));
-        let choice = choose(&Inputs { sdp: VP8_ONLY, ..inputs });
-        assert_eq!(choice.codec, Some(VideoCodec::Vp8));
-        assert!(!choice.reason.contains("h264"), "{}", choice.reason);
-        // An offer with neither still gets an answer to refuse properly: VP8, and why.
-        let choice = choose(&Inputs { sdp: "not sdp", ..inputs });
-        assert_eq!(choice.codec, Some(VideoCodec::Vp8));
-        assert!(choice.reason.contains("offers"), "{}", choice.reason);
-    }
+    const H264_ONLY: &str = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n";
 
     #[test]
     fn a_setting_that_names_a_codec_decides_for_everyone() {
-        let tv = mi_tv();
-        for setting in ["vp8", "h264"] {
-            let choice = choose_for(setting, &intel_server(), Some(&tv), &[]);
-            assert_eq!(choice.codec, None, "the worker's own --video-codec is that setting");
-            assert_eq!(choice.reason, format!("SovEmu__Streaming__Video__Codec={setting}"));
-        }
+        let (test, tv) = (server(), mi_tv());
+        let choice = choose(&Inputs { setting: "vp8", ..inputs(&test, Some(&tv), &[]) });
+        assert_eq!(choice.codec, None, "the worker's own --video-codec is that setting");
+        assert_eq!(choice.reason, "SovEmu__Streaming__Video__Codec=vp8");
     }
 
     #[test]
     fn a_client_with_no_document_or_a_server_with_no_test_gets_vp8() {
-        let choice = choose_for("auto", &intel_server(), None, &[]);
+        let test = server();
+        let choice = choose(&inputs(&test, None, &[]));
         assert_eq!(choice.codec, Some(VideoCodec::Vp8));
         assert!(choice.reason.contains("no capabilities"));
         let unanswered = EncoderTest { note: Some("timed out".into()), ..EncoderTest::default() };
-        let choice = choose_for("auto", &unanswered, Some(&mi_tv()), &[]);
+        let tv = mi_tv();
+        let choice = choose(&inputs(&unanswered, Some(&tv), &[]));
         assert_eq!(choice.codec, Some(VideoCodec::Vp8));
         assert!(choice.reason.contains("gave no answer"));
     }
 
     #[test]
-    fn two_devices_on_one_server_get_different_codecs() {
-        let server = intel_server();
-        // A phone that decodes H.264 in hardware with a low-latency mode: 2 + 4 against 3 + 6.
-        let phone = device(vec![
-            decoder(VideoCodec::Vp8, false, true),
-            decoder(VideoCodec::H264, true, true),
-        ]);
-        let choice = choose_for("auto", &server, Some(&phone), &[]);
-        assert_eq!(choice.codec, Some(VideoCodec::H264));
-        assert!(choice.reason.starts_with("h264 on vaapi: 2.0 ms to encode + 4.0 ms to decode (declared hardware, low latency) = 6.0 ms; vp8 on libvpx: 3.0"), "{}", choice.reason);
-        // A browser on a laptop that decodes both on the CPU: x264's millisecond is not in
-        // play (the GPU encodes H.264 here), so 2 + 6 against 3 + 6 is a tie, and the GPU's wins.
-        let laptop = device(vec![
-            decoder(VideoCodec::Vp8, false, true),
-            decoder(VideoCodec::H264, false, true),
-        ]);
-        assert_eq!(choose_for("auto", &server, Some(&laptop), &[]).codec, Some(VideoCodec::H264));
-        // A device whose hardware H.264 decoder has no low-latency mode may hold a frame.
-        let old_tv = device(vec![
-            decoder(VideoCodec::Vp8, false, false),
-            decoder(VideoCodec::H264, true, false),
-        ]);
-        assert_eq!(choose_for("auto", &server, Some(&old_tv), &[]).codec, Some(VideoCodec::Vp8));
-        // A device that decodes only VP8.
-        let vp8_only = device(vec![decoder(VideoCodec::Vp8, false, true)]);
-        assert_eq!(choose_for("auto", &server, Some(&vp8_only), &[]).codec, Some(VideoCodec::Vp8));
+    fn a_device_that_prefers_h264_is_sent_vp8_and_told_why() {
+        // The Mi TV declares hardware H.264 with a low-latency mode, the cheaper pair on paper,
+        // and measured it at 23 ms: neither matters, since H.264 is not encoded.
+        let (test, tv) = (server(), mi_tv());
+        let measured = [("h264".to_owned(), 23.0)];
+        for measured in [&measured[..], &[]] {
+            let choice = choose(&inputs(&test, Some(&tv), measured));
+            assert_eq!(choice.codec, Some(VideoCodec::Vp8));
+            assert_eq!(
+                choice.reason,
+                "vp8 on libvpx: 3.0 ms to encode + 6.0 ms to decode (declared software) = 9.0 ms"
+            );
+        }
+        // A measurement replaces what the device declares.
+        let measured = [("vp8".to_owned(), 7.0)];
+        let choice = choose(&inputs(&test, Some(&tv), &measured));
+        assert!(choice.reason.contains("7.0 ms to decode (measured)"), "{}", choice.reason);
     }
 
     #[test]
-    fn a_measurement_replaces_what_the_device_declares() {
-        // The Mi TV declares hardware H.264 with a low-latency mode, so its first session is
-        // sent H.264; its decoder then measures 23 ms a frame, and the next gets VP8.
-        let (server, tv) = (intel_server(), mi_tv());
-        assert_eq!(choose_for("auto", &server, Some(&tv), &[]).codec, Some(VideoCodec::H264));
-        let choice = choose_for("auto", &server, Some(&tv), &[("h264", 23.0)]);
+    fn an_offer_or_a_document_without_vp8_still_gets_an_answer_to_refuse() {
+        // The worker refuses video it has no codec in common for; the reason says why.
+        let test = server();
+        let h264_only = device(vec![decoder(VideoCodec::H264, true, true)]);
+        let choice = choose(&inputs(&test, Some(&h264_only), &[]));
         assert_eq!(choice.codec, Some(VideoCodec::Vp8));
-        assert!(
-            choice.reason.contains(
-                "h264 on vaapi: 2.0 ms to encode + 23.0 ms to decode (measured) = 25.0 ms"
-            ),
-            "{}",
-            choice.reason
-        );
-        // With both measured (VP8 at 7 ms on its CPU), VP8 stays.
-        let choice = choose_for("auto", &server, Some(&tv), &[("h264", 23.0), ("vp8", 7.0)]);
-        assert_eq!(choice.codec, Some(VideoCodec::Vp8));
-        // A device that measures H.264 fast keeps it.
-        let choice = choose_for("auto", &server, Some(&tv), &[("h264", 3.0), ("vp8", 7.0)]);
-        assert_eq!(choice.codec, Some(VideoCodec::H264));
+        assert!(choice.reason.contains("offers"), "{}", choice.reason);
+        let tv = mi_tv();
+        let choice = choose(&Inputs { sdp: H264_ONLY, ..inputs(&test, Some(&tv), &[]) });
+        assert!(choice.reason.contains("offers"), "{}", choice.reason);
     }
 
     #[test]
-    fn an_encoder_that_does_not_work_is_never_chosen() {
-        let phone = device(vec![
-            decoder(VideoCodec::Vp8, false, true),
-            decoder(VideoCodec::H264, true, true),
-        ]);
-        // No GPU: H.264 is x264's, which is the cheaper pair (1 + 4 against 3 + 6).
-        let choice = choose_for("auto", &cpu_server(), Some(&phone), &[]);
-        assert_eq!(choice.codec, Some(VideoCodec::H264));
-        assert!(choice.reason.starts_with("h264 on x264"), "{}", choice.reason);
-        // No H.264 encoder at all: VP8, whatever the device would rather decode.
-        let vp8_server = test_of(vec![
-            encoder("vp8", "libvpx", false, true, 3.0),
-            encoder("h264", "vaapi", true, false, 0.0),
-            encoder("h264", "x264", false, false, 0.0),
-        ]);
-        let choice = choose_for("auto", &vp8_server, Some(&phone), &[]);
-        assert_eq!(choice.codec, Some(VideoCodec::Vp8));
-        assert!(!choice.reason.contains("h264"), "{}", choice.reason);
-        // SovEmu__Streaming__Video__Encoder=software prices H.264 as x264 even where the GPU works.
-        let measured: Vec<(String, f64)> = Vec::new();
-        let choice = choose(&Inputs {
-            setting: "auto",
-            encoder: "software",
-            test: &intel_server(),
-            capabilities: Some(&phone),
-            sdp: BOTH,
-            measured: &measured,
-            size: (640, 448),
-        });
-        assert!(choice.reason.starts_with("h264 on x264: 1.0 ms"), "{}", choice.reason);
-    }
-
-    #[test]
-    fn an_encoder_too_slow_at_a_size_is_not_chosen_for_games_nearer_it() {
+    fn an_encoder_that_does_not_work_or_is_too_slow_is_not_priced() {
+        let phone = device(vec![decoder(VideoCodec::Vp8, false, true)]);
+        let broken = test_of(vec![encoder("vp8", "libvpx", false, false, 0.0)]);
+        let choice = choose(&inputs(&broken, Some(&phone), &[]));
+        assert!(choice.reason.contains("no codec this server encodes"), "{}", choice.reason);
         // VP8 finished 256×224 and 640×448 and ran out of time at 1280×720.
         let mut vp8 = encoder("vp8", "libvpx", false, true, 3.0);
         vp8.timings.truncate(2);
         vp8.too_slow_at = Some((1280, 720));
-        let test = test_of(vec![vp8, encoder("h264", "x264", false, true, 1.0)]);
-        // A device whose H.264 is slow to decode: VP8 wherever it can keep up.
-        let tv = device(vec![
-            decoder(VideoCodec::Vp8, false, true),
-            decoder(VideoCodec::H264, true, false),
-        ]);
-        let measured: Vec<(String, f64)> = Vec::new();
-        let at = |size| {
-            choose(&Inputs {
-                setting: "auto",
-                encoder: "auto",
-                test: &test,
-                capabilities: Some(&tv),
-                sdp: BOTH,
-                measured: &measured,
-                size,
-            })
-        };
-        // A 2D game at 2× (512×448) is nearest the 640×448 it finished: VP8.
-        assert_eq!(at((512, 448)).codec, Some(VideoCodec::Vp8), "{}", at((512, 448)).reason);
-        // A 3D game scaled to 1280×720 is nearest where it ran out of time: not VP8.
-        let hd = at((1280, 720));
-        assert_eq!(hd.codec, Some(VideoCodec::H264), "{}", hd.reason);
-        assert!(!hd.reason.contains("vp8"), "{}", hd.reason);
+        let slow = test_of(vec![vp8]);
+        let at = |size| choose(&Inputs { size, ..inputs(&slow, Some(&phone), &[]) }).reason;
+        assert!(at((512, 448)).starts_with("vp8 on libvpx"), "{}", at((512, 448)));
+        assert!(at((1280, 720)).contains("no codec this server encodes"), "{}", at((1280, 720)));
     }
 
     #[test]
     fn a_picture_is_priced_at_the_tested_size_nearest_its_own() {
+        let test = server();
         let phone = device(vec![decoder(VideoCodec::Vp8, false, true)]);
-        let measured: Vec<(String, f64)> = Vec::new();
-        let at = |size| {
-            choose(&Inputs {
-                setting: "auto",
-                encoder: "auto",
-                test: &intel_server(),
-                capabilities: Some(&phone),
-                sdp: BOTH,
-                measured: &measured,
-                size,
-            })
-            .reason
-        };
+        let at = |size| choose(&Inputs { size, ..inputs(&test, Some(&phone), &[]) }).reason;
         // A SNES picture: the 256×224 timing, and a small software decode.
         assert!(
             at((256, 239)).starts_with("vp8 on libvpx: 0.9 ms to encode + 2.0 ms to decode"),

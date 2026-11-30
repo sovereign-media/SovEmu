@@ -25,9 +25,10 @@
 //!
 //! Cuts happen at once; raises wait [`RAISE_HOLD`] after a cut, come [`RAISE_SPACING`] apart and
 //! go a quarter at a time, so a wavering connection does not whip the quality up and down.
-//! Changes smaller than a tenth are ignored. Where a change reopens the encoder (VA-API and
-//! NVENC take their rate at open, and a reopen costs a keyframe), a raise must also be worth a
-//! quarter and wait [`REOPEN_HOLD`] after the last change; a cut is never held back.
+//! Changes smaller than a tenth are ignored. Where a change reopens the encoder (a hardware
+//! encoder that takes its rate at open; a reopen costs a keyframe), a raise must also be worth a
+//! quarter and wait [`REOPEN_HOLD`] after the last change; a cut is never held back. libvpx
+//! changes its rate in place, so this waits for such an encoder.
 //!
 //! [`ClientStats`]: sovemu_protocol::ClientStats
 

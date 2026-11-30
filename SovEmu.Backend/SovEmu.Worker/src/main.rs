@@ -119,9 +119,6 @@ enum Command {
 
 #[derive(Debug, clap::Args)]
 struct EncodersArgs {
-    /// The GPU sessions use, as their `--gpu`: a render node is where VA-API encodes.
-    #[arg(long, default_value = "auto")]
-    gpu: GpuArg,
     /// The longest the whole test may take, in milliseconds.
     #[arg(long, default_value_t = 10_000)]
     budget_ms: u64,
@@ -335,18 +332,13 @@ struct SessionArgs {
     #[arg(long, default_value_t = 34, value_parser = clap::value_parser!(u8).range(0..=63))]
     udp_dscp: u8,
     /// The GPU for cores that render with OpenGL: `auto`, `software`, `off` or a render node
-    /// (`/dev/dri/renderD128`). A render node also encodes H.264 (VA-API).
+    /// (`/dev/dri/renderD128`).
     #[arg(long, default_value = "auto")]
     gpu: GpuArg,
 
-    /// The video codec: `auto` (H.264 if the client offers it, else VP8), `h264` or `vp8`.
+    /// The video codec: `auto` (the codec the client offers) or `vp8`. VP8 is the only one.
     #[arg(long, default_value = "auto")]
     video_codec: video::CodecSetting,
-
-    /// The H.264 encoder: `auto` (the GPU's, else x264), `vaapi`, `nvenc` or `software` (x264).
-    /// One that does not open, or holds frames back, falls back to x264.
-    #[arg(long, default_value = "auto")]
-    video_encoder: sovemu_media::H264Preference,
 
     /// Scale each picture up this many times (1 or 2) by repeating pixels before it is encoded:
     /// at 2 each pixel is a 2×2 block, so 4:2:0 chroma keeps every pixel's colour. Only frames
@@ -354,13 +346,12 @@ struct SessionArgs {
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=2))]
     video_prescale: u32,
 
-    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control. H.264
-    /// has no such mode.
+    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
     video_screen_content: u8,
 
     /// VP8's speed (libvpx's `cpu_used`): negative a fixed speed, lower being slower and
-    /// better; positive chosen by libvpx from how long frames take. H.264 has no such setting.
+    /// better; positive chosen by libvpx from how long frames take.
     #[arg(long, default_value_t = -2, allow_negative_numbers = true,
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
@@ -370,7 +361,7 @@ struct SessionArgs {
     video_min_quantizer: u32,
 
     /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
-    /// in fewer bits for half the CPU, slower only on the largest frames. H.264 has its own.
+    /// in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
 
@@ -523,18 +514,13 @@ struct ServeArgs {
     #[arg(long, default_value_t = 34, value_parser = clap::value_parser!(u8).range(0..=63))]
     udp_dscp: u8,
     /// The GPU for cores that render with OpenGL: `auto`, `software`, `off` or a render node
-    /// (`/dev/dri/renderD128`). A render node also encodes H.264 (VA-API).
+    /// (`/dev/dri/renderD128`).
     #[arg(long, default_value = "auto")]
     gpu: GpuArg,
 
-    /// The video codec: `auto` (H.264 if the client offers it, else VP8), `h264` or `vp8`.
+    /// The video codec: `auto` (the codec the client offers) or `vp8`. VP8 is the only one.
     #[arg(long, default_value = "auto")]
     video_codec: video::CodecSetting,
-
-    /// The H.264 encoder: `auto` (the GPU's, else x264), `vaapi`, `nvenc` or `software` (x264).
-    /// One that does not open, or holds frames back, falls back to x264.
-    #[arg(long, default_value = "auto")]
-    video_encoder: sovemu_media::H264Preference,
 
     /// Scale each picture up this many times (1 or 2) by repeating pixels before it is encoded:
     /// at 2 each pixel is a 2×2 block, so 4:2:0 chroma keeps every pixel's colour. Only frames
@@ -542,13 +528,12 @@ struct ServeArgs {
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=2))]
     video_prescale: u32,
 
-    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control. H.264
-    /// has no such mode.
+    /// VP8's screen-content mode: 0 off, 1 on, 2 on with more aggressive rate control.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
     video_screen_content: u8,
 
     /// VP8's speed (libvpx's `cpu_used`): negative a fixed speed, lower being slower and
-    /// better; positive chosen by libvpx from how long frames take. H.264 has no such setting.
+    /// better; positive chosen by libvpx from how long frames take.
     #[arg(long, default_value_t = -2, allow_negative_numbers = true,
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
@@ -558,7 +543,7 @@ struct ServeArgs {
     video_min_quantizer: u32,
 
     /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
-    /// in fewer bits for half the CPU, slower only on the largest frames. H.264 has its own.
+    /// in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
 
@@ -662,7 +647,7 @@ fn main() -> ExitCode {
                 threads: args.video_threads,
                 ..sovemu_media::Vp8Config::default()
             };
-            encoders::run(&args.gpu, args.budget_ms, vp8)
+            encoders::run(args.budget_ms, vp8)
         }
         Command::ConnectionTest(args) => connection_test::run(args),
     };

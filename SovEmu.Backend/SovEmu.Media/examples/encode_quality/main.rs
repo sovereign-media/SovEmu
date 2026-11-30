@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run --release -p sovemu-media --example encode_quality -- bench \
 //!   --captures ../test-results/encode-quality/captures --out ../test-results/encode-quality \
-//!   [--clips nes-nova,snes-castle] [--codecs vp8,x264] [--prescale 1,2] [--screen-content 0] \
+//!   [--clips nes-nova,snes-castle] [--codecs vp8] [--prescale 1,2] [--screen-content 0] \
 //!   [--kbps 800,1500,2500,5000] [--cpu-used 8] [--sharpness 0] [--threads 4] [--timing-runs 2] \
 //!   [--crop-frame 900] [--csv results.csv]
 //! ```
@@ -40,10 +40,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sovemu_media::yuv::{I420Planes, chroma_len, rgba_to_i420};
-use sovemu_media::{
-    DecodedFrame, EncodedFrame, H264Backend, H264Config, H264Decoder, H264Encoder, H264Preference,
-    Vp8Config, Vp8Decoder, Vp8Encoder,
-};
+use sovemu_media::{DecodedFrame, EncodedFrame, Vp8Config, Vp8Decoder, Vp8Encoder};
 
 use colour::YuvToRgb;
 use score::{FrameScore, Picture, Reference};
@@ -108,7 +105,6 @@ impl Options {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Codec {
     Vp8,
-    X264,
 }
 
 impl std::str::FromStr for Codec {
@@ -116,7 +112,6 @@ impl std::str::FromStr for Codec {
     fn from_str(s: &str) -> std::result::Result<Self, String> {
         match s {
             "vp8" => Ok(Self::Vp8),
-            "x264" | "h264" => Ok(Self::X264),
             _ => Err(format!("unknown codec {s}")),
         }
     }
@@ -126,7 +121,6 @@ impl Codec {
     fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "vp8",
-            Self::X264 => "x264",
         }
     }
 }
@@ -153,10 +147,8 @@ impl Variant {
             self.kbps
         );
         let defaults = Vp8Config::default();
-        if self.codec == Codec::X264
-            || (self.cpu_used == defaults.cpu_used && self.sharpness == defaults.sharpness)
-        {
-            if self.codec == Codec::X264 || self.threads == defaults.threads {
+        if self.cpu_used == defaults.cpu_used && self.sharpness == defaults.sharpness {
+            if self.threads == defaults.threads {
                 return base; // the names the first runs' crops have
             }
             return format!("{base}-t{}", self.threads);
@@ -253,7 +245,6 @@ fn picture(d: DecodedFrame) -> Picture {
 
 enum Encoder {
     Vp8(Vp8Encoder, Vp8Decoder),
-    X264(H264Encoder, H264Decoder),
 }
 
 impl Encoder {
@@ -272,37 +263,24 @@ impl Encoder {
                 }),
                 Vp8Decoder::new()?,
             ),
-            Codec::X264 => Self::X264(
-                H264Encoder::new(H264Config {
-                    bitrate_kbps: v.kbps,
-                    fps: FPS,
-                    keyframe_interval: Vp8Config::default().keyframe_interval,
-                    preference: H264Preference::Only(H264Backend::Software),
-                    device: None,
-                }),
-                H264Decoder::new()?,
-            ),
         })
     }
 
     fn request_keyframe(&mut self) {
         match self {
             Self::Vp8(e, _) => e.request_keyframe(),
-            Self::X264(e, _) => e.request_keyframe(),
         }
     }
 
     fn encode(&mut self, rgba: &[u8], w: u32, h: u32) -> Result<Option<EncodedFrame>> {
         Ok(match self {
             Self::Vp8(e, _) => e.encode(rgba, w, h)?,
-            Self::X264(e, _) => e.encode(rgba, w, h)?,
         })
     }
 
     fn decode(&mut self, data: &[u8]) -> Result<Option<DecodedFrame>> {
         Ok(match self {
             Self::Vp8(_, d) => d.decode(data)?,
-            Self::X264(_, d) => d.decode(data)?,
         })
     }
 }
@@ -408,7 +386,7 @@ pub(crate) struct Row {
     pub(crate) keyframe_bytes: usize,
     pub(crate) first_keyframe_bytes: usize,
     pub(crate) dropped: usize,
-    /// VP8's `cpu_used`, sharpness and threads; none for a floor, x264 or a client's frames.
+    /// VP8's `cpu_used`, sharpness and threads; none for a floor or a client's frames.
     pub(crate) vp8: Option<(i32, u8, u32)>,
 }
 
@@ -464,7 +442,7 @@ fn bench(o: &Options) -> Result<()> {
             names
         }
     };
-    let codecs: Vec<Codec> = o.list("codecs", "vp8,x264")?;
+    let codecs: Vec<Codec> = o.list("codecs", "vp8")?;
     let prescales: Vec<usize> = o.list("prescale", "1,2")?;
     let modes: Vec<u8> = o.list("screen-content", "0")?;
     let defaults = Vp8Config::default();
@@ -513,19 +491,11 @@ fn bench(o: &Options) -> Result<()> {
         for &codec in &codecs {
             for &prescale in &prescales {
                 for &screen_content in &modes {
-                    if codec == Codec::X264 && screen_content != 0 {
-                        continue; // x264 has no such mode
-                    }
-                    // x264 has neither setting: it runs once, at VP8's defaults' place.
-                    let vp8_settings: Vec<(i32, u8, u32)> = if codec == Codec::X264 {
-                        vec![(defaults.cpu_used, defaults.sharpness, defaults.threads)]
-                    } else {
-                        speeds
-                            .iter()
-                            .flat_map(|&c| sharpnesses.iter().map(move |&s| (c, s)))
-                            .flat_map(|(c, s)| thread_counts.iter().map(move |&t| (c, s, t)))
-                            .collect()
-                    };
+                    let vp8_settings: Vec<(i32, u8, u32)> = speeds
+                        .iter()
+                        .flat_map(|&c| sharpnesses.iter().map(move |&s| (c, s)))
+                        .flat_map(|(c, s)| thread_counts.iter().map(move |&t| (c, s, t)))
+                        .collect();
                     for (cpu_used, sharpness, threads) in vp8_settings {
                         for &kbps in &rates {
                             let v = Variant {

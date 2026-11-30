@@ -210,7 +210,7 @@ held 59.93 fps over 300 frames with no resyncs.
       `SovEmu__Streaming__Video__MinKbps` and `SovEmu__Streaming__Video__MaxKbps`. str0m's send-bandwidth estimate
       (TWCC/REMB) drives the target (85% of the estimate minus audio, changes over 10% only), and
       the stats every client sends once a second lower it while the client's decoder falls
-      behind. Encoders that reopen to change rate (VA-API, NVENC) are raised less often
+      behind. Encoders that reopen to change rate (hardware ones, none since #336) are raised less often
 - [x] STUN (Cloudflare's and Google's free servers): each session
       offers its public address and runs full ICE, so players away from home connect with no
       port forwarded; and a built-in TURN relay (always on, port 3478, `SovEmu.Relay`, #50),
@@ -254,11 +254,9 @@ held 59.93 fps over 300 frames with no resyncs.
 - [x] The apps show a sign-in code (the device grant)
 - [ ] Signing in with another provider (Google, Authentik, …) as well as local accounts: #281,
       and #238 for what Sovereign's apps expect of sign-in
-- [x] H.264, preferred when the client offers it (VP8 otherwise; `SovEmu__Streaming__Video__Codec`): libavcodec
-      over VA-API, NVENC or x264 (`SovEmu__Streaming__Video__Encoder`), falling back to x264 when a GPU
-      encoder does not open, fails, or holds frames back. VP8 stayed the default
-      (`SovEmu__Streaming__Video__Codec=vp8`) after a TV's hardware H.264 decoder measured six times slower
-      than its VP8 one; a client stating which codec it decodes fastest is the follow-up
+- [x] H.264 (libavcodec over VA-API, NVENC or x264), then removed in #336: x264 held frames back,
+      the GPU encoders did no better in play, and a TV's hardware H.264 decoder measured six times
+      slower than its VP8 one. VP8 is the only codec; the per-client choice stays, for the next
 - [x] How each stream is made, shown to players and admins: the worker's pipeline (renderer,
       codec, encoder and its fallbacks with why, audio, run-ahead) goes to the client on the input
       channel (`0x82`) for its stats panel, and to the server, whose admin Sessions page lists
@@ -323,8 +321,8 @@ held 59.93 fps over 300 frames with no resyncs.
 - [x] Games as a grid of covers in Sovereign's style: Sort, Filters (a drawer) and Jump (a letter
       carousel) in a chip strip, and a side panel per game with its own URL (`?game=`)
 - [ ] Vulkan cores (paraLLEl-RDP, Dolphin's Vulkan backend): #284
-- [x] Hardware video encoding (VA-API) when a GPU is present: H.264 through libavcodec (Phase 6);
-      without reading frames back is #283
+- [x] Hardware video encoding (VA-API) when a GPU is present: H.264 through libavcodec (Phase 6),
+      removed with H.264 in #336
 
 ## Later
 

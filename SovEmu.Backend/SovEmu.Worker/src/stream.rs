@@ -17,7 +17,7 @@ use crate::loading::{self, Report};
 use crate::sysdir::SystemDir;
 use crate::udp::Udp;
 use anyhow::{Context, Result, anyhow};
-use sovemu_media::{AudioEncoder, H264Preference};
+use sovemu_media::AudioEncoder;
 use sovemu_protocol::ipc::{CoreCategory, CoreOption, LoadPhase};
 use sovemu_protocol::ipc::{ExitReason, Request};
 use sovemu_protocol::{
@@ -75,13 +75,6 @@ fn input_lapsed(
     let stale = |at: Instant| now.duration_since(at) >= lapse;
     (held && stale(buttons_at)) || analog_at.is_some_and(stale)
 }
-
-/// The payload types offered for H.264 and its retransmissions (str0m answers with the
-/// client's own numbers).
-const H264_PT: u8 = 108;
-const H264_RTX_PT: u8 = 109;
-/// `42e01f`: Constrained Baseline, level 3.1.
-const H264_PROFILE_LEVEL_ID: u32 = 0x42e01f;
 
 /// The RTP header extension id offered for playout delay: one str0m's standard map leaves free.
 const PLAYOUT_DELAY_EXT_ID: u8 = 5;
@@ -162,10 +155,9 @@ pub(crate) struct SessionConfig {
     /// How long held buttons and sticks stay held once the client stops refreshing them, in
     /// milliseconds ([`input_lapsed`]).
     pub input_lapse_ms: u32,
-    /// The GPU for OpenGL cores; `None` refuses them. Its render node also encodes H.264.
+    /// The GPU for OpenGL cores; `None` refuses them.
     pub gpu: Option<sovemu_retro_host::GpuChoice>,
     pub video_codec: CodecSetting,
-    pub video_encoder: H264Preference,
     /// Pictures are scaled up this many times (1 or 2) before they are encoded.
     pub video_prescale: u32,
     /// VP8's screen-content mode (0, 1 or 2).
@@ -354,11 +346,6 @@ impl Session {
             _system_dir: system_dir,
             video: Video::new(VideoSettings {
                 codec: config.video_codec,
-                encoder: config.video_encoder,
-                device: match &config.gpu {
-                    Some(sovemu_retro_host::GpuChoice::Device(node)) => Some(node.clone()),
-                    _ => None,
-                },
                 bitrate_kbps: limits.start_kbps,
                 fps: av.fps.round() as u32,
                 keyframe_interval: config.keyframe_interval.max(1),
@@ -571,7 +558,7 @@ fn accept_offer(
     // Full ICE, not ICE-lite: the worker sends connectivity checks of its own to the client's
     // addresses, which is what opens the home router to a player away from home (and ICE-lite
     // takes no server-reflexive candidate).
-    let mut config = RtcConfig::new()
+    let config = RtcConfig::new()
         // Playout delay is not in str0m's standard extensions, so without this the 0/0 delay
         // `step` writes on every video packet is never negotiated and never sent. The receiver's
         // WebRTC (Android, iOS, and browsers that ignore `jitterBufferTarget`) then buffers frames
@@ -592,16 +579,6 @@ fn accept_offer(
         .enable_bwe(Some(Bitrate::kbps(starting_estimate_kbps)))
         // Loss and round trip from the client's receiver reports, for the connection check.
         .set_stats_interval(Some(PEER_STATS));
-    if codecs.allows(VideoCodec::H264) {
-        // Constrained Baseline, level 3.1, packetization mode 1: what every WebRTC client
-        // decodes, and the profile the encoder writes.
-        config.codec_config().add_h264(
-            H264_PT.into(),
-            Some(H264_RTX_PT.into()),
-            true,
-            H264_PROFILE_LEVEL_ID,
-        );
-    }
     let mut rtc = config.build(Instant::now());
     rtc.bwe().set_bitrate(
         Bitrate::kbps(u64::from(video.min_kbps)),
@@ -919,17 +896,17 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                     return Ok(None);
                 }
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => {
-                    let h264 = payload_type(&mut p.rtc, m.mid, Codec::H264);
                     let vp8 = payload_type(&mut p.rtc, m.mid, Codec::Vp8);
-                    match session.video.negotiate(h264.is_some(), vp8.is_some()) {
+                    match session.video.negotiate(vp8.is_some()) {
                         Some(codec) => {
-                            let pt = if codec == VideoCodec::H264 { h264 } else { vp8 };
+                            let pt = match codec {
+                                VideoCodec::Vp8 => vp8,
+                            };
                             p.video = pt.map(|pt| (m.mid, pt));
                             session.video.request_keyframe();
                             tracing::info!(codec = codec.name(), "video negotiated");
                         }
                         None => tracing::warn!(
-                            h264 = h264.is_some(),
                             vp8 = vp8.is_some(),
                             "client offered video without a codec in common"
                         ),

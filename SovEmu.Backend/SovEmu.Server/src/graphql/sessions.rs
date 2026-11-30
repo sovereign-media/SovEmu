@@ -109,9 +109,9 @@ pub(super) struct StreamPipeline {
     pub(super) renderer: Option<String>,
     /// The renderer is the software one (llvmpipe), not a GPU.
     pub(super) renderer_software: bool,
-    /// `h264` or `vp8`.
+    /// `vp8`.
     pub(super) video_codec: String,
-    /// `vaapi`, `nvenc`, `x264` or `libvpx`.
+    /// `libvpx`.
     pub(super) video_encoder: String,
     /// The encoder runs on a GPU.
     pub(super) video_hardware: bool,

@@ -38,7 +38,7 @@ pub trait Observer: Send + Sync + std::fmt::Debug {
 pub const DECODE_REPORT_SAMPLES: u32 = 20;
 
 /// A client's measured decode time in a session: on which device ([`workers::Session::offer`]'s
-/// `device`), for which codec (`vp8`, `h264`), and the mean over `samples` reports.
+/// `device`), for which codec (`vp8`), and the mean over `samples` reports.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Decoded<'a> {
     pub device: &'a str,

@@ -3833,7 +3833,6 @@ dependencies = [
  "pkg-config",
  "png",
  "rubato",
- "tracing",
 ]
 
 [[package]]

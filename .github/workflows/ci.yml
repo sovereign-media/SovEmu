@@ -99,7 +99,7 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || needs.changes.outputs.backend == 'true'
     # Formatting and clippy only. The tests run once, in the container job, against the libraries
-    # the image ships (Debian's FFmpeg and libvpx) and with Mesa for the GPU tests; running them
+    # the image ships (Debian's libvpx and libopus) and with Mesa for the GPU tests; running them
     # here too, against the runner's Ubuntu, covered less and cost a second compile. Linux only:
     # the image is the one deliverable.
     name: Backend (lint)
@@ -107,14 +107,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # SovEmu.Media links the system libvpx, libopus and libavcodec through pkg-config, and
+      # SovEmu.Media links the system libvpx and libopus through pkg-config, and
       # bindgen needs libclang.
       - name: System libraries
         working-directory: .
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            build-essential clang libclang-dev libvpx-dev libopus-dev libavcodec-dev libavutil-dev pkg-config
+            build-essential clang libclang-dev libvpx-dev libopus-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@stable
         with:

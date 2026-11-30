@@ -62,10 +62,8 @@ pub struct WorkerConfig {
     pub video_min_kbps: u32,
     pub video_max_kbps: u32,
     pub audio_kbps: u32,
-    /// `--video-codec` and `--video-encoder` for workers (`SovEmu__Streaming__Video__Codec`,
-    /// `SovEmu__Streaming__Video__Encoder`).
+    /// `--video-codec` for workers (`SovEmu__Streaming__Video__Codec`).
     pub video_codec: String,
-    pub video_encoder: String,
     /// `--video-screen-content` (`SovEmu__Streaming__Video__ScreenContent`): 0 to 2.
     pub video_screen_content: u8,
     /// `--video-cpu-used` (`SovEmu__Streaming__Video__CpuUsed`): VP8's speed, -16 to 16.
@@ -672,8 +670,8 @@ impl Session {
         result
     }
 
-    /// Answers a client's offer. `codec` is the video codec chosen for this client (`vp8`,
-    /// `h264`; none leaves it to the worker's setting) and `choice` why, in a line; `device`
+    /// Answers a client's offer. `codec` is the video codec chosen for this client (`vp8`;
+    /// none leaves it to the worker's setting) and `choice` why, in a line; `device`
     /// names the client's device, for what its decoder then measures
     /// ([`crate::Observer::decode_measured`]).
     pub async fn offer(
@@ -869,8 +867,6 @@ impl Workers {
             .arg(self.config.audio_kbps.to_string())
             .arg("--video-codec")
             .arg(&self.config.video_codec)
-            .arg("--video-encoder")
-            .arg(&self.config.video_encoder)
             .arg("--video-prescale")
             .arg(launch.prescale.to_string())
             .arg("--video-screen-content")
@@ -1356,7 +1352,6 @@ done
             video_max_kbps: 2000,
             audio_kbps: 64,
             video_codec: "auto".into(),
-            video_encoder: "software".into(),
             video_screen_content: 0,
             video_cpu_used: -2,
             video_min_quantizer: 2,

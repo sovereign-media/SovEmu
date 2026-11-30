@@ -14,7 +14,7 @@ fn run(budget_ms: u64) -> (Value, Duration) {
 fn run_with(budget_ms: u64, extra: &[&str]) -> (Value, Duration) {
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_sovemu-worker"))
-        .args(["encoders", "--gpu", "auto", "--budget-ms", &budget_ms.to_string()])
+        .args(["encoders", "--budget-ms", &budget_ms.to_string()])
         .args(extra)
         .output()
         .expect("run sovemu-worker");
@@ -51,9 +51,11 @@ fn every_encoder_is_run_as_a_session_runs_it_and_timed() {
     let (report, _) = run(10_000);
     assert!(report["took_ms"].as_u64().unwrap() <= 10_000, "{report}");
 
-    // The software encoders are in every build: VP8 on one thread (the session's default),
-    // H.264 on x264's four.
-    for (name, codec, threads) in [("libvpx", "vp8", 1), ("x264", "h264", 4)] {
+    // VP8 alone, on one thread (the session's default): H.264 was removed.
+    let codecs: Vec<_> =
+        report["encoders"].as_array().unwrap().iter().map(|e| &e["codec"]).collect();
+    assert_eq!(codecs, ["vp8"], "{report}");
+    for (name, codec, threads) in [("libvpx", "vp8", 1)] {
         let e = encoder(&report, name);
         assert_eq!(
             (&e["codec"], &e["hardware"], &e["threads"]),
@@ -86,7 +88,6 @@ fn every_encoder_is_run_as_a_session_runs_it_and_timed() {
             assert!(e["error"].as_str().unwrap().contains("ran out of time"), "{e}");
         }
     }
-    // A GPU's encoder is tried where there may be one, and either works or says why not.
     for e in report["encoders"].as_array().unwrap() {
         // An error says why it does not work, or which size a working one was too slow at.
         assert_eq!(e["works"] == true, e["error"].is_null() || !e["too_slow_at"].is_null(), "{e}");
