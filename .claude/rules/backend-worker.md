@@ -56,7 +56,7 @@ run on the saver's thread, never the stream's: copy what the core hands over, th
 `PixelLayout`) → I420/NV12 straight from the core's format, SSE2 or AVX2 picked at run time and
 matching its scalar reference (kept in its tests) byte for byte (I444 too, for VP9 profile 1),
 VP9 (libvpx) and Opus (libopus), both tuned for real time, plus `AudioEncoder` (any core rate to
-48 kHz, 10 ms packets). Latency comes before quality. VP9 is the stream's only codec (#348):
+48 kHz; each frame's sound sent at once, as one packet of 5 ms Opus frames). Latency comes before quality. VP9 is the stream's only codec (#348):
 `VpxEncoder::vp9`, with `SovEmu__Streaming__Video__*` its settings; `VpxEncoder::vp8` stays for the
 quality bench alone. The 2D systems go in 4:4:4 (unscaled) to a client that takes it. H.264 was
 removed in #336 and VP8 in #348: a new codec joins the worker's `VideoCodec` and `Encoder`, the

@@ -2,6 +2,8 @@
 //!
 //! The encoder runs in `OPUS_APPLICATION_RESTRICTED_LOWDELAY` mode: CELT only, which drops
 //! 2.5 ms of algorithmic delay and suits game music and effects better than the speech modes.
+//! [`OpusEncoder::encode_frames`] encodes several short frames and joins them into one packet
+//! (libopus's repacketizer), so a packet can carry any whole number of 5 ms frames.
 
 use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
@@ -22,10 +24,14 @@ fn opus_error(op: &'static str, code: c_int) -> Error {
 #[derive(Debug)]
 pub struct OpusEncoder {
     enc: NonNull<ffi::OpusEncoder>,
+    rp: NonNull<ffi::OpusRepacketizer>,
     out: Vec<u8>,
+    /// The frames of one [`Self::encode_frames`] call, back to back, and where each ends.
+    frames: Vec<u8>,
+    ends: Vec<usize>,
 }
 
-// SAFETY: the encoder state is only used through `&mut self`.
+// SAFETY: the encoder and repacketizer states are only used through `&mut self`.
 unsafe impl Send for OpusEncoder {}
 
 impl OpusEncoder {
@@ -41,7 +47,14 @@ impl OpusEncoder {
             )
         };
         let enc = NonNull::new(enc).ok_or_else(|| opus_error("create", err))?;
-        let encoder = Self { enc, out: vec![0; MAX_PACKET] };
+        // SAFETY: no arguments; a null return is an allocation failure, handled below.
+        let Some(rp) = NonNull::new(unsafe { ffi::opus_repacketizer_create() }) else {
+            // SAFETY: created just above, destroyed once.
+            unsafe { ffi::opus_encoder_destroy(enc.as_ptr()) };
+            return Err(Error::Opus("create repacketizer", "out of memory".into()));
+        };
+        let encoder =
+            Self { enc, rp, out: vec![0; MAX_PACKET], frames: Vec::new(), ends: Vec::new() };
         // SAFETY: OPUS_SET_BITRATE takes one opus_int32.
         let rc = unsafe {
             ffi::opus_encoder_ctl(
@@ -75,12 +88,61 @@ impl OpusEncoder {
         }
         Ok(self.out[..n as usize].to_vec())
     }
+
+    /// Encodes `pcm` (interleaved stereo) as consecutive frames of `frame_size` samples per
+    /// channel and joins them into one packet. `pcm` must hold a whole number of frames, at most
+    /// 120 ms in all (Opus's longest packet).
+    pub fn encode_frames(&mut self, pcm: &[i16], frame_size: usize) -> Result<Vec<u8>, Error> {
+        let frame_len = frame_size * CHANNELS as usize;
+        if frame_len == 0 || pcm.is_empty() || !pcm.len().is_multiple_of(frame_len) {
+            return Err(Error::Opus("encode", "not a whole number of frames".into()));
+        }
+        if pcm.len() == frame_len {
+            return self.encode(pcm);
+        }
+        self.frames.clear();
+        self.ends.clear();
+        for frame in pcm.chunks_exact(frame_len) {
+            let packet = self.encode(frame)?;
+            self.frames.extend_from_slice(&packet);
+            self.ends.push(self.frames.len());
+        }
+        // SAFETY: `rp` is a live repacketizer; init only resets its state.
+        unsafe { ffi::opus_repacketizer_init(self.rp.as_ptr()) };
+        let mut start = 0;
+        for &end in &self.ends {
+            let frame = &self.frames[start..end];
+            // SAFETY: `frame` is one encoded packet; the repacketizer keeps a pointer to it, and
+            // `self.frames` is not touched again until `opus_repacketizer_out` below.
+            let rc = unsafe {
+                ffi::opus_repacketizer_cat(self.rp.as_ptr(), frame.as_ptr(), frame.len() as i32)
+            };
+            if rc != ffi::OPUS_OK as c_int {
+                return Err(opus_error("repacketize", rc));
+            }
+            start = end;
+        }
+        // The joined packet: the frames, a table of contents and a length for each frame.
+        let mut out = vec![0u8; self.frames.len() + 2 * self.ends.len() + 16];
+        // SAFETY: the frames catted above are still in `self.frames`; `out` holds `out.len()`.
+        let n = unsafe {
+            ffi::opus_repacketizer_out(self.rp.as_ptr(), out.as_mut_ptr(), out.len() as i32)
+        };
+        if n < 0 {
+            return Err(opus_error("repacketize", n));
+        }
+        out.truncate(n as usize);
+        Ok(out)
+    }
 }
 
 impl Drop for OpusEncoder {
     fn drop(&mut self) {
         // SAFETY: created in `new`, destroyed once.
-        unsafe { ffi::opus_encoder_destroy(self.enc.as_ptr()) };
+        unsafe {
+            ffi::opus_repacketizer_destroy(self.rp.as_ptr());
+            ffi::opus_encoder_destroy(self.enc.as_ptr());
+        }
     }
 }
 
@@ -150,6 +212,27 @@ mod tests {
             assert!(!packet.is_empty() && packet.len() < 400, "{} bytes", packet.len());
             assert_eq!(dec.decode(&packet).unwrap().len(), 960);
         }
+    }
+
+    #[test]
+    fn joins_5ms_frames_into_one_packet() {
+        let mut enc = OpusEncoder::new(128_000).unwrap();
+        let mut dec = OpusDecoder::new().unwrap();
+        // 15 ms: what one emulated frame at 60 fps often sends.
+        let pcm: Vec<i16> = (0..720)
+            .flat_map(|i| {
+                let v =
+                    ((i as f32 * 440.0 / 48_000.0 * std::f32::consts::TAU).sin() * 8000.0) as i16;
+                [v, v]
+            })
+            .collect();
+        for _ in 0..5 {
+            let packet = enc.encode_frames(&pcm, 240).unwrap();
+            let pcm = dec.decode(&packet).unwrap();
+            assert_eq!(pcm.len(), 720 * 2, "three 5 ms frames in one packet");
+            assert!(pcm.iter().any(|&s| s.abs() > 1000), "the tone survived");
+        }
+        assert!(enc.encode_frames(&pcm[..200], 240).is_err(), "not a whole frame");
     }
 
     #[test]

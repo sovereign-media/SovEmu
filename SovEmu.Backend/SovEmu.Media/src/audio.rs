@@ -2,9 +2,13 @@
 //!
 //! A core produces 16-bit interleaved stereo at its own rate (NES ≈ 48 000 or 44 100, SNES
 //! 32 040.5 Hz, …) in frame-sized bursts. [`AudioEncoder`] resamples that to 48 kHz with a
-//! polynomial resampler (cheap, and fine for console audio) and cuts it into 10 ms Opus packets.
-//! The resampler is the asynchronous kind, so a later phase can nudge its ratio to track clock
-//! drift between the emulated and real time.
+//! polynomial resampler (cheap, and fine for console audio) and sends each burst on at once:
+//! every whole 5 ms of it, as one Opus packet of 5 ms frames. Whatever is held back waits for
+//! the next burst, a whole emulated frame later, and the player's jitter buffer sizes itself for
+//! the latest sound, so little is held back: under 5 ms of encoder input and under a millisecond
+//! of resampler input. Fixed 10 ms packets held back up to 10 ms, and 256-sample resampler
+//! chunks up to 8 ms more. The resampler is the asynchronous kind, so a later phase can nudge
+//! its ratio to track clock drift between the emulated and real time.
 
 use audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Async, FixedAsync, PolynomialDegree, Resampler};
@@ -13,12 +17,23 @@ use crate::opus::OpusEncoder;
 use crate::{Error, OPUS_SAMPLE_RATE};
 
 const CHANNELS: usize = 2;
-/// Samples per channel in one Opus packet: 10 ms at 48 kHz.
-pub const PACKET_FRAMES: usize = 480;
-/// Input frames per resampler call.
-const CHUNK: usize = 256;
+/// Samples per channel in one Opus frame: 5 ms at 48 kHz.
+pub const FRAME_SAMPLES: usize = 240;
+/// The most frames one packet carries (60 ms); a longer burst becomes several packets.
+const MAX_PACKET_FRAMES: usize = 12;
+/// Input frames per resampler call: 32, a millisecond at the SNES rate, is the most that waits
+/// for the next burst.
+const CHUNK: usize = 32;
 
-/// Resamples a core's audio to 48 kHz and encodes it as 10 ms Opus packets.
+/// One Opus packet and its length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioPacket {
+    pub data: Vec<u8>,
+    /// Samples per channel at 48 kHz: how far the packet moves the RTP clock.
+    pub samples: usize,
+}
+
+/// Resamples a core's audio to 48 kHz and encodes each burst as Opus packets at once.
 #[derive(Debug)]
 pub struct AudioEncoder {
     input_rate: f64,
@@ -77,9 +92,9 @@ impl AudioEncoder {
         Ok(())
     }
 
-    /// Feeds interleaved stereo samples at the input rate and returns every Opus packet that
-    /// is now complete, oldest first. Each packet is [`PACKET_FRAMES`] samples per channel.
-    pub fn push(&mut self, samples: &[i16]) -> Result<Vec<Vec<u8>>, Error> {
+    /// Feeds interleaved stereo samples at the input rate (one emulated frame's) and returns
+    /// them as Opus packets, oldest first: usually one, of every whole [`FRAME_SAMPLES`] ready.
+    pub fn push(&mut self, samples: &[i16]) -> Result<Vec<AudioPacket>, Error> {
         match &mut self.resampler {
             None => self.pending_out.extend_from_slice(samples),
             Some(resampler) => {
@@ -115,14 +130,16 @@ impl AudioEncoder {
             }
         }
 
-        let packet_len = PACKET_FRAMES * CHANNELS;
-        let mut packets = Vec::with_capacity(self.pending_out.len() / packet_len);
-        let mut start = 0;
-        while self.pending_out.len() - start >= packet_len {
-            packets.push(self.opus.encode(&self.pending_out[start..start + packet_len])?);
-            start += packet_len;
+        let frame_len = FRAME_SAMPLES * CHANNELS;
+        let ready = self.pending_out.len() / frame_len * frame_len;
+        let mut packets = Vec::new();
+        for pcm in self.pending_out[..ready].chunks(MAX_PACKET_FRAMES * frame_len) {
+            packets.push(AudioPacket {
+                data: self.opus.encode_frames(pcm, FRAME_SAMPLES)?,
+                samples: pcm.len() / CHANNELS,
+            });
         }
-        self.pending_out.drain(..start);
+        self.pending_out.drain(..ready);
         Ok(packets)
     }
 }
@@ -142,7 +159,7 @@ mod tests {
     }
 
     /// Feeds `seconds` of audio at `rate` in 60 fps bursts; returns the packets produced.
-    fn run(rate: f64, seconds: f64) -> Vec<Vec<u8>> {
+    fn run(rate: f64, seconds: f64) -> Vec<AudioPacket> {
         let mut enc = AudioEncoder::new(rate, 128_000).unwrap();
         let mut packets = Vec::new();
         let mut fed = 0usize;
@@ -154,23 +171,45 @@ mod tests {
         packets
     }
 
+    fn samples(packets: &[AudioPacket]) -> usize {
+        packets.iter().map(|p| p.samples).sum()
+    }
+
     #[test]
-    fn native_48k_passes_straight_through() {
-        // 2 s at 48 kHz = 96 000 frames = 200 packets of 480.
-        assert_eq!(run(48_000.0, 2.0).len(), 200);
+    fn native_48k_passes_straight_through_a_packet_a_burst() {
+        // 2 s at 48 kHz in 120 bursts of 800 samples: one packet each, of 15 or 20 ms (what is
+        // held back is under 5 ms), and all but the last 5 ms frame's remainder sent.
+        let packets = run(48_000.0, 2.0);
+        assert_eq!(packets.len(), 120);
+        assert!(packets.iter().all(|p| p.samples == 720 || p.samples == 960), "{packets:?}");
+        assert!(96_000 - samples(&packets) < FRAME_SAMPLES);
     }
 
     #[test]
     fn resamples_snes_and_cd_rates_to_48k() {
         for rate in [32_040.5, 44_100.0] {
             let packets = run(rate, 2.0);
-            // Within a packet or two of 200: the resampler holds back a little as delay.
-            assert!((197..=200).contains(&packets.len()), "{rate} Hz: {} packets", packets.len());
+            assert_eq!(packets.len(), 120, "{rate} Hz: a packet a burst");
+            // Within a frame and the resampler's own few samples of 96 000: little held back.
+            let held = 96_000 - samples(&packets);
+            assert!(held < FRAME_SAMPLES + 16, "{rate} Hz: {held} samples held back");
             let mut dec = OpusDecoder::new().unwrap();
-            let pcm = dec.decode(&packets[100]).unwrap();
-            assert_eq!(pcm.len(), PACKET_FRAMES * 2);
-            assert!(pcm.iter().any(|&s| s.abs() > 1000), "{rate} Hz: tone survived");
+            for p in &packets[60..64] {
+                let pcm = dec.decode(&p.data).unwrap();
+                assert_eq!(pcm.len(), p.samples * 2);
+                assert!(p.samples.is_multiple_of(FRAME_SAMPLES));
+                assert!(pcm.iter().any(|&s| s.abs() > 1000), "{rate} Hz: tone survived");
+            }
         }
+    }
+
+    #[test]
+    fn a_long_burst_is_split_into_packets_opus_can_carry() {
+        // 200 ms at once (after a stall): 60 ms packets, then the rest.
+        let mut enc = AudioEncoder::new(48_000.0, 128_000).unwrap();
+        let packets = enc.push(&tone(48_000.0, 9_600, 0)).unwrap();
+        let lens: Vec<usize> = packets.iter().map(|p| p.samples).collect();
+        assert_eq!(lens, [2_880, 2_880, 2_880, 960]);
     }
 
     #[test]

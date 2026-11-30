@@ -166,7 +166,7 @@ impl SettingsMutation {
     }
 
     /// Admins: how many frames a system's pictures run ahead of its games (0: off), or with no
-    /// `frames` back to SovEmu's default (1 frame on the systems that support it). Applies to the next game started. Refused while
+    /// `frames` back to SovEmu's default (off). Applies to the next game started. Refused while
     /// `SovEmu__Systems__<id>__RunAhead` sets it.
     async fn set_run_ahead(
         &self,

@@ -476,8 +476,12 @@ fn streams_video_and_audio_and_acknowledges_input() {
     assert_eq!((pipeline.video.width, pipeline.video.height), (w, h));
     assert_eq!(pipeline.audio.codec, "opus");
     assert_eq!(pipeline.renderer, None, "the test core draws on the CPU");
-    assert!(audio_packets >= 100, "received {audio_packets} audio packets");
-    assert_eq!(audio_samples, audio_packets * 480, "10 ms Opus packets");
+    assert!(audio_packets >= 60, "received {audio_packets} audio packets");
+    // Each frame's sound goes out at once, a packet a frame of whole 5 ms Opus frames: about
+    // 16.7 ms each at 60 fps, never the fixed 10 ms that held the rest back a frame.
+    assert_eq!(audio_samples % 240, 0, "whole 5 ms frames");
+    let average = audio_samples / audio_packets;
+    assert!((600..=1_100).contains(&average), "{average} samples a packet: one a frame");
     assert!(red_packets * 10 >= audio_packets * 9, "{red_packets}/{audio_packets} audio in RED");
     assert!(acks.len() >= 3, "received {} input acks", acks.len());
     for ack in &acks {
