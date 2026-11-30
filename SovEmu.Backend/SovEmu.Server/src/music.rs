@@ -14,6 +14,11 @@ use sovemu_library::layout::ArtworkDir;
 /// The built-in tracks: `(file name, bytes)`, written under that name, which gives their title and
 /// artist ([`title_and_artist`]).
 const BUILTIN_TRACKS: &[(&str, &[u8])] = &[
+    ("8-Bit_Sunshine(SovEmu).mp3", include_bytes!("../assets/music/8-Bit_Sunshine(SovEmu).mp3")),
+    (
+        "Cavernous_Breaths(SovEmu).mp3",
+        include_bytes!("../assets/music/Cavernous_Breaths(SovEmu).mp3"),
+    ),
     ("Guitar_Skanks(SovEmu).mp3", include_bytes!("../assets/music/Guitar_Skanks(SovEmu).mp3")),
     ("Room_Reverb(SovEmu).mp3", include_bytes!("../assets/music/Room_Reverb(SovEmu).mp3")),
     ("Rubbery_Stabs(SovEmu).mp3", include_bytes!("../assets/music/Rubbery_Stabs(SovEmu).mp3")),
@@ -192,6 +197,8 @@ mod tests {
         assert_eq!(
             ids,
             [
+                "8-bit-sunshine-sovemu",
+                "cavernous-breaths-sovemu",
                 "guitar-skanks-sovemu",
                 "room-reverb-sovemu",
                 "rubbery-stabs-sovemu",
@@ -200,22 +207,26 @@ mod tests {
                 "title-theme",
             ]
         );
-        assert!(tracks[3].builtin && !tracks[4].builtin);
+        assert!(tracks[5].builtin && !tracks[6].builtin);
         assert_eq!(
-            (tracks[3].title.as_str(), tracks[3].artist.as_deref()),
+            (tracks[0].title.as_str(), tracks[0].artist.as_deref()),
+            ("8-Bit Sunshine", Some("SovEmu"))
+        );
+        assert_eq!(
+            (tracks[5].title.as_str(), tracks[5].artist.as_deref()),
             ("Shadowed", Some("SovEmu"))
         );
-        assert_eq!(tracks[4].filename, "Green_Hill Zone(Masato Nakamura).mp3");
+        assert_eq!(tracks[6].filename, "Green_Hill Zone(Masato Nakamura).mp3");
         assert_eq!(
-            (tracks[4].title.as_str(), tracks[4].artist.as_deref()),
+            (tracks[6].title.as_str(), tracks[6].artist.as_deref()),
             ("Green Hill Zone", Some("Masato Nakamura"))
         );
-        assert_eq!((tracks[5].title.as_str(), tracks[5].artist.as_deref()), ("title-theme", None));
+        assert_eq!((tracks[7].title.as_str(), tracks[7].artist.as_deref()), ("title-theme", None));
 
         std::fs::write(data.music().join("Room Reverb (SovEmu).m4a"), b"the admin's own").unwrap();
         let tracks = load(&builtin, &data);
-        assert_eq!(tracks.len(), 6, "replaced, not added");
-        assert!(!tracks[1].builtin && tracks[1].path.starts_with(data.root()), "in its place");
+        assert_eq!(tracks.len(), 8, "replaced, not added");
+        assert!(!tracks[3].builtin && tracks[3].path.starts_with(data.root()), "in its place");
         for d in [builtin.root(), data.root()] {
             std::fs::remove_dir_all(d).ok();
         }

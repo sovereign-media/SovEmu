@@ -73,7 +73,7 @@ have the same layout: a file in `/sov-data/artwork` replaces the built-in one at
 ```
 
 Every client plays the server's menu music (`menuMusic`, signed `/media/music/<id>` URLs), so none
-ships its own: the four built-in tracks, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, found
+ships its own: the six built-in tracks, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, found
 again at each library scan. One named like a built-in track replaces it. `menuMusic` is the
 playlist: each track's file name, URL, title and artist, read from a name like
 `Song_Title(Artist).mp3` (underscores read as spaces; a name without the brackets is a title alone).
