@@ -355,8 +355,9 @@ pub struct Config {
           action = clap::ArgAction::Set)]
     pub video_vp9_error_resilient: bool,
 
-    /// Offer VP9 in 4:4:4 (profile 1): a client that takes it is sent every pixel's colour with
-    /// no 2× pre-scale. On the 2D test clips it beat doubled VP8 at every bitrate, a quarter less
+    /// Offer VP9 in 4:4:4 (profile 1) for the systems sent with the 2× pre-scale (the 2D ones by
+    /// default; a 3D system's frames reach the encoder in 4:2:0 already): a client that takes it
+    /// is sent every pixel's colour with no 2× pre-scale. On the 2D test clips it beat doubled VP8 at every bitrate, a quarter less
     /// colour error in as many bits (#342). A client must decode and draw 4:4:4 to gain: WebRTC's
     /// Android and iOS libraries turn decoded frames into 4:2:0, so the apps need their own
     /// decoder for it. One that does not offer profile 1 is sent VP9 as before.
