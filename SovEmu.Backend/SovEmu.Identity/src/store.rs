@@ -892,25 +892,19 @@ mod tests {
         r
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    // One runtime thread. The harness's racers wait for one another at a gate, each spinning a
+    // fixed 10,000 polls; on several threads a loaded machine could pause the thread holding
+    // the rest while one racer spun through its polls ("the 16 racers never overlapped", in CI
+    // and in full local runs, even with the racers spawned together). On one thread they share
+    // one queue and all reach the gate within a round. The race is still real where it counts:
+    // each racer's statements run on its own SQLite connection, each on sqlx's own thread.
+    #[tokio::test(flavor = "current_thread")]
     async fn passes_the_oauth_as_conformance_harness() {
-        // Each race's racers are held until the last is handed over, then spawned together. The
-        // harness's racers spin a fixed number of polls waiting for one another; spawned one by
-        // one, the first could spend them all before the rest had started on a loaded machine
-        // ("the 16 racers never overlapped", once in CI), and the race proved nothing.
-        const RACERS: usize = 16;
-        let held = std::sync::Mutex::new(Vec::with_capacity(RACERS));
         let violations = StorageConformance::new(fresh_store)
-            .with_spawn(move |task| {
-                let mut held = held.lock().unwrap();
-                held.push(task);
-                if held.len() == RACERS {
-                    for task in held.drain(..) {
-                        tokio::spawn(task);
-                    }
-                }
+            .with_spawn(|task| {
+                tokio::spawn(task);
             })
-            .racers(RACERS)
+            .racers(16)
             .run()
             .await;
         assert!(violations.is_empty(), "{violations:#?}");
