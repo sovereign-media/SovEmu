@@ -1151,8 +1151,9 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
                "modes": ["Single player", "Multiplayer (alternating)"],
                "series": ["Castlevania"], "themes": ["Horror", "Fantastique"]})
     );
-    // The rating's icon comes from the decoration folders: none without the built-in set (as
-    // these tests run), the built-in one once it is there, and an admin's own over it.
+    // The rating's icon comes from the artwork folders, listed again at each scan (as
+    // `admin::scan` reloads them): none without the built-in one (as these tests run), the
+    // built-in one once it is there, and an admin's own over it.
     let badge = "{ system(id: \"nes\") { games { esrbBadgeUrl } } }";
     let url = |data: Value| data["system"]["games"][0]["esrbBadgeUrl"].clone();
     assert_eq!(url(h.ok(badge, json!({})).await), Value::Null);
@@ -1160,6 +1161,7 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
     std::fs::create_dir_all(&builtin).unwrap();
     std::fs::write(builtin.join("t.png"), b"\x89PNG built in").unwrap();
     h.state.reload_decorations();
+    h.state.reload_appearance();
     let signed = url(h.ok(badge, json!({})).await).as_str().unwrap().to_owned();
     assert!(signed.starts_with("/media/ratings/esrb/t.png?Sov-UserId="), "{signed}");
     assert_eq!(h.fetch(&signed).await.2, b"\x89PNG built in");
@@ -1168,6 +1170,7 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("t.png"), b"\x89PNG mine").unwrap();
     h.state.reload_decorations();
+    h.state.reload_appearance();
     assert_eq!(h.fetch(&signed).await.2, b"\x89PNG mine", "an admin's icon replaces it");
     let unsigned = "/media/ratings/esrb/t.png";
     assert_ne!(h.fetch(unsigned).await.0, StatusCode::OK, "signed URLs only");
@@ -4278,4 +4281,124 @@ async fn a_phone_signed_in_here_signs_a_tv_in_with_its_code() {
     // Signed out, there is nobody to sign the TV in as.
     h.token = None;
     assert_eq!(h.err(APPROVE, json!({"c": user_code})).await.0, "UNAUTHENTICATED");
+}
+
+/// The SQL statements sqlx runs, counted from its `sqlx::query` events: for tests that what a
+/// request costs stays the same however much it lists. Each test is its own process (nextest),
+/// so the counter is that test's alone.
+mod statements {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    struct Counter;
+
+    impl<S: tracing::Subscriber> Layer<S> for Counter {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if event.metadata().target() == "sqlx::query" {
+                COUNT.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Starts counting, for the rest of the process.
+    pub(super) fn count_from_now() {
+        let only_sqlx = tracing_subscriber::filter::Targets::new()
+            .with_target("sqlx::query", tracing::Level::TRACE);
+        let subscriber = tracing_subscriber::registry().with(Counter.with_filter(only_sqlx));
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    }
+
+    pub(super) fn so_far() -> usize {
+        COUNT.load(Ordering::SeqCst)
+    }
+}
+
+impl Harness {
+    /// The statements one GraphQL request runs: the fewest of a few tries, so a statement from
+    /// background work (a job, a write left to finish) seldom counts against the request. It
+    /// still can, on a busy machine, so a test compares counts with one statement's leeway.
+    async fn statements(&mut self, query: &str) -> usize {
+        let mut fewest = usize::MAX;
+        for _ in 0..5 {
+            let before = statements::so_far();
+            self.ok(query, json!({})).await;
+            fewest = fewest.min(statements::so_far() - before);
+        }
+        fewest
+    }
+}
+
+/// A collection of this user's, holding `games`.
+async fn add_collection(h: &mut Harness, name: &str, games: &[i64]) {
+    let made = h
+        .ok("mutation($n: String!) { createCollection(name: $n) { id } }", json!({"n": name}))
+        .await;
+    let id = made["createCollection"]["id"].as_i64().unwrap();
+    for game in games {
+        h.ok(
+            "mutation($c: Int!, $g: Int!) { setInCollection(collectionId: $c, gameId: $g, member: true) }",
+            json!({"c": id, "g": game}),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn home_with_collections_costs_the_same_however_many_collections() {
+    statements::count_from_now();
+    let mut h = Harness::new("statements-collections", false).await;
+    h.sign_up_admin().await;
+    h.ok("mutation { scanLibrary { found } }", json!({})).await;
+    let mut ids = Vec::new();
+    for system in ["nes", "gba"] {
+        let games = h.ok(GAMES, json!({"id": system})).await;
+        for g in games["system"]["games"].as_array().unwrap() {
+            ids.push(g["id"].as_i64().unwrap());
+        }
+    }
+    assert!(!ids.is_empty());
+    // As the apps ask for Home: its rows, and every collection with its games.
+    let home = "{ home { recent { id favourite patch autoSave { slot } }
+                         added { id favourite patch autoSave { slot } esrbBadgeUrl } }
+                  collections { id games { id favourite patch autoSave { slot } esrbBadgeUrl } }
+                  sharedCollections { id games { id favourite } } }";
+    h.ok("mutation($g: Int!) { setFavourite(gameId: $g, favourite: true) }", json!({"g": ids[0]}))
+        .await;
+    add_collection(&mut h, "one", &ids).await;
+    let one = h.statements(home).await;
+    for n in 0..4 {
+        add_collection(&mut h, &format!("more {n}"), &ids).await;
+    }
+    let five = h.statements(home).await;
+    assert!(one > 0, "the counter counts");
+    // One statement's leeway for background work (see `statements`); a query per collection
+    // would add four or more.
+    assert!(five <= one + 1, "five collections cost what one does: {one} statements, then {five}");
+}
+
+#[tokio::test]
+async fn sign_ins_cost_the_same_however_many_there_are() {
+    statements::count_from_now();
+    let mut h = Harness::new("statements-sign-ins", false).await;
+    h.sign_up_admin().await;
+    let list = "{ signIns { id lastUsedAt } }";
+    let one = h.statements(list).await;
+    for _ in 0..4 {
+        h.login("admin", "password123").await.unwrap();
+    }
+    let signed_in = h.ok(list, json!({})).await;
+    assert_eq!(signed_in["signIns"].as_array().unwrap().len(), 5);
+    let five = h.statements(list).await;
+    assert!(one > 0, "the counter counts");
+    // One statement's leeway for background work (see `statements`); a query per sign-in
+    // would add four or more.
+    assert!(five <= one + 1, "five sign-ins cost what one does: {one} statements, then {five}");
 }

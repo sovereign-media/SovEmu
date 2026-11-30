@@ -488,6 +488,17 @@ impl Identity {
     pub async fn sign_ins(&self, user_id: Option<i64>) -> Result<Vec<SignIn>> {
         let subject = user_id.map(|id| id.to_string());
         let stored = self.store().sign_ins(subject.as_deref()).await.map_err(Error::internal)?;
+        self.described(stored).await
+    }
+
+    /// One live sign-in (`id`, its refresh family), if there is one.
+    pub async fn sign_in(&self, id: &str) -> Result<Option<SignIn>> {
+        let stored = self.store().sign_in(id).await.map_err(Error::internal)?;
+        Ok(self.described(stored.into_iter().collect()).await?.into_iter().next())
+    }
+
+    /// Stored sign-ins with the names and capabilities their devices gave.
+    async fn described(&self, stored: Vec<store::StoredSignIn>) -> Result<Vec<SignIn>> {
         let mut names = devices::names(&self.inner.db).await?;
         let mut capabilities = devices::capabilities(&self.inner.db).await?;
         Ok(stored

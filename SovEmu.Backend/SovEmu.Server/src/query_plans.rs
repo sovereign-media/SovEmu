@@ -26,6 +26,7 @@ fn hot_queries() -> Vec<(&'static str, String)> {
         ("Home: favourites", home::row_sql(home::FAVOURITES, "")),
         ("Home: top rated", home::row_sql(home::TOP_RATED, "")),
         ("Home: a collection's row", collections::collection_games_sql()),
+        ("Home and the menu: every listed collection's games", collections::games_of_sql(3)),
         ("every list: the user's favourites", collections::FAVOURITE_IDS.to_owned()),
         ("a game's panel: its collections", collections::OF_GAME.to_owned()),
         ("Home and the menu: a user's or the shared collections", collections::LIST.to_owned()),

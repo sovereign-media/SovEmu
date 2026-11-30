@@ -477,7 +477,8 @@ impl GameNode {
             return Ok(None);
         };
         let state = state(ctx);
-        if sovemu_library::layout::esrb_file(&state.config.artwork_dirs(), rating).is_none() {
+        // Which ratings have an icon is listed with the artwork after each scan.
+        if !state.appearance().esrb_badges.contains(&rating) {
             return Ok(None);
         }
         let user = user(ctx).await?;
@@ -503,18 +504,22 @@ impl GameNode {
     /// This user's save states (slot 0 is the auto save, written when a session ends).
     async fn saves(&self, ctx: &Context<'_>) -> Result<Vec<SaveSlotNode>> {
         let user = user(ctx).await?;
-        Ok(crate::api::slots(state(ctx), user.id, &self.0)
-            .into_iter()
-            .map(|s| SaveSlotNode { game_id: self.0.id, slot: s })
-            .collect())
+        let (state, game) = (state(ctx).clone(), self.0.clone());
+        // File checks, off the async workers.
+        let slots = tokio::task::spawn_blocking(move || crate::api::slots(&state, user.id, &game))
+            .await
+            .map_err(|e| gql(ApiError::internal(e)))?;
+        Ok(slots.into_iter().map(|s| SaveSlotNode { game_id: self.0.id, slot: s }).collect())
     }
     /// The auto save, if there is one: where this user left off.
+    // Slot 0 alone is looked at: every list asks it of every game.
     async fn auto_save(&self, ctx: &Context<'_>) -> Result<Option<SaveSlotNode>> {
         let user = user(ctx).await?;
-        Ok(crate::api::slots(state(ctx), user.id, &self.0)
-            .into_iter()
-            .find(|s| s.slot == 0)
-            .map(|s| SaveSlotNode { game_id: self.0.id, slot: s }))
+        let (state, game) = (state(ctx).clone(), self.0.clone());
+        let slot = tokio::task::spawn_blocking(move || crate::api::slot(&state, user.id, &game, 0))
+            .await
+            .map_err(|e| gql(ApiError::internal(e)))?;
+        Ok(slot.map(|s| SaveSlotNode { game_id: self.0.id, slot: s }))
     }
     /// This user's cheats for it.
     async fn cheats(&self, ctx: &Context<'_>) -> Result<Vec<crate::cheats::Cheat>> {
@@ -569,8 +574,12 @@ pub(super) struct Home {
     pub(super) top_rated: Vec<GameNode>,
 }
 
-/// A named list of this user's games.
-pub(super) struct CollectionNode(pub(super) crate::collections::Collection);
+/// A named list of this user's games, with its games when they were read with the list
+/// ([`collections`]), else read on their own.
+pub(super) struct CollectionNode(
+    pub(super) crate::collections::Collection,
+    pub(super) Option<Vec<crate::api::Game>>,
+);
 
 /// What a multi-part game's files are.
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
@@ -664,6 +673,9 @@ impl CollectionNode {
     }
     /// Its games, most recently added first.
     async fn games(&self, ctx: &Context<'_>) -> Result<Vec<GameNode>> {
+        if let Some(games) = &self.1 {
+            return Ok(games.iter().cloned().map(GameNode).collect());
+        }
         let user = user(ctx).await?;
         Ok(crate::collections::games(state(ctx), &user, self.0.id)
             .await
@@ -674,10 +686,24 @@ impl CollectionNode {
     }
 }
 
-/// One owner's collections, as nodes.
+/// One owner's collections, as nodes. When the request asks for their games, every
+/// collection's are read here at once ([`crate::collections::games_of`]): a list of ten
+/// collections costs the same few queries as a list of one.
 pub(super) async fn collections(ctx: &Context<'_>, owner: Owner) -> Result<Vec<CollectionNode>> {
     let list = crate::collections::list(state(ctx), owner).await.api()?;
-    Ok(list.into_iter().map(CollectionNode).collect())
+    if !ctx.look_ahead().field("games").exists() || list.is_empty() {
+        return Ok(list.into_iter().map(|c| CollectionNode(c, None)).collect());
+    }
+    let user = user(ctx).await?;
+    let ids: Vec<i64> = list.iter().map(|c| c.id).collect();
+    let mut games = crate::collections::games_of(state(ctx), &user, &ids).await.api()?;
+    Ok(list
+        .into_iter()
+        .map(|c| {
+            let of = games.remove(&c.id).unwrap_or_default();
+            CollectionNode(c, Some(of))
+        })
+        .collect())
 }
 
 #[derive(Default)]
@@ -782,7 +808,7 @@ impl LibraryMutation {
         crate::collections::create(state(ctx), Owner::User(user.id), &name)
             .await
             .api()
-            .map(CollectionNode)
+            .map(|c| CollectionNode(c, None))
     }
 
     async fn rename_collection(&self, ctx: &Context<'_>, id: i64, name: String) -> Result<bool> {

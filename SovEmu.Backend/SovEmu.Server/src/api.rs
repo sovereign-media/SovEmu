@@ -173,6 +173,23 @@ pub(crate) async fn annotate(state: &AppState, user_id: i64, games: &mut [Game])
     crate::patches::mark(state, user_id, games).await
 }
 
+/// [`annotate`] over several lists at once: the favourites and patch choices are read once for
+/// them all (Home's rows), each list keeping its own games in its own order.
+pub(crate) async fn annotate_all(
+    state: &AppState,
+    user_id: i64,
+    lists: &mut [&mut Vec<Game>],
+) -> ApiResult<()> {
+    let lengths: Vec<usize> = lists.iter().map(|l| l.len()).collect();
+    let mut all: Vec<Game> = lists.iter_mut().flat_map(|l| l.drain(..)).collect();
+    annotate(state, user_id, &mut all).await?;
+    let mut games = all.into_iter();
+    for (list, length) in lists.iter_mut().zip(lengths) {
+        list.extend(games.by_ref().take(length));
+    }
+    Ok(())
+}
+
 /// The games of one system, by title: the system page's list.
 pub(crate) const LIST_GAMES: &str =
     "WHERE g.system = ? ORDER BY COALESCE(m.title, g.title) COLLATE NOCASE, g.path";
@@ -666,18 +683,19 @@ pub(crate) struct SaveSlot {
 /// A game's save slots (0 is the auto save), from the files in its state folder.
 pub(crate) fn slots(state: &AppState, user_id: i64, game: &Game) -> Vec<SaveSlot> {
     let (_, dir) = save_dirs(state, user_id, game);
-    (0..=MAX_SLOT)
-        .filter_map(|slot| {
-            let meta = std::fs::metadata(dir.join(format!("slot{slot}.state"))).ok()?;
-            let saved_at =
-                meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-            Some(SaveSlot {
-                slot,
-                saved_at,
-                screenshot: dir.join(format!("slot{slot}.png")).is_file(),
-            })
-        })
-        .collect()
+    (0..=MAX_SLOT).filter_map(|slot| slot_in(&dir, slot)).collect()
+}
+
+/// One save state of the game, if it has been saved (slot 0 is the auto save).
+pub(crate) fn slot(state: &AppState, user_id: i64, game: &Game, slot: u32) -> Option<SaveSlot> {
+    let (_, dir) = save_dirs(state, user_id, game);
+    slot_in(&dir, slot)
+}
+
+fn slot_in(dir: &std::path::Path, slot: u32) -> Option<SaveSlot> {
+    let meta = std::fs::metadata(dir.join(format!("slot{slot}.state"))).ok()?;
+    let saved_at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(SaveSlot { slot, saved_at, screenshot: dir.join(format!("slot{slot}.png")).is_file() })
 }
 
 pub(crate) async fn state_screenshot(
