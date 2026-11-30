@@ -126,6 +126,9 @@ struct EncodersArgs {
     #[arg(long, default_value_t = -2, allow_negative_numbers = true,
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
+    /// VP8's lowest quantizer, as sessions get it (`--video-min-quantizer` of `session`).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
+    video_min_quantizer: u32,
     /// VP8's threads, as sessions get them (`--video-threads` of `session`).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
@@ -353,6 +356,10 @@ struct SessionArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
+    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
+    video_min_quantizer: u32,
+
     /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
     /// in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
@@ -531,6 +538,10 @@ struct ServeArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
+    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
+    video_min_quantizer: u32,
+
     /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
     /// in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
@@ -632,6 +643,7 @@ fn main() -> ExitCode {
         Command::Encoders(args) => {
             let vp8 = sovemu_media::Vp8Config {
                 cpu_used: args.video_cpu_used,
+                min_quantizer: args.video_min_quantizer,
                 threads: args.video_threads,
                 ..sovemu_media::Vp8Config::default()
             };

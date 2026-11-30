@@ -68,6 +68,9 @@ pub struct WorkerConfig {
     pub video_screen_content: u8,
     /// `--video-cpu-used` (`SovEmu__Streaming__Video__CpuUsed`): VP8's speed, -16 to 16.
     pub video_cpu_used: i32,
+    /// `--video-min-quantizer` (`SovEmu__Streaming__Video__MinQuantizer`): VP8's lowest
+    /// quantizer, 0 to 63.
+    pub video_min_quantizer: u32,
     /// Testing only: `--replay-frames` (`SovEmu__Streaming__Debug__ReplayFrames`).
     pub replay_frames: Option<PathBuf>,
     /// How long a worker may take to load its core and game. Generous by default: a disc image
@@ -869,6 +872,7 @@ impl Workers {
             .arg("--video-screen-content")
             .arg(self.config.video_screen_content.to_string())
             .arg(format!("--video-cpu-used={}", self.config.video_cpu_used))
+            .arg(format!("--video-min-quantizer={}", self.config.video_min_quantizer))
             .arg(format!("--video-threads={}", launch.video_threads))
             .arg("--core")
             .arg(&launch.core)
@@ -1350,6 +1354,7 @@ done
             video_codec: "auto".into(),
             video_screen_content: 0,
             video_cpu_used: -2,
+            video_min_quantizer: 2,
             replay_frames: None,
             start_timeout: Duration::from_secs(10),
             stop_timeout,
@@ -1555,6 +1560,7 @@ sleep 0.3
         workers.start(launch(&dir, 1, 1)).await.unwrap();
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--video-cpu-used=-2"), "{args}");
+        assert!(args.contains("--video-min-quantizer=2"), "{args}");
         assert!(args.contains("--video-threads=1"), "{args}");
         workers.stop_all().await;
         settle(&workers, 2).await;

@@ -164,6 +164,8 @@ pub(crate) struct SessionConfig {
     pub video_screen_content: u8,
     /// VP8's speed (`cpu_used`, -16 to 16).
     pub video_cpu_used: i32,
+    /// VP8's lowest quantizer (0 to 63).
+    pub video_min_quantizer: u32,
     /// Threads a VP8 frame is encoded on (1 to 8).
     pub video_threads: u32,
     /// Testing only: frames shown instead of the game's picture (`replay.rs`).
@@ -350,6 +352,7 @@ impl Session {
                 prescale: config.video_prescale.clamp(1, 2),
                 screen_content: config.video_screen_content.min(2),
                 cpu_used: config.video_cpu_used.clamp(-16, 16),
+                min_quantizer: config.video_min_quantizer.min(63),
                 threads: config.video_threads.clamp(1, 8),
             }),
             audio: AudioEncoder::new(av.sample_rate, config.audio_kbps * 1000)?,

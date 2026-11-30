@@ -119,12 +119,13 @@ impl EncoderTest {
     }
 }
 
-/// How sessions encode VP8, for the test to time the same: `SovEmu__Streaming__Video__CpuUsed`
-/// and `SovEmu__Streaming__Video__Threads` (one when unset, as a 2D game is encoded: the test's
+/// How sessions encode VP8, for the test to time the same: `SovEmu__Streaming__Video__CpuUsed`,
+/// `SovEmu__Streaming__Video__MinQuantizer` and `SovEmu__Streaming__Video__Threads` (one when unset, as a 2D game is encoded: the test's
 /// sizes are a 2D game's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vp8Settings {
     pub cpu_used: i32,
+    pub min_quantizer: u32,
     pub threads: u32,
 }
 
@@ -135,6 +136,7 @@ pub async fn test(worker: &Path, vp8: Vp8Settings, env: &[(String, String)]) -> 
         .arg("encoders")
         // Joined with `=`: as two words, a negative speed would read as a flag of its own.
         .arg(format!("--video-cpu-used={}", vp8.cpu_used))
+        .arg(format!("--video-min-quantizer={}", vp8.min_quantizer))
         .arg(format!("--video-threads={}", vp8.threads))
         .arg("--budget-ms")
         .arg(BUDGET.as_millis().to_string())
@@ -211,7 +213,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_cannot_be_run_leaves_a_note_not_an_error() {
-        let vp8 = super::Vp8Settings { cpu_used: -2, threads: 1 };
+        let vp8 = super::Vp8Settings { cpu_used: -2, min_quantizer: 2, threads: 1 };
         let test = super::test(Path::new("/no/such/sovemu-worker"), vp8, &[]).await;
         assert!(test.encoders.is_empty());
         assert!(test.note.as_deref().unwrap().starts_with("running the encoder test"));
