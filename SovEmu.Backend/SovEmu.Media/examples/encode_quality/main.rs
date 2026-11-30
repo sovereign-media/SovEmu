@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run --release -p sovemu-media --example encode_quality -- bench \
 //!   --captures ../test-results/encode-quality/captures --out ../test-results/encode-quality \
-//!   [--clips nes-nova,snes-castle] [--codecs vp8] [--prescale 1,2] [--screen-content 0] \
+//!   [--clips nes-nova,snes-castle] [--codecs vp8,vp9] [--prescale 1,2] [--screen-content 0] \
 //!   [--kbps 800,1500,2500,5000] [--cpu-used 8] [--sharpness 0] [--threads 4] [--timing-runs 2] \
 //!   [--crop-frame 900] [--csv results.csv]
 //! ```
@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sovemu_media::yuv::{I420Planes, chroma_len, rgba_to_i420};
-use sovemu_media::{DecodedFrame, EncodedFrame, Vp8Config, Vp8Decoder, Vp8Encoder};
+use sovemu_media::{DecodedFrame, EncodedFrame, Vp8Config, VpxDecoder, VpxEncoder};
 
 use colour::YuvToRgb;
 use score::{FrameScore, Picture, Reference};
@@ -105,6 +105,7 @@ impl Options {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Codec {
     Vp8,
+    Vp9,
 }
 
 impl std::str::FromStr for Codec {
@@ -112,6 +113,7 @@ impl std::str::FromStr for Codec {
     fn from_str(s: &str) -> std::result::Result<Self, String> {
         match s {
             "vp8" => Ok(Self::Vp8),
+            "vp9" => Ok(Self::Vp9),
             _ => Err(format!("unknown codec {s}")),
         }
     }
@@ -121,6 +123,7 @@ impl Codec {
     fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "vp8",
+            Self::Vp9 => "vp9",
         }
     }
 }
@@ -135,6 +138,7 @@ struct Variant {
     threads: u32,
     kbps: u32,
     min_q: u32,
+    error_resilient: bool,
 }
 
 impl Variant {
@@ -244,43 +248,43 @@ fn picture(d: DecodedFrame) -> Picture {
 }
 
 enum Encoder {
-    Vp8(Vp8Encoder, Vp8Decoder),
+    Vpx(VpxEncoder, VpxDecoder),
 }
 
 impl Encoder {
     fn new(v: &Variant) -> Result<Self> {
+        let config = Vp8Config {
+            bitrate_kbps: v.kbps,
+            fps: FPS,
+            screen_content: v.screen_content,
+            cpu_used: v.cpu_used,
+            sharpness: v.sharpness,
+            threads: v.threads,
+            min_quantizer: v.min_q,
+            error_resilient: v.error_resilient,
+            ..Vp8Config::default()
+        };
         Ok(match v.codec {
-            Codec::Vp8 => Self::Vp8(
-                Vp8Encoder::new(Vp8Config {
-                    bitrate_kbps: v.kbps,
-                    fps: FPS,
-                    screen_content: v.screen_content,
-                    cpu_used: v.cpu_used,
-                    sharpness: v.sharpness,
-                    threads: v.threads,
-                    min_quantizer: v.min_q,
-                    ..Vp8Config::default()
-                }),
-                Vp8Decoder::new()?,
-            ),
+            Codec::Vp8 => Self::Vpx(VpxEncoder::new(config), VpxDecoder::new()?),
+            Codec::Vp9 => Self::Vpx(VpxEncoder::vp9(config), VpxDecoder::vp9()?),
         })
     }
 
     fn request_keyframe(&mut self) {
         match self {
-            Self::Vp8(e, _) => e.request_keyframe(),
+            Self::Vpx(e, _) => e.request_keyframe(),
         }
     }
 
     fn encode(&mut self, rgba: &[u8], w: u32, h: u32) -> Result<Option<EncodedFrame>> {
         Ok(match self {
-            Self::Vp8(e, _) => e.encode(rgba, w, h)?,
+            Self::Vpx(e, _) => e.encode(rgba, w, h)?,
         })
     }
 
     fn decode(&mut self, data: &[u8]) -> Result<Option<DecodedFrame>> {
         Ok(match self {
-            Self::Vp8(_, d) => d.decode(data)?,
+            Self::Vpx(_, d) => d.decode(data)?,
         })
     }
 }
@@ -447,9 +451,13 @@ fn bench(o: &Options) -> Result<()> {
     let modes: Vec<u8> = o.list("screen-content", "0")?;
     let defaults = Vp8Config::default();
     let speeds: Vec<i32> = o.list("cpu-used", &defaults.cpu_used.to_string())?;
+    // VP9's speeds are its own: real time runs 5 to 9, faster the higher.
+    let vp9_speeds: Vec<i32> = o.list("vp9-cpu-used", "7")?;
     let sharpnesses: Vec<u8> = o.list("sharpness", &defaults.sharpness.to_string())?;
     let thread_counts: Vec<u32> = o.list("threads", &defaults.threads.to_string())?;
     let rates: Vec<u32> = o.list("kbps", "800,1500,2500,5000")?;
+    // `--error-resilient 0` turns libvpx's error-resilient mode off (sessions run with it on).
+    let error_resilient = o.get("error-resilient") != Some("0");
     let min_q: u32 = match o.get("min-q") {
         Some(q) => q.parse()?,
         None => defaults.min_quantizer,
@@ -491,7 +499,8 @@ fn bench(o: &Options) -> Result<()> {
         for &codec in &codecs {
             for &prescale in &prescales {
                 for &screen_content in &modes {
-                    let vp8_settings: Vec<(i32, u8, u32)> = speeds
+                    let codec_speeds = if codec == Codec::Vp9 { &vp9_speeds } else { &speeds };
+                    let vp8_settings: Vec<(i32, u8, u32)> = codec_speeds
                         .iter()
                         .flat_map(|&c| sharpnesses.iter().map(move |&s| (c, s)))
                         .flat_map(|(c, s)| thread_counts.iter().map(move |&t| (c, s, t)))
@@ -507,6 +516,7 @@ fn bench(o: &Options) -> Result<()> {
                                 threads,
                                 kbps,
                                 min_q,
+                                error_resilient,
                             };
                             let t = Instant::now();
                             let mut best = run(&clip, &v)?;
@@ -541,8 +551,7 @@ fn bench(o: &Options) -> Result<()> {
                                 keyframe_bytes: best.forced_keyframe,
                                 first_keyframe_bytes: best.first_keyframe,
                                 dropped: best.dropped,
-                                vp8: (codec == Codec::Vp8)
-                                    .then_some((cpu_used, sharpness, threads)),
+                                vp8: Some((cpu_used, sharpness, threads)),
                             };
                             let prefix = format!(
                                 "{},{},{},{prescale},{screen_content},{kbps}",

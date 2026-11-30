@@ -1,4 +1,7 @@
-//! VP8 through the system libvpx.
+//! VP8, and VP9, through the system libvpx.
+//!
+//! Both codecs share libvpx's encoder interface, so one encoder ([`VpxEncoder`]) serves both,
+//! made with [`VpxEncoder::new`] for VP8 or [`VpxEncoder::vp9`]; each codec has its own controls.
 //!
 //! Tuned for interactive streaming rather than quality per bit: one pass, constant bitrate,
 //! no frame lag (every input frame produces its output immediately), error-resilient mode so a
@@ -45,6 +48,9 @@ pub struct Vp8Config {
     /// The lowest quantizer rate control may pick (`rc_min_quantizer`, 0..=63): lower lets a
     /// frame with bits to spare come out closer to the source.
     pub min_quantizer: u32,
+    /// libvpx's error-resilient mode: a lost frame damages less, at a cost in bits. VP8 has
+    /// always run with it; in VP9 it also turns off probability adaptation between frames.
+    pub error_resilient: bool,
 }
 
 impl Default for Vp8Config {
@@ -58,6 +64,7 @@ impl Default for Vp8Config {
             screen_content: 0,
             sharpness: 0,
             min_quantizer: 2,
+            error_resilient: true,
         }
     }
 }
@@ -94,7 +101,7 @@ impl std::fmt::Debug for Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
-        // SAFETY: both were initialised in `Vp8Encoder::open` and are destroyed exactly once.
+        // SAFETY: both were initialised in `VpxEncoder::open` and are destroyed exactly once.
         unsafe {
             ffi::vpx_img_free(self.image.as_ptr());
             ffi::vpx_codec_destroy(&mut *self.ctx);
@@ -102,9 +109,44 @@ impl Drop for Context {
     }
 }
 
-/// A real-time VP8 encoder. It reopens itself if the frame size changes.
+/// Which libvpx codec an encoder or decoder runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VpxCodec {
+    Vp8,
+    Vp9,
+}
+
+impl VpxCodec {
+    fn encoder(self) -> *const ffi::vpx_codec_iface_t {
+        // SAFETY: both return a static interface in libvpx.
+        unsafe {
+            match self {
+                Self::Vp8 => ffi::vpx_codec_vp8_cx(),
+                Self::Vp9 => ffi::vpx_codec_vp9_cx(),
+            }
+        }
+    }
+
+    fn decoder(self) -> *const ffi::vpx_codec_iface_t {
+        // SAFETY: both return a static interface in libvpx.
+        unsafe {
+            match self {
+                Self::Vp8 => ffi::vpx_codec_vp8_dx(),
+                Self::Vp9 => ffi::vpx_codec_vp9_dx(),
+            }
+        }
+    }
+}
+
+/// The VP8 encoder: [`VpxEncoder`] as [`VpxEncoder::new`] makes it.
+pub type Vp8Encoder = VpxEncoder;
+/// The VP8 decoder: [`VpxDecoder`] as [`VpxDecoder::new`] makes it.
+pub type Vp8Decoder = VpxDecoder;
+
+/// A real-time libvpx encoder, VP8 or VP9. It reopens itself if the frame size changes.
 #[derive(Debug)]
-pub struct Vp8Encoder {
+pub struct VpxEncoder {
+    codec: VpxCodec,
     config: Vp8Config,
     context: Option<Context>,
     frames: i64,
@@ -112,11 +154,26 @@ pub struct Vp8Encoder {
 }
 
 // SAFETY: the libvpx context is only ever used through `&mut self`, from one thread at a time.
-unsafe impl Send for Vp8Encoder {}
+unsafe impl Send for VpxEncoder {}
 
-impl Vp8Encoder {
+impl VpxEncoder {
+    /// A VP8 encoder.
     pub fn new(config: Vp8Config) -> Self {
-        Self { config, context: None, frames: 0, force_keyframe: true }
+        Self::of(VpxCodec::Vp8, config)
+    }
+
+    /// A VP9 encoder. `config.cpu_used` is VP9's speed (real time runs 5 to 9, faster the
+    /// higher); `screen_content` above 0 tunes it for screen content.
+    pub fn vp9(config: Vp8Config) -> Self {
+        Self::of(VpxCodec::Vp9, config)
+    }
+
+    fn of(codec: VpxCodec, config: Vp8Config) -> Self {
+        Self { codec, config, context: None, frames: 0, force_keyframe: true }
+    }
+
+    pub fn codec(&self) -> VpxCodec {
+        self.codec
     }
 
     pub fn config(&self) -> &Vp8Config {
@@ -132,7 +189,7 @@ impl Vp8Encoder {
     pub fn set_bitrate(&mut self, kbps: u32) -> Result<(), Error> {
         self.config.bitrate_kbps = kbps;
         if let Some(c) = &mut self.context {
-            let cfg = Self::enc_config(&self.config, c.width, c.height)?;
+            let cfg = Self::enc_config(self.codec, &self.config, c.width, c.height)?;
             // SAFETY: the context is initialised and `cfg` is a valid configuration.
             check("set bitrate", unsafe { ffi::vpx_codec_enc_config_set(&mut *c.ctx, &cfg) })?;
         }
@@ -140,6 +197,7 @@ impl Vp8Encoder {
     }
 
     fn enc_config(
+        codec: VpxCodec,
         config: &Vp8Config,
         width: u32,
         height: u32,
@@ -147,7 +205,7 @@ impl Vp8Encoder {
         let mut cfg = ffi::vpx_codec_enc_cfg_t::default();
         // SAFETY: `cfg` is a valid out-parameter; the interface pointer is a static in libvpx.
         check("default config", unsafe {
-            ffi::vpx_codec_enc_config_default(ffi::vpx_codec_vp8_cx(), &mut cfg, 0)
+            ffi::vpx_codec_enc_config_default(codec.encoder(), &mut cfg, 0)
         })?;
         cfg.g_w = width;
         cfg.g_h = height;
@@ -155,7 +213,8 @@ impl Vp8Encoder {
         cfg.g_threads = config.threads.max(1);
         cfg.g_lag_in_frames = 0;
         cfg.g_pass = ffi::vpx_enc_pass::VPX_RC_ONE_PASS;
-        cfg.g_error_resilient = ffi::VPX_ERROR_RESILIENT_DEFAULT;
+        cfg.g_error_resilient =
+            if config.error_resilient { ffi::VPX_ERROR_RESILIENT_DEFAULT } else { 0 };
         cfg.rc_end_usage = ffi::vpx_rc_mode::VPX_CBR;
         cfg.rc_target_bitrate = config.bitrate_kbps;
         cfg.rc_min_quantizer = config.min_quantizer.min(63);
@@ -174,35 +233,23 @@ impl Vp8Encoder {
     }
 
     fn open(&self, width: u32, height: u32) -> Result<Context, Error> {
-        let cfg = Self::enc_config(&self.config, width, height)?;
+        let cfg = Self::enc_config(self.codec, &self.config, width, height)?;
         let mut ctx = Box::new(ffi::vpx_codec_ctx_t::default());
         // SAFETY: `ctx` is zeroed storage at a fixed address; `cfg` is a valid configuration.
         check("init", unsafe {
             ffi::vpx_codec_enc_init_ver(
                 &mut *ctx,
-                ffi::vpx_codec_vp8_cx(),
+                self.codec.encoder(),
                 &cfg,
                 0,
                 ffi::VPX_ENCODER_ABI_VERSION as c_int,
             )
         })?;
-        let screen_content = (self.config.screen_content > 0).then_some((
-            ffi::vp8e_enc_control_id::VP8E_SET_SCREEN_CONTENT_MODE,
-            i32::from(self.config.screen_content.min(2)),
-        ));
-        let controls = [
-            (ffi::vp8e_enc_control_id::VP8E_SET_CPUUSED, self.config.cpu_used),
-            (ffi::vp8e_enc_control_id::VP8E_SET_NOISE_SENSITIVITY, 0),
-            (ffi::vp8e_enc_control_id::VP8E_SET_STATIC_THRESHOLD, 1),
-            (ffi::vp8e_enc_control_id::VP8E_SET_TOKEN_PARTITIONS, TOKEN_PARTITIONS),
-            // Keyframes may use at most 3x an average frame, so a refresh is not a burst.
-            (ffi::vp8e_enc_control_id::VP8E_SET_MAX_INTRA_BITRATE_PCT, 300),
-        ];
-        let sharpness = (self.config.sharpness > 0).then_some((
-            ffi::vp8e_enc_control_id::VP8E_SET_SHARPNESS,
-            i32::from(self.config.sharpness.min(7)),
-        ));
-        for (id, value) in controls.into_iter().chain(screen_content).chain(sharpness) {
+        let controls = match self.codec {
+            VpxCodec::Vp8 => self.vp8_controls(),
+            VpxCodec::Vp9 => self.vp9_controls(width),
+        };
+        for (id, value) in controls {
             // SAFETY: the context is initialised; each control takes one int.
             let err = unsafe { ffi::vpx_codec_control_(&mut *ctx, id as c_int, value as c_int) };
             if let Err(e) = check("control", err) {
@@ -227,6 +274,56 @@ impl Vp8Encoder {
             return Err(Error::Vpx("image alloc", "out of memory".into()));
         };
         Ok(Context { ctx, image, width, height })
+    }
+
+    /// VP8's controls, as sessions have always run it.
+    fn vp8_controls(&self) -> Vec<(ffi::vp8e_enc_control_id::Type, i32)> {
+        use ffi::vp8e_enc_control_id as id;
+        let mut controls = vec![
+            (id::VP8E_SET_CPUUSED, self.config.cpu_used),
+            (id::VP8E_SET_NOISE_SENSITIVITY, 0),
+            (id::VP8E_SET_STATIC_THRESHOLD, 1),
+            (id::VP8E_SET_TOKEN_PARTITIONS, TOKEN_PARTITIONS),
+            // Keyframes may use at most 3x an average frame, so a refresh is not a burst.
+            (id::VP8E_SET_MAX_INTRA_BITRATE_PCT, 300),
+        ];
+        if self.config.screen_content > 0 {
+            let mode = i32::from(self.config.screen_content.min(2));
+            controls.push((id::VP8E_SET_SCREEN_CONTENT_MODE, mode));
+        }
+        if self.config.sharpness > 0 {
+            controls.push((id::VP8E_SET_SHARPNESS, i32::from(self.config.sharpness.min(7))));
+        }
+        controls
+    }
+
+    /// VP9's controls, as WebRTC runs it for real time: cyclic-refresh adaptive quantization,
+    /// rows encoded in parallel, and tile columns a decoder with several cores decodes side by
+    /// side (one per 256 pixels of width, as many as VP9 allows).
+    fn vp9_controls(&self, width: u32) -> Vec<(ffi::vp8e_enc_control_id::Type, i32)> {
+        use ffi::vp8e_enc_control_id as id;
+        let tiles_log2 = match width {
+            ..512 => 0,
+            512..1024 => 1,
+            _ => 2,
+        };
+        let mut controls = vec![
+            (id::VP8E_SET_CPUUSED, self.config.cpu_used),
+            (id::VP8E_SET_STATIC_THRESHOLD, 1),
+            (id::VP8E_SET_MAX_INTRA_BITRATE_PCT, 300),
+            (id::VP9E_SET_NOISE_SENSITIVITY, 0),
+            (id::VP9E_SET_AQ_MODE, 3),
+            (id::VP9E_SET_ROW_MT, 1),
+            (id::VP9E_SET_TILE_COLUMNS, tiles_log2),
+            (id::VP9E_SET_FRAME_PARALLEL_DECODING, 0),
+        ];
+        if self.config.screen_content > 0 {
+            controls.push((id::VP9E_SET_TUNE_CONTENT, 1));
+        }
+        if self.config.sharpness > 0 {
+            controls.push((id::VP8E_SET_SHARPNESS, i32::from(self.config.sharpness.min(7))));
+        }
+        controls
     }
 
     /// Encodes one RGBA frame (`width * height * 4` bytes, tightly packed). Returns `None` if
@@ -342,19 +439,19 @@ impl Vp8Encoder {
     }
 }
 
-/// A VP8 decoder, used by tests (and later, perhaps, server-side checks).
-pub struct Vp8Decoder {
+/// A VP8 or VP9 decoder, used by tests and the quality bench.
+pub struct VpxDecoder {
     ctx: Box<ffi::vpx_codec_ctx_t>,
 }
 
-impl std::fmt::Debug for Vp8Decoder {
+impl std::fmt::Debug for VpxDecoder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Vp8Decoder").finish_non_exhaustive()
+        f.debug_struct("VpxDecoder").finish_non_exhaustive()
     }
 }
 
 // SAFETY: the libvpx context is only used through `&mut self`.
-unsafe impl Send for Vp8Decoder {}
+unsafe impl Send for VpxDecoder {}
 
 /// A decoded I420 picture: its size and its three planes, each packed with no row padding.
 /// `luma` is `width * height` bytes; `u` and `v` are each `chroma_len(width) *
@@ -389,14 +486,24 @@ pub(crate) unsafe fn pack_plane(
     out
 }
 
-impl Vp8Decoder {
+impl VpxDecoder {
+    /// A VP8 decoder.
     pub fn new() -> Result<Self, Error> {
+        Self::of(VpxCodec::Vp8)
+    }
+
+    /// A VP9 decoder.
+    pub fn vp9() -> Result<Self, Error> {
+        Self::of(VpxCodec::Vp9)
+    }
+
+    fn of(codec: VpxCodec) -> Result<Self, Error> {
         let mut ctx = Box::new(ffi::vpx_codec_ctx_t::default());
         // SAFETY: `ctx` is zeroed storage at a fixed address; a null config is allowed.
         check("decoder init", unsafe {
             ffi::vpx_codec_dec_init_ver(
                 &mut *ctx,
-                ffi::vpx_codec_vp8_dx(),
+                codec.decoder(),
                 std::ptr::null(),
                 0,
                 ffi::VPX_DECODER_ABI_VERSION as c_int,
@@ -425,7 +532,7 @@ impl Vp8Decoder {
         let (w, h) = (img.d_w as usize, img.d_h as usize);
         let (cw, ch) = (chroma_len(w), chroma_len(h));
         let plane = |i: usize, width, rows| {
-            // SAFETY: a VP8 image is I420: plane 0 holds `h` rows and planes 1 and 2 hold
+            // SAFETY: a VP8 or VP9 (profile 0) image is I420: plane 0 holds `h` rows and planes 1 and 2 hold
             // `ch` rows, each of its stride, which is at least the plane's width.
             unsafe { pack_plane(img.planes[i], img.stride[i] as usize, width, rows) }
         };
@@ -613,5 +720,27 @@ mod tests {
     fn rejects_a_wrong_sized_buffer() {
         let mut enc = Vp8Encoder::new(Vp8Config::default());
         assert!(matches!(enc.encode(&[0; 10], 4, 4), Err(Error::BadFrame { expected: 64, .. })));
+    }
+
+    #[test]
+    fn vp9_encodes_and_decodes_with_keyframes_on_request_and_on_resize() {
+        let mut enc = VpxEncoder::vp9(Vp8Config { cpu_used: 7, ..Vp8Config::default() });
+        assert_eq!(enc.codec(), VpxCodec::Vp9);
+        let mut dec = VpxDecoder::vp9().unwrap();
+        for n in 0..10 {
+            let frame = enc.encode(&gradient(256, 224, n), 256, 224).unwrap().expect("a frame");
+            assert_eq!(frame.keyframe, n == 0, "only the first frame is a keyframe");
+            let pic = dec.decode(&frame.data).unwrap().expect("a picture");
+            assert_eq!((pic.width, pic.height), (256, 224));
+        }
+        enc.request_keyframe();
+        assert!(enc.encode(&gradient(256, 224, 10), 256, 224).unwrap().unwrap().keyframe);
+        // Odd sizes, and a size change, reopen it with a keyframe.
+        let frame = enc.encode(&gradient(255, 223, 0), 255, 223).unwrap().unwrap();
+        assert!(frame.keyframe);
+        let pic = VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
+        assert_eq!((pic.width, pic.height), (255, 223));
+        // A VP8 decoder cannot read it: the two really are different codecs.
+        assert!(VpxDecoder::new().unwrap().decode(&frame.data).is_err());
     }
 }
