@@ -232,7 +232,7 @@ impl Video {
     /// when the setting asks. `None`: nothing in common.
     pub(crate) fn negotiate(&mut self, vp8: bool, vp9: bool, vp9_444: bool) -> Option<VideoCodec> {
         let codec = self.client_codec.pick(vp8, vp9 || vp9_444)?;
-        let full_chroma = codec == VideoCodec::Vp9 && vp9_444 && self.settings.vp9.chroma_444;
+        let full_chroma = codec == VideoCodec::Vp9 && vp9_444 && self.offers_444();
         if codec != self.codec() || full_chroma != self.full_chroma {
             self.encoder = Self::make(&self.settings, codec, full_chroma, self.bitrate_kbps());
             self.full_chroma = full_chroma;
@@ -241,9 +241,12 @@ impl Video {
         Some(codec)
     }
 
-    /// Whether answers offer VP9 in 4:4:4 (profile 1): the setting asks.
+    /// Whether answers offer VP9 in 4:4:4 (profile 1): the setting asks, and the session's
+    /// system is one sent with the 2× pre-scale (the 2D ones, by default), which 4:4:4 replaces.
+    /// A 3D system's frames come from the GPU already in 4:2:0, so 4:4:4 would cost more to
+    /// encode and decode for no colour the picture still has.
     pub(crate) fn offers_444(&self) -> bool {
-        self.settings.vp9.chroma_444
+        self.settings.vp9.chroma_444 && self.settings.prescale > 1
     }
 
     /// Whether the stream is 4:4:4 (VP9 profile 1).
@@ -616,5 +619,25 @@ mod tests {
         video.allow_for_client(video.codec_setting());
         assert_eq!(video.negotiate(true, true, false), Some(VideoCodec::Vp8));
         assert!(video.encode(&rgba, 64, 64).unwrap().unwrap().keyframe);
+    }
+
+    #[test]
+    fn four_four_four_goes_only_to_a_system_sent_doubled() {
+        let with = |prescale| {
+            let vp9 = Vp9Settings { chroma_444: true, ..Vp9Settings::default() };
+            Video::new(VideoSettings { prescale, vp9, ..settings(CodecSetting::Auto) })
+        };
+        // A 2D system (pre-scaled): offered, and sent to a client that takes it.
+        let mut two_d = with(2);
+        assert!(two_d.offers_444());
+        two_d.allow_for_client("vp9".parse().unwrap());
+        assert_eq!(two_d.negotiate(false, true, true), Some(VideoCodec::Vp9));
+        assert!(two_d.full_chroma());
+        // A 3D system (no pre-scale): never offered, and 4:2:0 even if a client takes 4:4:4.
+        let mut three_d = with(1);
+        assert!(!three_d.offers_444());
+        three_d.allow_for_client("vp9".parse().unwrap());
+        assert_eq!(three_d.negotiate(false, true, true), Some(VideoCodec::Vp9));
+        assert!(!three_d.full_chroma());
     }
 }
