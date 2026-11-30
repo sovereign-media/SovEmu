@@ -30,7 +30,7 @@ use sovemu_retro_host::{
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
 use str0m::channel::ChannelId;
-use str0m::format::Codec;
+use str0m::format::{Codec, FormatParams};
 use str0m::media::{Frequency, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::Extension;
@@ -559,12 +559,13 @@ fn accept_offer(
     video: Limits,
     starting_estimate_kbps: u64,
     codecs: CodecSetting,
+    vp9_444: bool,
 ) -> Result<(Peer, SessionDescription)> {
     let offer = SdpOffer::from_sdp_string(&offer.sdp).map_err(|e| anyhow!("bad offer: {e}"))?;
     // Full ICE, not ICE-lite: the worker sends connectivity checks of its own to the client's
     // addresses, which is what opens the home router to a player away from home (and ICE-lite
     // takes no server-reflexive candidate).
-    let config = RtcConfig::new()
+    let mut config = RtcConfig::new()
         // Playout delay is not in str0m's standard extensions, so without this the 0/0 delay
         // `step` writes on every video packet is never negotiated and never sent. The receiver's
         // WebRTC (Android, iOS, and browsers that ignore `jitterBufferTarget`) then buffers frames
@@ -587,6 +588,18 @@ fn accept_offer(
         .enable_bwe(Some(Bitrate::kbps(starting_estimate_kbps)))
         // Loss and round trip from the client's receiver reports, for the connection check.
         .set_stats_interval(Some(PEER_STATS));
+    if vp9_444 && codecs.allows(VideoCodec::Vp9) {
+        // VP9 profile 1, 4:4:4 (#342): a client that takes it gets every pixel's colour with no
+        // pre-scale. Its own payload types; str0m answers with the client's.
+        config.codec_config().add_config(
+            VP9_444_PT.into(),
+            Some(VP9_444_RTX_PT.into()),
+            Codec::Vp9,
+            Frequency::NINETY_KHZ,
+            None,
+            FormatParams { profile_id: Some(1), ..FormatParams::default() },
+        );
+    }
     let mut rtc = config.build(Instant::now());
     rtc.bwe().set_bitrate(
         Bitrate::kbps(u64::from(video.min_kbps)),
@@ -645,6 +658,23 @@ fn payload_type(rtc: &mut Rtc, mid: Mid, codec: Codec) -> Option<Pt> {
     writer.payload_params().find(|p| p.spec().codec == codec).map(|p| p.pt())
 }
 
+/// The payload type agreed for VP9 in `profile` (an absent `profile-id` is profile 0).
+fn vp9_payload_type(rtc: &mut Rtc, mid: Mid, profile: u32) -> Option<Pt> {
+    let writer = rtc.writer(mid)?;
+    writer
+        .payload_params()
+        .find(|p| {
+            let spec = p.spec();
+            spec.codec == Codec::Vp9 && spec.format.profile_id.unwrap_or(0) == profile
+        })
+        .map(|p| p.pt())
+}
+
+/// The payload types offered for VP9 in 4:4:4 (profile 1) and its retransmissions: free in
+/// str0m's defaults.
+const VP9_444_PT: u8 = 106;
+const VP9_444_RTX_PT: u8 = 107;
+
 /// Runs the session until the command channel closes, a `Shutdown` arrives, or no client has been
 /// connected for `idle_timeout`, and says which.
 pub(crate) fn run(
@@ -692,6 +722,7 @@ pub(crate) fn run(
                         session.adaptation.limits(),
                         session.adaptation.starting_estimate_kbps(),
                         codecs,
+                        session.video.offers_444(),
                     );
                     let answer = match result {
                         Ok((new_peer, answer)) => {
@@ -905,20 +936,30 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                 }
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => {
                     let vp8 = payload_type(&mut p.rtc, m.mid, Codec::Vp8);
-                    let vp9 = payload_type(&mut p.rtc, m.mid, Codec::Vp9);
-                    match session.video.negotiate(vp8.is_some(), vp9.is_some()) {
+                    // VP9 by profile: 0 (4:2:0, 8-bit) or 1 (4:4:4); never 2 (10-bit), which
+                    // str0m also offers and the encoder does not make.
+                    let vp9 = vp9_payload_type(&mut p.rtc, m.mid, 0);
+                    let vp9_444 = vp9_payload_type(&mut p.rtc, m.mid, 1);
+                    match session.video.negotiate(vp8.is_some(), vp9.is_some(), vp9_444.is_some()) {
                         Some(codec) => {
                             let pt = match codec {
                                 VideoCodec::Vp8 => vp8,
-                                VideoCodec::Vp9 => vp9,
+                                VideoCodec::Vp9 if session.video.full_chroma() => vp9_444,
+                                VideoCodec::Vp9 => vp9.or(vp9_444),
                             };
                             p.video = pt.map(|pt| (m.mid, pt));
                             session.video.request_keyframe();
-                            tracing::info!(codec = codec.name(), "video negotiated");
+                            tracing::info!(
+                                codec = codec.name(),
+                                chroma =
+                                    if session.video.full_chroma() { "4:4:4" } else { "4:2:0" },
+                                "video negotiated"
+                            );
                         }
                         None => tracing::warn!(
                             vp8 = vp8.is_some(),
                             vp9 = vp9.is_some(),
+                            vp9_444 = vp9_444.is_some(),
                             "client offered video without a codec in common"
                         ),
                     }

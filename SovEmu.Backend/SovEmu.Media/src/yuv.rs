@@ -23,6 +23,42 @@ pub struct I420Planes<'a> {
     pub v_stride: usize,
 }
 
+/// Converts tightly packed RGBA into I444: a chroma sample for every pixel, as VP9's profile 1
+/// carries it (#342). `out`'s chroma planes are full size, `width` × `height`, like its luma.
+pub fn rgba_to_i444(rgba: &[u8], width: usize, height: usize, out: I420Planes<'_>) {
+    to_i444(rgba, PixelLayout::Rgba8888, width, height, out);
+}
+
+/// Converts a frame of `layout` pixels into I444, a chroma sample for every pixel. Each pixel
+/// is read once; with no blocks to average, there is nothing here to vectorise by hand.
+pub fn to_i444(
+    pixels: &[u8],
+    layout: PixelLayout,
+    width: usize,
+    height: usize,
+    out: I420Planes<'_>,
+) {
+    match layout {
+        PixelLayout::Rgba8888 => convert_444::<Rgba>(pixels, width, height, out),
+        PixelLayout::Xrgb8888 => convert_444::<Xrgb>(pixels, width, height, out),
+        PixelLayout::Rgb565 => convert_444::<Rgb565>(pixels, width, height, out),
+        PixelLayout::Rgb1555 => convert_444::<Rgb1555>(pixels, width, height, out),
+    }
+}
+
+fn convert_444<P: Pixel>(pixels: &[u8], width: usize, height: usize, out: I420Planes<'_>) {
+    for (row, line) in pixels.chunks_exact(width * P::BYTES).take(height).enumerate() {
+        for (x, p) in line.chunks_exact(P::BYTES).enumerate() {
+            let [r, g, b] = P::rgb(p);
+            let (r, g, b) = (u16::from(r), u16::from(g), u16::from(b));
+            out.y[row * out.y_stride + x] = luma(r, g, b);
+            let (u, v) = chroma(r as i16, g as i16, b as i16);
+            out.u[row * out.u_stride + x] = u;
+            out.v[row * out.v_stride + x] = v;
+        }
+    }
+}
+
 /// Size of a chroma plane dimension for a luma dimension.
 pub fn chroma_len(luma: usize) -> usize {
     luma.div_ceil(2)

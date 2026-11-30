@@ -543,6 +543,55 @@ fn a_worker_set_to_vp9_streams_vp9() {
     assert_eq!(pictures, 10, "decoded {pictures} VP9 pictures in 30 s");
 }
 
+/// With 4:4:4 offered, a client that also offers VP9 profile 1 is sent 4:4:4 without the 2×
+/// pre-scale (every pixel keeps its colour without it), and one that does not is sent VP9 as
+/// before, doubled.
+#[test]
+fn a_client_that_takes_vp9_profile_1_is_sent_4_4_4_unscaled() {
+    str0m::crypto::from_feature_flags().install_process_default();
+    let args: [&std::ffi::OsStr; 5] = [
+        "--video-codec".as_ref(),
+        "vp9".as_ref(),
+        "--video-vp9-chroma-444=true".as_ref(),
+        "--video-prescale".as_ref(),
+        "2".as_ref(),
+    ];
+    let mut worker = Worker::start_with(&args);
+    let mut with_444 = RtcConfig::new();
+    with_444.codec_config().add_config(
+        110.into(),
+        None,
+        str0m::format::Codec::Vp9,
+        str0m::media::Frequency::NINETY_KHZ,
+        None,
+        str0m::format::FormatParams { profile_id: Some(1), ..Default::default() },
+    );
+    let pictures = |client: &mut VideoClient| {
+        let mut vp9 = sovemu_media::VpxDecoder::vp9().unwrap();
+        let mut last = None;
+        let mut n = 0;
+        client.receive(Duration::from_secs(30), |data| {
+            if let Ok(Some(p)) = vp9.decode(&data.data) {
+                last = Some((p.width, p.height, p.chroma_full));
+                n += 1;
+            }
+            n < 5
+        });
+        last.expect("VP9 pictures")
+    };
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut client = VideoClient::connect_with(&mut worker, socket, with_444);
+    let (w, h, full) = pictures(&mut client);
+    assert!(full, "a client that offers profile 1 gets 4:4:4");
+    drop(client);
+    // The same worker, a client without profile 1: doubled 4:2:0.
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut client = VideoClient::connect(&mut worker, socket);
+    let (w2, h2, full2) = pictures(&mut client);
+    assert!(!full2, "a client without profile 1 gets 4:2:0");
+    assert_eq!((w2, h2), (w * 2, h * 2), "4:2:0 is doubled, 4:4:4 is not");
+}
+
 /// A player with IPv6 alone reaches a game at its IPv6 address, on the session's port, and the
 /// picture comes back the same way: here loopback's, given as the setting would give a global
 /// address.
@@ -691,10 +740,15 @@ struct VideoClient {
 impl VideoClient {
     /// Offers to receive video and applies the worker's answer.
     fn connect(worker: &mut Worker, socket: UdpSocket) -> Self {
+        Self::connect_with(worker, socket, RtcConfig::new())
+    }
+
+    /// Offers to receive video with `config`'s codecs and applies the worker's answer.
+    fn connect_with(worker: &mut Worker, socket: UdpSocket, config: RtcConfig) -> Self {
         // Room for a burst, should the test fall behind the stream.
         socket2::SockRef::from(&socket).set_recv_buffer_size(4 << 20).ok();
         let local = socket.local_addr().unwrap();
-        let mut rtc = RtcConfig::new().build(Instant::now());
+        let mut rtc = config.build(Instant::now());
         rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
         let mut api = rtc.sdp_api();
         api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);

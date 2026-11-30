@@ -355,6 +355,15 @@ pub struct Config {
           action = clap::ArgAction::Set)]
     pub video_vp9_error_resilient: bool,
 
+    /// Offer VP9 in 4:4:4 (profile 1): a client that takes it is sent every pixel's colour with
+    /// no 2× pre-scale. On the 2D test clips it beat doubled VP8 at every bitrate, a quarter less
+    /// colour error in as many bits (#342). A client must decode and draw 4:4:4 to gain: WebRTC's
+    /// Android and iOS libraries turn decoded frames into 4:2:0, so the apps need their own
+    /// decoder for it. One that does not offer profile 1 is sent VP9 as before.
+    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__Chroma444", default_value_t = false,
+          action = clap::ArgAction::Set)]
+    pub video_vp9_chroma_444: bool,
+
     /// Scale each game's picture up this many times (1 or 2) by repeating pixels before it is
     /// encoded. At 2 every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each
     /// pixel's own colour, for four times the pixels to encode and to decode. Unset, each
@@ -753,6 +762,7 @@ impl Config {
             cpu_used: self.video_vp9_cpu_used,
             screen_content: self.video_vp9_screen_content,
             error_resilient: self.video_vp9_error_resilient,
+            chroma_444: self.video_vp9_chroma_444,
         }
     }
 

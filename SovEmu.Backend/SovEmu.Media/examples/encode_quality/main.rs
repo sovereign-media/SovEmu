@@ -139,13 +139,15 @@ struct Variant {
     kbps: u32,
     min_q: u32,
     error_resilient: bool,
+    chroma_444: bool,
 }
 
 impl Variant {
     fn name(&self) -> String {
         let base = format!(
-            "{}-{}x-sc{}-{}k",
+            "{}{}-{}x-sc{}-{}k",
             self.codec.name(),
+            if self.chroma_444 { "-444" } else { "" },
             self.prescale,
             self.screen_content,
             self.kbps
@@ -240,11 +242,18 @@ fn floor_picture(frame: &Reference, scale: usize) -> Picture {
     let planes =
         I420Planes { y: &mut y, y_stride: w, u: &mut u, u_stride: cw, v: &mut v, v_stride: cw };
     rgba_to_i420(&encoder_input(frame, scale), w, h, planes);
-    Picture { width: w, height: h, y, u, v }
+    Picture { width: w, height: h, chroma_full: false, y, u, v }
 }
 
 fn picture(d: DecodedFrame) -> Picture {
-    Picture { width: d.width as usize, height: d.height as usize, y: d.luma, u: d.u, v: d.v }
+    Picture {
+        width: d.width as usize,
+        height: d.height as usize,
+        chroma_full: d.chroma_full,
+        y: d.luma,
+        u: d.u,
+        v: d.v,
+    }
 }
 
 enum Encoder {
@@ -262,6 +271,7 @@ impl Encoder {
             threads: v.threads,
             min_quantizer: v.min_q,
             error_resilient: v.error_resilient,
+            chroma_444: v.chroma_444,
             ..Vp8Config::default()
         };
         Ok(match v.codec {
@@ -305,12 +315,18 @@ fn run(clip: &Clip, v: &Variant) -> Result<Run> {
     let first = &clip.frames[0];
     let (w, h) = ((first.width * v.prescale) as u32, (first.height * v.prescale) as u32);
     // Before anything is decoded the viewer sees black.
+    let chroma = if v.chroma_444 {
+        (w * h) as usize
+    } else {
+        chroma_len(w as usize) * chroma_len(h as usize)
+    };
     let black = Arc::new(Picture {
         width: w as usize,
         height: h as usize,
+        chroma_full: v.chroma_444,
         y: vec![16; (w * h) as usize],
-        u: vec![128; chroma_len(w as usize) * chroma_len(h as usize)],
-        v: vec![128; chroma_len(w as usize) * chroma_len(h as usize)],
+        u: vec![128; chroma],
+        v: vec![128; chroma],
     });
     let mut out = Run {
         shown: Vec::with_capacity(clip.frames.len()),
@@ -458,6 +474,8 @@ fn bench(o: &Options) -> Result<()> {
     let rates: Vec<u32> = o.list("kbps", "800,1500,2500,5000")?;
     // `--error-resilient 0` turns libvpx's error-resilient mode off (sessions run with it on).
     let error_resilient = o.get("error-resilient") != Some("0");
+    // `--chroma 444`: VP9 in 4:4:4 (profile 1), a colour sample for every pixel.
+    let chroma_444 = o.get("chroma") == Some("444");
     let min_q: u32 = match o.get("min-q") {
         Some(q) => q.parse()?,
         None => defaults.min_quantizer,
@@ -517,6 +535,7 @@ fn bench(o: &Options) -> Result<()> {
                                 kbps,
                                 min_q,
                                 error_resilient,
+                                chroma_444: chroma_444 && codec == Codec::Vp9,
                             };
                             let t = Instant::now();
                             let mut best = run(&clip, &v)?;
