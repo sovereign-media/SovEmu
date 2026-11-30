@@ -51,6 +51,10 @@ pub struct Vp8Config {
     /// libvpx's error-resilient mode: a lost frame damages less, at a cost in bits. VP8 has
     /// always run with it; in VP9 it also turns off probability adaptation between frames.
     pub error_resilient: bool,
+    /// VP9 only: 4:4:4 colour (profile 1), a chroma sample for every pixel instead of one per
+    /// 2×2 block, so pixel art keeps its colours without a 2× pre-scale. Takes packed pixels,
+    /// not I420.
+    pub chroma_444: bool,
 }
 
 impl Default for Vp8Config {
@@ -65,6 +69,7 @@ impl Default for Vp8Config {
             sharpness: 0,
             min_quantizer: 2,
             error_resilient: true,
+            chroma_444: false,
         }
     }
 }
@@ -213,6 +218,9 @@ impl VpxEncoder {
         cfg.g_threads = config.threads.max(1);
         cfg.g_lag_in_frames = 0;
         cfg.g_pass = ffi::vpx_enc_pass::VPX_RC_ONE_PASS;
+        if codec == VpxCodec::Vp9 && config.chroma_444 {
+            cfg.g_profile = 1;
+        }
         cfg.g_error_resilient =
             if config.error_resilient { ffi::VPX_ERROR_RESILIENT_DEFAULT } else { 0 };
         cfg.rc_end_usage = ffi::vpx_rc_mode::VPX_CBR;
@@ -258,22 +266,24 @@ impl VpxEncoder {
                 return Err(e);
             }
         }
-        // SAFETY: allocates a fresh I420 image of the given size.
-        let image = unsafe {
-            ffi::vpx_img_alloc(
-                std::ptr::null_mut(),
-                ffi::vpx_img_fmt::VPX_IMG_FMT_I420,
-                width,
-                height,
-                16,
-            )
+        let format = if self.full_chroma() {
+            ffi::vpx_img_fmt::VPX_IMG_FMT_I444
+        } else {
+            ffi::vpx_img_fmt::VPX_IMG_FMT_I420
         };
+        // SAFETY: allocates a fresh I420 or I444 image of the given size.
+        let image = unsafe { ffi::vpx_img_alloc(std::ptr::null_mut(), format, width, height, 16) };
         let Some(image) = NonNull::new(image) else {
             // SAFETY: the context was initialised above.
             unsafe { ffi::vpx_codec_destroy(&mut *ctx) };
             return Err(Error::Vpx("image alloc", "out of memory".into()));
         };
         Ok(Context { ctx, image, width, height })
+    }
+
+    /// Whether frames carry a chroma sample for every pixel (VP9 profile 1).
+    fn full_chroma(&self) -> bool {
+        self.codec == VpxCodec::Vp9 && self.config.chroma_444
     }
 
     /// VP8's controls, as sessions have always run it.
@@ -375,25 +385,48 @@ impl VpxEncoder {
             self.context = Some(self.open(width, height)?);
             self.force_keyframe = true;
         }
+        let full_chroma = self.full_chroma();
         let c = self.context.as_mut().expect("opened above");
 
-        // SAFETY: the image was allocated for `width`x`height` I420, so each plane holds
-        // `stride * rows` bytes, where chroma rows are rounded up.
-        unsafe {
-            let img = c.image.as_mut();
-            let (w, h) = (width as usize, height as usize);
-            let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-            let (ys, us, vs) =
-                (img.stride[0] as usize, img.stride[1] as usize, img.stride[2] as usize);
-            let planes = I420Planes {
-                y: std::slice::from_raw_parts_mut(img.planes[0], ys * (h - 1) + w),
-                y_stride: ys,
-                u: std::slice::from_raw_parts_mut(img.planes[1], us * (ch - 1) + cw),
-                u_stride: us,
-                v: std::slice::from_raw_parts_mut(img.planes[2], vs * (ch - 1) + cw),
-                v_stride: vs,
+        if full_chroma {
+            let Source::Packed(pixels, layout) = source else {
+                return Err(Error::Vpx("4:4:4 frame", "4:4:4 takes packed pixels".into()));
             };
-            source.write_i420(w, h, planes);
+            // SAFETY: the image was allocated for `width`x`height` I444: each plane holds
+            // `stride * (height - 1) + width` bytes.
+            unsafe {
+                let img = c.image.as_mut();
+                let (w, h) = (width as usize, height as usize);
+                let s = [img.stride[0] as usize, img.stride[1] as usize, img.stride[2] as usize];
+                let planes = I420Planes {
+                    y: std::slice::from_raw_parts_mut(img.planes[0], s[0] * (h - 1) + w),
+                    y_stride: s[0],
+                    u: std::slice::from_raw_parts_mut(img.planes[1], s[1] * (h - 1) + w),
+                    u_stride: s[1],
+                    v: std::slice::from_raw_parts_mut(img.planes[2], s[2] * (h - 1) + w),
+                    v_stride: s[2],
+                };
+                crate::yuv::to_i444(pixels, layout, w, h, planes);
+            }
+        } else {
+            // SAFETY: the image was allocated for `width`x`height` I420, so each plane holds
+            // `stride * rows` bytes, where chroma rows are rounded up.
+            unsafe {
+                let img = c.image.as_mut();
+                let (w, h) = (width as usize, height as usize);
+                let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+                let (ys, us, vs) =
+                    (img.stride[0] as usize, img.stride[1] as usize, img.stride[2] as usize);
+                let planes = I420Planes {
+                    y: std::slice::from_raw_parts_mut(img.planes[0], ys * (h - 1) + w),
+                    y_stride: ys,
+                    u: std::slice::from_raw_parts_mut(img.planes[1], us * (ch - 1) + cw),
+                    u_stride: us,
+                    v: std::slice::from_raw_parts_mut(img.planes[2], vs * (ch - 1) + cw),
+                    v_stride: vs,
+                };
+                source.write_i420(w, h, planes);
+            }
         }
 
         let flags =
@@ -460,6 +493,8 @@ unsafe impl Send for VpxDecoder {}
 pub struct DecodedFrame {
     pub width: u32,
     pub height: u32,
+    /// Chroma at full resolution (4:4:4, VP9 profile 1): `u` and `v` are `width * height`.
+    pub chroma_full: bool,
     pub luma: Vec<u8>,
     pub u: Vec<u8>,
     pub v: Vec<u8>,
@@ -530,15 +565,17 @@ impl VpxDecoder {
         // SAFETY: libvpx returns null or an image valid until the next decode.
         let Some(img) = (unsafe { img.as_ref() }) else { return Ok(None) };
         let (w, h) = (img.d_w as usize, img.d_h as usize);
-        let (cw, ch) = (chroma_len(w), chroma_len(h));
+        let chroma_full = img.x_chroma_shift == 0 && img.y_chroma_shift == 0;
+        let (cw, ch) = if chroma_full { (w, h) } else { (chroma_len(w), chroma_len(h)) };
         let plane = |i: usize, width, rows| {
-            // SAFETY: a VP8 or VP9 (profile 0) image is I420: plane 0 holds `h` rows and planes 1 and 2 hold
-            // `ch` rows, each of its stride, which is at least the plane's width.
+            // SAFETY: a VP8 image, or a VP9 profile 0 or 1 one, is I420 or I444: plane 0 holds
+            // `h` rows and planes 1 and 2 `ch` rows, each of its stride, at least the width.
             unsafe { pack_plane(img.planes[i], img.stride[i] as usize, width, rows) }
         };
         Ok(Some(DecodedFrame {
             width: img.d_w,
             height: img.d_h,
+            chroma_full,
             luma: plane(0, w, h),
             u: plane(1, cw, ch),
             v: plane(2, cw, ch),
@@ -742,5 +779,33 @@ mod tests {
         assert_eq!((pic.width, pic.height), (255, 223));
         // A VP8 decoder cannot read it: the two really are different codecs.
         assert!(VpxDecoder::new().unwrap().decode(&frame.data).is_err());
+    }
+
+    #[test]
+    fn vp9_in_4_4_4_keeps_a_colour_for_every_pixel() {
+        // Red and blue columns alternating every pixel: 4:2:0 averages them to purple.
+        let (w, h) = (64u32, 48u32);
+        let rgba: Vec<u8> = (0..w * h)
+            .flat_map(|i| if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })
+            .collect();
+        let config = Vp8Config { bitrate_kbps: 4000, cpu_used: 6, ..Vp8Config::default() };
+        let mut enc = VpxEncoder::vp9(Vp8Config { chroma_444: true, ..config });
+        let frame = enc.encode(&rgba, w, h).unwrap().expect("a frame");
+        let pic = VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
+        assert!(pic.chroma_full, "profile 1 decodes as 4:4:4");
+        assert_eq!(pic.u.len(), (w * h) as usize);
+        // Red's V is far above blue's in neighbouring columns; 4:2:0 would make them one.
+        let (red, blue) = (pic.v[(w * 10 + 20) as usize], pic.v[(w * 10 + 21) as usize]);
+        assert!(red > blue + 100, "V {red} beside {blue}");
+        // 4:2:0 cannot tell the columns apart.
+        let mut flat = VpxEncoder::vp9(config);
+        let frame = flat.encode(&rgba, w, h).unwrap().unwrap();
+        let pic = VpxDecoder::vp9().unwrap().decode(&frame.data).unwrap().unwrap();
+        assert!(!pic.chroma_full);
+        // Any packed format; I420 (a GPU core's) has already lost the colour.
+        let rgb565 = vec![0u8; (w * h * 2) as usize];
+        assert!(enc.encode_pixels(&rgb565, PixelLayout::Rgb565, w, h).unwrap().is_some());
+        let i420 = vec![0u8; crate::yuv::i420_len(w as usize, h as usize)];
+        assert!(enc.encode_i420(&i420, w, h).is_err());
     }
 }

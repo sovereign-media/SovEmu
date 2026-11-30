@@ -62,6 +62,7 @@ fn load_dump(dir: &Path) -> Result<Vec<Dumped>> {
             picture: Arc::new(Picture {
                 width: w,
                 height: h,
+                chroma_full: false,
                 y: bytes[..w * h].to_vec(),
                 u: bytes[w * h..w * h + c].to_vec(),
                 v: bytes[w * h + c..w * h + 2 * c].to_vec(),

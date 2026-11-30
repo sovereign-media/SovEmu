@@ -151,6 +151,10 @@ pub(crate) struct Vp9Args {
     /// between frames: `true` or `false`.
     #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
     video_vp9_error_resilient: bool,
+    /// Offer VP9 in 4:4:4 (profile 1) and send it, unscaled, to a client that accepts it:
+    /// `true` or `false`.
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    video_vp9_chroma_444: bool,
 }
 
 impl Vp9Args {
@@ -159,6 +163,7 @@ impl Vp9Args {
             cpu_used: self.video_vp9_cpu_used,
             screen_content: self.video_vp9_screen_content,
             error_resilient: self.video_vp9_error_resilient,
+            chroma_444: self.video_vp9_chroma_444,
         }
     }
 }

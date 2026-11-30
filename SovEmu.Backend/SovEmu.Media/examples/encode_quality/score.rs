@@ -11,11 +11,14 @@
 
 use crate::colour::{YuvToRgb, ciede2000, lab, ycbcr};
 
-/// A shown picture: I420 planes, packed, `width` × `height` (at least the clip's size × scale).
+/// A shown picture: I420 planes (or I444, `chroma_full`), packed, `width` × `height` (at least
+/// the clip's size × scale).
 #[derive(Debug, Clone)]
 pub(crate) struct Picture {
     pub(crate) width: usize,
     pub(crate) height: usize,
+    /// A chroma sample for every pixel (VP9 profile 1), not one per 2×2 block.
+    pub(crate) chroma_full: bool,
     pub(crate) y: Vec<u8>,
     pub(crate) u: Vec<u8>,
     pub(crate) v: Vec<u8>,
@@ -23,13 +26,17 @@ pub(crate) struct Picture {
 
 impl Picture {
     fn chroma_width(&self) -> usize {
-        self.width.div_ceil(2)
+        if self.chroma_full { self.width } else { self.width.div_ceil(2) }
     }
 
     /// The pixel at (x, y) as Y, U, V (chroma by nearest neighbour).
     fn yuv(&self, x: usize, y: usize) -> (u8, u8, u8) {
         debug_assert!(x < self.width && y < self.height, "({x}, {y}) outside the picture");
-        let c = (y / 2) * self.chroma_width() + x / 2;
+        let c = if self.chroma_full {
+            y * self.width + x
+        } else {
+            (y / 2) * self.chroma_width() + x / 2
+        };
         (self.y[y * self.width + x], self.u[c], self.v[c])
     }
 }
@@ -224,7 +231,7 @@ mod tests {
         let planes =
             I420Planes { y: &mut y, y_stride: w, u: &mut u, u_stride: cw, v: &mut v, v_stride: cw };
         rgba_to_i420(&rgba, w, h, planes);
-        Picture { width: w, height: h, y, u, v }
+        Picture { width: w, height: h, chroma_full: false, y, u, v }
     }
 
     /// Red and blue columns alternating every pixel: the worst case for 4:2:0.

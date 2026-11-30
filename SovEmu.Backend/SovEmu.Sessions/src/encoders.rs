@@ -140,16 +140,19 @@ pub struct Vp9Settings {
     pub screen_content: bool,
     /// libvpx's error-resilient mode, which in VP9 also turns off probability adaptation.
     pub error_resilient: bool,
+    /// Offer VP9 in 4:4:4 (profile 1), sent unscaled to a client that takes it.
+    pub chroma_444: bool,
 }
 
 impl Vp9Settings {
     /// The worker's flags for these settings, each joined with `=` (a negative speed must not
     /// read as a flag of its own).
-    pub fn args(&self) -> [String; 3] {
+    pub fn args(&self) -> [String; 4] {
         [
             format!("--video-vp9-cpu-used={}", self.cpu_used),
             format!("--video-vp9-screen-content={}", self.screen_content),
             format!("--video-vp9-error-resilient={}", self.error_resilient),
+            format!("--video-vp9-chroma-444={}", self.chroma_444),
         ]
     }
 }
@@ -243,7 +246,12 @@ mod tests {
             cpu_used: -2,
             min_quantizer: 2,
             threads: 1,
-            vp9: Vp9Settings { cpu_used: 6, screen_content: true, error_resilient: false },
+            vp9: Vp9Settings {
+                cpu_used: 6,
+                screen_content: true,
+                error_resilient: false,
+                chroma_444: false,
+            },
         };
         let test = super::test(Path::new("/no/such/sovemu-worker"), vp8, &[]).await;
         assert!(test.encoders.is_empty());

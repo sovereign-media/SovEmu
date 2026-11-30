@@ -182,6 +182,7 @@ fn group(env: &str) -> Option<Group> {
         | "SovEmu__Streaming__Video__Vp9__CpuUsed"
         | "SovEmu__Streaming__Video__Vp9__ScreenContent"
         | "SovEmu__Streaming__Video__Vp9__ErrorResilient"
+        | "SovEmu__Streaming__Video__Vp9__Chroma444"
         | "SovEmu__Streaming__Video__Threads"
         | "SovEmu__Streaming__Audio__Kbps"
         | "SovEmu__Sessions__IdleTimeoutSeconds"

@@ -1362,6 +1362,7 @@ done
                 cpu_used: 7,
                 screen_content: true,
                 error_resilient: false,
+                chroma_444: true,
             },
             replay_frames: None,
             start_timeout: Duration::from_secs(10),
@@ -1572,6 +1573,7 @@ sleep 0.3
         assert!(args.contains("--video-vp9-cpu-used=7"), "{args}");
         assert!(args.contains("--video-vp9-screen-content=true"), "{args}");
         assert!(args.contains("--video-vp9-error-resilient=false"), "{args}");
+        assert!(args.contains("--video-vp9-chroma-444=true"), "{args}");
         assert!(args.contains("--video-threads=1"), "{args}");
         workers.stop_all().await;
         settle(&workers, 2).await;
