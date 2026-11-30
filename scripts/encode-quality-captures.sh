@@ -6,7 +6,7 @@
 #   scripts/encode-quality-captures.sh [OUT] [CLIP...]   # OUT defaults to test-results/encode-quality/captures
 #
 # Needs the release worker (cargo build --release -p sovemu-worker), the cores
-# (scripts/fetch-cores.sh fceumm snes9x gambatte mgba genesis_plus_gx mednafen_pce_fast pcsx_rearmed) and the free ROMs
+# (scripts/fetch-cores.sh fceumm snes9x gambatte mgba genesis_plus_gx mednafen_pce_fast pcsx_rearmed flycast) and the free ROMs
 # (scripts/fetch-free-roms.sh). Never commit a capture: the frames are the games' pictures.
 set -euo pipefail
 
@@ -17,8 +17,12 @@ worker="$root/SovEmu.Backend/target/release/sovemu-worker"
 roms="$root/data/roms"
 ext="so"; [ "$(uname)" = "Darwin" ] && ext="dylib"
 
-# clip | core | ROM | lead-in frames | worker arguments. A clip is the 1,800 frames (30 s) after
-# its lead-in, renumbered from frame_000000; the lead-in (menus, a slow screen) is dropped.
+# clip | core | ROM | lead-in frames | worker arguments | frames kept. A clip is the 1,800 frames
+# (30 s) after its lead-in unless it says fewer, renumbered from frame_000000; the lead-in (menus,
+# a slow screen) is dropped.
+#
+# The Dreamcast clips need Flycast, which renders through EGL: run this on Linux (the server's
+# image has the worker, the core and Mesa's llvmpipe), not on macOS.
 clips() {
   cat <<'EOF'
 nes-nova|fceumm|nes/Nova the Squirrel.nes|0|--hold 200-205:start --hold 300-305:start --hold 420-425:a --hold 470-474:down --hold 500-505:a --hold 600-1790:right --hold 700-716:a --hold 900-916:a --hold 1100-1116:a --hold 1300-1316:a --hold 1500-1516:a
@@ -37,25 +41,28 @@ pcengine-240p-colour|mednafen_pce_fast|pcengine/240p Test Suite.pce|400|--hold 4
 pcengine-240p-scroll|mednafen_pce_fast|pcengine/240p Test Suite.pce|400|--hold 450-454:down --hold 490-494:a --hold 530-534:down --hold 550-554:down --hold 570-574:down --hold 590-594:down --hold 620-624:a --hold 660-664:a
 psx-240p-colour|pcsx_rearmed|psx/240p Test Suite.cue|400|--hold 450-454:b --hold 490-494:down --hold 520-524:b --hold 1300-1304:x --hold 1340-1344:down --hold 1360-1364:down --hold 1380-1384:down --hold 1430-1434:b
 psx-240p-scroll|pcsx_rearmed|psx/240p Test Suite.cue|400|--hold 450-454:down --hold 470-474:down --hold 490-494:down --hold 510-514:down --hold 530-534:down --hold 560-564:b
+dreamcast-ridgeline|flycast|dreamcast/Ridgeline.cdi|700|--bios-path dc
+dreamcast-gravity-wave|flycast|dreamcast/Gravity Wave.cdi|650|--bios-path dc --hold 300-305:a --hold 420-425:a --hold 540-545:start|1300
 EOF
 }
 
 mkdir -p "$out"
-while IFS='|' read -r clip core rom lead args; do
+while IFS='|' read -r clip core rom lead args kept; do
+  kept="${kept:-1800}"
   if [ "$#" -gt 0 ] && [[ " $* " != *" $clip "* ]]; then continue; fi
   rm -rf "${out:?}/$clip"
   # shellcheck disable=SC2086 # the arguments are split on purpose
   cmd=("$worker" headless --core "$root/cores/${core}_libretro.$ext" --rom "$roms/$rom"
-    --frames $((lead + 1800)) --png-every 1 --system-dir "$root/data/bios" --out "$out/$clip" $args)
+    --frames $((lead + kept)) --png-every 1 --system-dir "$root/data/bios" --out "$out/$clip" $args)
   "${cmd[@]}" >/dev/null 2>"$out/$clip.log"
-  for ((n = 0; n < 1800; n++)); do
+  for ((n = 0; n < kept; n++)); do
     if [ "$lead" -gt 0 ]; then
       mv "$(printf '%s/frame_%06d.png' "$out/$clip" $((n + lead)))" "$(printf '%s/frame_%06d.png' "$out/$clip" "$n")"
     fi
   done
-  find "$out/$clip" -name 'frame_*.png' | sort | tail -n +1801 | xargs rm -f
+  find "$out/$clip" -name 'frame_*.png' | sort | tail -n +$((kept + 1)) | xargs rm -f
   rm -f "$out/$clip/last.png"
-  printf 'sovemu-worker headless --core cores/%s_libretro.%s --rom "data/roms/%s" --frames %s --png-every 1 %s\n# kept frames %s-%s as frame_000000-frame_001799\n' \
-    "$core" "$ext" "$rom" $((lead + 1800)) "$args" "$lead" $((lead + 1799)) >"$out/$clip/command.txt"
+  printf 'sovemu-worker headless --core cores/%s_libretro.%s --rom "data/roms/%s" --frames %s --png-every 1 %s\n# kept frames %s-%s as frame_000000-frame_%06d\n' \
+    "$core" "$ext" "$rom" $((lead + kept)) "$args" "$lead" $((lead + kept - 1)) $((kept - 1)) >"$out/$clip/command.txt"
   printf '%-20s %s frames\n' "$clip" "$(ls "$out/$clip" | grep -c '^frame_')"
 done < <(clips)
