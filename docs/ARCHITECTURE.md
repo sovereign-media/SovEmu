@@ -75,7 +75,7 @@ SovEmu/
   SovEmu.Web/                submodule: Vite + React + TanStack Router (Radix UI), static; the image
                              takes its release (versions.json, scripts/fetch-web.sh)
   SovEmu.Android/            submodule: Kotlin + Compose, Stream libwebrtc, gamepad + touch
-  SovEmu.iOS/                submodule: SwiftUI + XcodeGen, stasel/WebRTC, GameController + touch
+  SovEmu.iOS/                submodule: SwiftUI + XcodeGen, LiveKit WebRTC; Apple TV (iPhone paused)
   docs/  scripts/  .claude/  .github/
   cores/  roms/  system/     gitignored: fetched cores, admin ROM library, BIOS
 ```

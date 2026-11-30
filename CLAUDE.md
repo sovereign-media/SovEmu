@@ -11,7 +11,7 @@ The repository follows the layout of `sovereign-media/sovereign`: the backend li
 repositories, checked out as **unpinned submodules** (`branch = main`, `ignore = all`; update with
 `git submodule update --remote`): `SovEmu.Web` (Vite + React + TanStack Router, Tailwind),
 `SovEmu.Android` (Kotlin + Compose, phones and Android TV) and `SovEmu.iOS` (SwiftUI + XcodeGen,
-iPhone and iPad), and the documentation site, `SovEmu.Docs` (Starlight, built and written the way
+Apple TV; its iPhone and iPad app is paused, kept in the tree but not built or tested), and the documentation site, `SovEmu.Docs` (Starlight, built and written the way
 Sovereign's documentation is). Each has its own README, `.claude/rules/`, CI and PRs. A change here
 that changes what the docs say (a setting, a default, a screen) gets a PR in `SovEmu.Docs` too.
 **The image never builds the web client**: it takes a release of it, as Sovereign takes
