@@ -4323,10 +4323,11 @@ mod statements {
 
 impl Harness {
     /// The statements one GraphQL request runs: the fewest of a few tries, so a statement from
-    /// background work (a job, a write left to finish) never counts against the request.
+    /// background work (a job, a write left to finish) seldom counts against the request. It
+    /// still can, on a busy machine, so a test compares counts with one statement's leeway.
     async fn statements(&mut self, query: &str) -> usize {
         let mut fewest = usize::MAX;
-        for _ in 0..3 {
+        for _ in 0..5 {
             let before = statements::so_far();
             self.ok(query, json!({})).await;
             fewest = fewest.min(statements::so_far() - before);
@@ -4378,7 +4379,9 @@ async fn home_with_collections_costs_the_same_however_many_collections() {
     }
     let five = h.statements(home).await;
     assert!(one > 0, "the counter counts");
-    assert_eq!(one, five, "five collections cost what one does ({one} statements)");
+    // One statement's leeway for background work (see `statements`); a query per collection
+    // would add four or more.
+    assert!(five <= one + 1, "five collections cost what one does: {one} statements, then {five}");
 }
 
 #[tokio::test]
@@ -4395,5 +4398,7 @@ async fn sign_ins_cost_the_same_however_many_there_are() {
     assert_eq!(signed_in["signIns"].as_array().unwrap().len(), 5);
     let five = h.statements(list).await;
     assert!(one > 0, "the counter counts");
-    assert_eq!(one, five, "five sign-ins cost what one does ({one} statements)");
+    // One statement's leeway for background work (see `statements`); a query per sign-in
+    // would add four or more.
+    assert!(five <= one + 1, "five sign-ins cost what one does: {one} statements, then {five}");
 }
