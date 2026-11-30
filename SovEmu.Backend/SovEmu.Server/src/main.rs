@@ -320,88 +320,57 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
     pub video_max_kbps: u32,
 
-    /// Video codec for game streams: `auto`, `vp8` or `vp9`. `auto` chooses for each client as
-    /// it connects: the cheapest of the codecs this server encodes and the client decodes, by
-    /// what the startup encoder test measured here and what the client's decoder measured last
-    /// time (or, until it has, what it declares). It weighs VP8 alone unless
-    /// `SovEmu__Streaming__Video__Vp9__Auto` adds VP9. Naming a codec sends it to every client
-    /// that offers it; one that does not gets no picture.
-    #[arg(long, env = "SovEmu__Streaming__Video__Codec", default_value = "auto",
-          value_parser = ["auto", "vp8", "vp9"])]
-    pub video_codec: String,
-
-    /// Let `auto` weigh VP9 against VP8 for each client (#342). Off, `auto` sends VP8, and VP9
-    /// goes only where `SovEmu__Streaming__Video__Codec=vp9` sends it.
-    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__Auto", default_value_t = false,
-          action = clap::ArgAction::Set)]
-    pub video_vp9_auto: bool,
-
-    /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On the 2D
-    /// test clips, 6 sent the closest picture of the real-time speeds (#342).
-    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__CpuUsed", default_value_t = 6,
-          allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-9..=9))]
-    pub video_vp9_cpu_used: i32,
-
-    /// Tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures. On
-    /// the 2D test clips it was the larger of the two changes that brought VP9 level with VP8.
-    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__ScreenContent", default_value_t = true,
-          action = clap::ArgAction::Set)]
-    pub video_vp9_screen_content: bool,
-
-    /// libvpx's error-resilient mode for VP9: a lost frame damages less, but in VP9 it also
-    /// turns off probability adaptation between frames, which cost about a fifth more bits
-    /// for the same picture on the test clips. VP8 always runs with it.
-    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__ErrorResilient", default_value_t = false,
-          action = clap::ArgAction::Set)]
-    pub video_vp9_error_resilient: bool,
-
-    /// Offer VP9 in 4:4:4 (profile 1) for the systems sent with the 2× pre-scale (the 2D ones by
-    /// default; a 3D system's frames reach the encoder in 4:2:0 already): a client that takes it
-    /// is sent every pixel's colour with no 2× pre-scale. On the 2D test clips it beat doubled VP8 at every bitrate, a quarter less
-    /// colour error in as many bits (#342). A client must decode and draw 4:4:4 to gain: WebRTC's
-    /// Android and iOS libraries turn decoded frames into 4:2:0, so the apps need their own
-    /// decoder for it. One that does not offer profile 1 is sent VP9 as before.
-    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__Chroma444", default_value_t = false,
-          action = clap::ArgAction::Set)]
-    pub video_vp9_chroma_444: bool,
-
     /// Scale each game's picture up this many times (1 or 2) by repeating pixels before it is
-    /// encoded. At 2 every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each
-    /// pixel's own colour, for four times the pixels to encode and to decode. Unset, each
+    /// encoded. At 2 every console pixel is a 2×2 block, so 4:2:0 chroma keeps each pixel's own
+    /// colour, for four times the pixels to encode and to decode; a client that takes 4:4:4 is
+    /// sent the picture unscaled instead (`SovEmu__Streaming__Video__Chroma444`). Unset, each
     /// system has SovEmu's choice (`System::default_prescale`: 2 for NES, SNES, Game Boy Color,
     /// GBA, Genesis and PC Engine); per system, `SovEmu__Systems__<id>__Prescale` wins over both.
     #[arg(long, env = "SovEmu__Streaming__Video__Prescale",
           value_parser = clap::value_parser!(u32).range(1..=2))]
     pub video_prescale: Option<u32>,
 
-    /// VP8's screen-content mode, tuned for flat colour and sharp edges: 0 off, 1 on, 2 on with
-    /// more aggressive rate control (it may drop frames).
-    #[arg(long, env = "SovEmu__Streaming__Video__ScreenContent", default_value_t = 0,
-          value_parser = clap::value_parser!(u8).range(0..=2))]
-    pub video_screen_content: u8,
-
-    /// VP8's speed (libvpx's `cpu_used`, -16 to 16): negative is a fixed speed, lower being
-    /// slower and better; positive lets libvpx choose its speed from how long frames take,
-    /// which on a fast machine settles at 4. The default, a fixed 2, sends a better picture in
-    /// the same or fewer bits (so clients decode no more) for about 1 ms more encoding a frame
-    /// (`docs/research/encode-speed-2026-11.md`).
-    #[arg(long, env = "SovEmu__Streaming__Video__CpuUsed", default_value_t = -2,
-          allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-16..=16))]
+    /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On SovEmu's
+    /// clips 6 sent the closest picture of the real-time speeds; 8 is only slightly behind and
+    /// encodes faster (sovereign-media/SovEmu#342).
+    #[arg(long, env = "SovEmu__Streaming__Video__CpuUsed", default_value_t = 6,
+          allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-9..=9))]
     pub video_cpu_used: i32,
 
-    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), which rate control never
-    /// goes below. Lower lets a frame with bits to spare come closer to the source: at 0, the
-    /// 2D test clips came out closer (mean ΔE 0.07 lower, up to 0.3) for about 45% more bits
-    /// where they had room, and a little more decoding. Busy scenes, already held by the
-    /// bitrate, are unchanged.
+    /// The lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), which rate control never
+    /// goes below. Lower lets a frame with bits to spare come closer to the source, for more
+    /// bits where the bitrate has room; busy scenes, already held by the bitrate, are unchanged.
     #[arg(long, env = "SovEmu__Streaming__Video__MinQuantizer", default_value_t = 2,
           value_parser = clap::value_parser!(u32).range(0..=63))]
     pub video_min_quantizer: u32,
 
-    /// Threads a VP8 frame is encoded on, 1 to 8. On a 2D game one sends the same picture or a
-    /// better one in up to a quarter fewer bits for half the CPU: more only wait on each other at
-    /// console sizes (`docs/research/encode-threads-2026-11.md`). A 3D game's busy picture needs
-    /// more. Unset, each system has SovEmu's choice (`System::default_video_threads`: 1 for the
+    /// Tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures:
+    /// `true` or `false`. Unset, each system has SovEmu's choice (`System::default_screen_content`:
+    /// on for the 2D systems, where it brought VP9 level with VP8 on the test clips; off for the
+    /// 3D ones, where camera tuning sent the closer picture, #342).
+    #[arg(long, env = "SovEmu__Streaming__Video__ScreenContent", action = clap::ArgAction::Set)]
+    pub video_screen_content: Option<bool>,
+
+    /// libvpx's error-resilient mode: a lost frame damages less, but in VP9 it also turns off
+    /// probability adaptation between frames, which cost about a fifth more bits for the same
+    /// picture on the test clips (#342).
+    #[arg(long, env = "SovEmu__Streaming__Video__ErrorResilient", default_value_t = false,
+          action = clap::ArgAction::Set)]
+    pub video_error_resilient: bool,
+
+    /// Send the systems sent with the 2× pre-scale (the 2D ones, by default) in 4:4:4 (VP9
+    /// profile 1) to a client that takes it, unscaled: every pixel's colour in a quarter the
+    /// pixels. On the 2D test clips it beat doubled VP8 at every bitrate, about a quarter less
+    /// colour error in as many bits, and on a Fire TV Stick it decoded in half the time (#342).
+    /// The Android app takes it (it decodes VP9 itself); a client that does not is sent 4:2:0,
+    /// doubled. A 3D system's frames reach the encoder in 4:2:0, so they never go in 4:4:4.
+    #[arg(long, env = "SovEmu__Streaming__Video__Chroma444", default_value_t = true,
+          action = clap::ArgAction::Set)]
+    pub video_chroma_444: bool,
+
+    /// Threads a frame is encoded on, 1 to 8. On a 2D game one is enough: more only wait on each
+    /// other at console sizes (`docs/research/encode-threads-2026-11.md`, measured with VP8). A
+    /// 3D game's busy picture needs more. Unset, each system has SovEmu's choice (`System::default_video_threads`: 1 for the
     /// 2D systems, 4 for the 3D ones); per system, `SovEmu__Systems__<id>__VideoThreads` wins over
     /// both.
     #[arg(long, env = "SovEmu__Streaming__Video__Threads",
@@ -739,13 +708,6 @@ pub enum LibraryMode {
     Mirror,
 }
 
-/// Settings SovEmu no longer has, with why: one still set is logged at startup, not refused,
-/// since nothing reads it.
-const REMOVED_SETTINGS: &[(&str, &str)] = &[(
-    "SovEmu__Streaming__Video__Encoder",
-    "it chose the H.264 encoder, and H.264 was removed (sovereign-media/SovEmu#336)",
-)];
-
 /// Settings that hold secrets: redacted in the startup log and on the Configuration page. They
 /// come as any other setting, from Docker or Kubernetes secrets put in the environment.
 const SECRETS: &[&str] = &[
@@ -757,14 +719,19 @@ const SECRETS: &[&str] = &[
 ];
 
 impl Config {
-    /// VP9's settings, as the workers take them.
-    pub(crate) fn vp9(&self) -> encoders::Vp9Settings {
-        encoders::Vp9Settings {
-            cpu_used: self.video_vp9_cpu_used,
-            screen_content: self.video_vp9_screen_content,
-            error_resilient: self.video_vp9_error_resilient,
-            chroma_444: self.video_vp9_chroma_444,
+    /// The VP9 encoder's settings every session shares, as the workers take them.
+    pub(crate) fn video(&self) -> encoders::VideoSettings {
+        encoders::VideoSettings {
+            cpu_used: self.video_cpu_used,
+            min_quantizer: self.video_min_quantizer,
+            error_resilient: self.video_error_resilient,
+            chroma_444: self.video_chroma_444,
         }
+    }
+
+    /// Whether VP9 is tuned for screen content for `system`: the setting, else the system's.
+    pub(crate) fn screen_content_for(&self, system: &sovemu_library::systems::System) -> bool {
+        self.video_screen_content.unwrap_or_else(|| system.default_screen_content())
     }
 
     /// Parses the command line and the environment, keeping where each value came from.
@@ -1285,16 +1252,15 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let worker_bin = config.worker.clone().unwrap_or_else(default_worker);
     let gpu = gpu::detect(&worker_bin, &config.gpu, &workers::worker_env()).await;
     tracing::info!(summary = %gpu.summary(), "GPU probe");
-    // Every video encoder, run and timed before the server listens: no game starts without it.
-    // Timed at what a 2D game is encoded with (its sizes are the test's), unless a setting
-    // names the threads for every system.
-    let vp8 = encoders::Vp8Settings {
-        cpu_used: config.video_cpu_used,
-        min_quantizer: config.video_min_quantizer,
+    // The encoder, run and timed before the server listens: no game starts without it. Timed
+    // as a 2D game is encoded (its sizes are the test's), unless a setting names the threads or
+    // the tuning for every system.
+    let test_settings = encoders::TestSettings {
+        video: config.video(),
         threads: config.video_threads.unwrap_or(1),
-        vp9: config.vp9(),
+        screen_content: config.video_screen_content.unwrap_or(true),
     };
-    let encoders = encoders::test(&worker_bin, vp8, &workers::worker_env()).await;
+    let encoders = encoders::test(&worker_bin, test_settings, &workers::worker_env()).await;
     tracing::info!(
         took_ms = encoders.took_ms,
         working = encoders.encoders.iter().filter(|e| e.works).count(),
@@ -1330,11 +1296,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_min_kbps: config.video_min_kbps,
         video_max_kbps: config.video_max_kbps,
         audio_kbps: config.audio_kbps,
-        video_codec: config.video_codec.clone(),
-        video_screen_content: config.video_screen_content,
-        video_cpu_used: config.video_cpu_used,
-        video_min_quantizer: config.video_min_quantizer,
-        video_vp9: config.vp9(),
+        video: config.video(),
         replay_frames: config.debug_replay_frames.clone(),
         start_timeout: std::time::Duration::from_secs(config.worker_start_timeout),
         stop_timeout: std::time::Duration::from_secs(config.worker_stop_timeout),
@@ -1638,11 +1600,6 @@ fn main() -> Result<()> {
 async fn run(mut config: Config) -> Result<()> {
     config.clear_empty_secrets();
     let vars: Vec<(String, String)> = std::env::vars().collect();
-    for (name, why) in REMOVED_SETTINGS {
-        if vars.iter().any(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            tracing::warn!(setting = name, "a removed setting is set, and ignored: {why}");
-        }
-    }
     config.given.keep_environment(&vars);
     config.users = structured::users(&vars)?;
     config.systems = structured::systems(&vars)?;
@@ -1924,7 +1881,7 @@ mod tests {
     }
 
     #[test]
-    fn vp8_threads_are_the_system_s_then_the_streaming_setting_then_sovemu_s_choice() {
+    fn threads_are_the_system_s_then_the_streaming_setting_then_sovemu_s_choice() {
         use sovemu_library::systems::by_id;
         let (snes, ps2) = (by_id("snes").unwrap(), by_id("ps2").unwrap());
         let mut config = Config::parse_from(["sovemu-server"]);
@@ -1950,20 +1907,27 @@ mod tests {
     }
 
     #[test]
-    fn the_vp8_speed_is_a_fixed_2_unless_set() {
-        assert_eq!(Config::parse_from(["sovemu-server"]).video_cpu_used, -2);
+    fn the_vp9_settings_default_to_the_bench_s_best() {
+        let config = Config::parse_from(["sovemu-server"]);
+        assert_eq!(config.video_cpu_used, 6);
+        assert_eq!((config.video_error_resilient, config.video_chroma_444), (false, true));
+        assert_eq!(config.video_screen_content, None, "each system's own");
         let speed = |given: &str| {
             Config::try_parse_from(["sovemu-server", "--video-cpu-used", given])
                 .map(|c| c.video_cpu_used)
         };
-        assert_eq!(speed("-16").unwrap(), -16, "a negative value is a speed, not a flag");
-        assert_eq!(speed("8").unwrap(), 8, "the old adaptive speed is still available");
-        assert!(speed("17").is_err());
-        assert!(speed("-17").is_err());
+        assert_eq!(speed("-9").unwrap(), -9, "a negative value is a speed, not a flag");
+        assert!(speed("10").is_err());
+        // Screen-content tuning: the system's (on for 2D, off for 3D) unless set for all.
+        let by_id = |id| sovemu_library::systems::by_id(id).unwrap();
+        let (snes, ps2) = (by_id("snes"), by_id("ps2"));
+        assert_eq!([snes, ps2].map(|s| config.screen_content_for(s)), [true, false]);
+        let set = Config::parse_from(["sovemu-server", "--video-screen-content", "false"]);
+        assert_eq!([snes, ps2].map(|s| set.screen_content_for(s)), [false, false]);
     }
 
     #[test]
-    fn the_vp8_min_quantizer_is_2_unless_set() {
+    fn the_min_quantizer_is_2_unless_set() {
         assert_eq!(Config::parse_from(["sovemu-server"]).video_min_quantizer, 2);
         let q = |given: &str| {
             Config::try_parse_from(["sovemu-server", "--video-min-quantizer", given])

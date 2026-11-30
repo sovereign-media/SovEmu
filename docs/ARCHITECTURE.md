@@ -15,7 +15,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 | Multiplayer | Single-player first. The data model allows multiple players and spectators later. |
 | Mobile clients | Native Kotlin (Android) and Swift (iOS), both using libwebrtc |
 | Auth | Local accounts (argon2) with a role (`viewer` or `admin`). Sign-in is `SovEmu.Identity`: an OAuth 2.1 authorization server from the `oauth-as` crate, stored in SQLite, with OpenID Connect over it. The web client signs in with the code flow and PKCE; the apps with the device grant, or a password fallback; the API takes bearer access tokens |
-| Video | VP8 (libvpx realtime, on the CPU's threads), encoded at the console's native resolution; VP9 through the same libvpx encoder when `SovEmu__Streaming__Video__Codec=vp9` names it, or `auto` weighs it (`SovEmu__Streaming__Video__Vp9__Auto`, #342). The codec is still chosen for each client as it connects (`SovEmu__Streaming__Video__Codec=auto`, `codec.rs`), the cheapest to encode here and decode there, so a codec added later is priced against VP8. H.264 (libavcodec over VA-API, NVENC or x264) was removed in #336: x264 held frames back, the GPU encoders did no better in play, and a TV's hardware H.264 decoder can be far slower than its software VP8 one (23 ms against 3.6 ms a frame at 640×448 on an Amlogic TV) |
+| Video | VP9 (libvpx real time, on the CPU), the only codec (#348): encoded at the console's native resolution, the 2D systems in 4:4:4 (profile 1, unscaled) to a client that takes it and in 4:2:0 doubled to one that does not, the 3D systems in 4:2:0 with camera tuning. On SovEmu's clips it needs about half VP8's bits for a 3D picture, and its 4:4:4 beats doubled VP8 on 2D (#342). The Android app decodes it itself, on four threads (WebRTC's own decoder used one). VP8 and H.264 (#336) were removed; the per-client codec choice (`codec.rs`) stays for the codecs to come |
 | Audio | Opus at 48 kHz, resampled from the core's own rate with `rubato`, sent as redundant audio (RED, RFC 2198) to clients that offer it, so a lost packet is rebuilt without a retransmission |
 | Input | Unreliable, unordered WebRTC DataChannel; each packet carries a sequence number and the full button state |
 | Designed for, not in v1 | Rewind/fast-forward, cheats, RetroAchievements (rcheevos), per-game controller remapping |
@@ -35,7 +35,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
                 ▼
  ┌──────── sovemu-worker (1 per session) ────────┐
  │ libretro core (dlopen via libloading)         │
- │ frame loop → pixel convert → VP8 ─────────────┼──► WebRTC video track
+ │ frame loop → pixel convert → VP9 ─────────────┼──► WebRTC video track
  │            → resample → Opus ─────────────────┼──► WebRTC audio track
  │ input_state ◄── DataChannel (unreliable) ◄────┼─── gamepad / touch input
  │ SRAM / savestates ──► disk                    │
@@ -69,7 +69,7 @@ SovEmu/
     SovEmu.RetroHost/        safe frontend: load core, environment, run loop         [Phase 0]
     SovEmu.TestCore/         deterministic cdylib core for tests                     [Phase 0]
     SovEmu.Worker/           per-session binary (headless now, WebRTC later)         [Phase 0]
-    SovEmu.Media/            pixels→I420, VP8 (libvpx), Opus, resampling             [Phase 1]
+    SovEmu.Media/            pixels→I420/I444, VP9 (libvpx), Opus, resampling        [Phase 1]
     SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
   SovEmu.Web/                submodule: Vite + React + TanStack Router (Radix UI), static; the image
@@ -251,15 +251,15 @@ mode or not, and the decoder's name; and its display), as Sovereign's clients do
 message asking the player to update the app, keeps a good one against the sign-in's device
 (`sign_in_capabilities`, shown on `signIns`), and logs it with the session. Choosing each
 session's codec from it is `codec.rs` (below); a client that sends no document is still served,
-with VP8. The web client asks the browser's Media Capabilities about a WebRTC stream of
+with VP9. The web client asks the browser's Media Capabilities about a WebRTC stream of
 each codec (`src/lib/capabilities.ts`): `powerEfficient` is its word for hardware, and since a
 browser names no decoder and has no low-latency switch, every row says low latency.
 
 **The startup encoder test.** Before it listens, the server runs `sovemu-worker encoders` once
 (`SovEmu.Sessions/src/encoders.rs`), as it runs `sovemu-worker gpu` for rendering: an encoder's
-presence is not proof that it works. The worker runs each encoder a session could use (libvpx
-VP8 and VP9, both libvpx's, since H.264 was removed in #336) exactly as a session would, threads included (VP8's
-speed and threads are the server's settings), on a moving picture like a game's at that size: a
+presence is not proof that it works. The worker runs each encoder a session could use (libvpx's
+VP9, the only one since #348) exactly as a session would, threads included (VP9's speed, threads
+and tuning are the server's settings), on a moving picture like a game's at that size: a
 2D game's flat tiles and sprites at 256×224 and at 640×448 (a 320×224 picture doubled, as the 2D
 systems are sent), a 3D scene at 1280×720. It reports whether each worked and the time a frame
 took (colour conversion and the encode). The encoders run one after
@@ -268,7 +268,7 @@ encoder still running when its share is up works at the sizes it finished and is
 one it was on (`too_slow_at`); one that finished none does not work. No game can start before
 it has finished. The result is logged (`encoder test`) and shown on the admin's Streaming page.
 
-**Choosing a client's codec** (`SovEmu.Server/src/codec.rs`, `SovEmu__Streaming__Video__Codec=auto`). When a
+**Choosing a client's codec** (`SovEmu.Server/src/codec.rs`). When a
 client offers, each codec the server has a working encoder for and the client lists a decoder
 for is priced in milliseconds a frame: the encoder test's time at the tested size nearest the
 game's picture (never an encoder for a game nearer the size it was too slow at), plus the decode
@@ -277,7 +277,9 @@ session with the codec (`device_decode_times`: `SovEmu.Sessions` averages the cl
 once-a-second stats and tells the server every 20), and until there is one, a judgement from
 what the device declares (4 ms for a hardware decoder with a low-latency mode, a frame more
 without one, 6 ms at 640×448 in software). The cheapest wins; prices within a millisecond are a
-tie, which goes to the codec encoded on the GPU, then to one decoded in hardware, then to VP8.
+tie, which goes to the codec encoded on the GPU, then to one decoded in hardware, then to the
+first the server lists. With VP9 the only codec, the choice comes down to whether the client
+offers it.
 The server sends its choice to the worker with the offer (`Request::Offer`'s `codec`), which
 answers with that codec alone. The prices are logged (`video codec chosen`) and kept on the
 session (`codecChoice`). A measurement changes the codec at the device's next start, never in

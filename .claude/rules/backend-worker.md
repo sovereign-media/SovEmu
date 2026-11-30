@@ -54,13 +54,13 @@ run on the saver's thread, never the stream's: copy what the core hands over, th
 
 `Media` knows nothing about libretro: packed pixels (RGBA, XRGB8888, RGB565, 0RGB1555, its own
 `PixelLayout`) → I420/NV12 straight from the core's format, SSE2 or AVX2 picked at run time and
-matching its scalar reference (kept in its tests) byte for byte, VP8 (libvpx) and Opus (libopus), both tuned for real
-time, plus `AudioEncoder` (any core rate to 48 kHz, 10 ms packets). Latency comes before quality.
-VP8 and VP9 share one libvpx encoder (`VpxEncoder::new` or `::vp9`), each with its own
-controls; VP9 has its own settings (`SovEmu__Streaming__Video__Vp9__*`, #342) and `auto` weighs it
-only when `Vp9__Auto` is on. H.264 (libavcodec, x264, VA-API, NVENC) was removed in #336, being
-too slow for play: a new codec joins the worker's `VideoCodec` and `Encoder`, the encoder test's
-`Candidate` and the server's `codec.rs` (`ENCODED`, `session_encoder`).
+matching its scalar reference (kept in its tests) byte for byte (I444 too, for VP9 profile 1),
+VP9 (libvpx) and Opus (libopus), both tuned for real time, plus `AudioEncoder` (any core rate to
+48 kHz, 10 ms packets). Latency comes before quality. VP9 is the stream's only codec (#348):
+`VpxEncoder::vp9`, with `SovEmu__Streaming__Video__*` its settings; `VpxEncoder::vp8` stays for the
+quality bench alone. The 2D systems go in 4:4:4 (unscaled) to a client that takes it. H.264 was
+removed in #336 and VP8 in #348: a new codec joins the worker's `VideoCodec` and `Encoder`, the
+encoder test's `Candidate` and the server's `codec.rs` (`ENCODED`, `session_encoder`).
 
 ## The worker
 

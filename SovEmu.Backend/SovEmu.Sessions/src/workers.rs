@@ -62,17 +62,8 @@ pub struct WorkerConfig {
     pub video_min_kbps: u32,
     pub video_max_kbps: u32,
     pub audio_kbps: u32,
-    /// `--video-codec` for workers (`SovEmu__Streaming__Video__Codec`).
-    pub video_codec: String,
-    /// `--video-screen-content` (`SovEmu__Streaming__Video__ScreenContent`): 0 to 2.
-    pub video_screen_content: u8,
-    /// `--video-cpu-used` (`SovEmu__Streaming__Video__CpuUsed`): VP8's speed, -16 to 16.
-    pub video_cpu_used: i32,
-    /// `--video-min-quantizer` (`SovEmu__Streaming__Video__MinQuantizer`): VP8's lowest
-    /// quantizer, 0 to 63.
-    pub video_min_quantizer: u32,
-    /// VP9's own settings, as `--video-vp9-*` (`SovEmu__Streaming__Video__Vp9__*`).
-    pub video_vp9: crate::encoders::Vp9Settings,
+    /// The VP9 encoder's settings every session shares, as `--video-*`.
+    pub video: crate::encoders::VideoSettings,
     /// Testing only: `--replay-frames` (`SovEmu__Streaming__Debug__ReplayFrames`).
     pub replay_frames: Option<PathBuf>,
     /// How long a worker may take to load its core and game. Generous by default: a disc image
@@ -214,9 +205,12 @@ pub struct Launch {
     /// Times the picture is scaled up before it is encoded, 1 or 2 (`--video-prescale`: the
     /// system's `SovEmu__Systems__<id>__Prescale`, as the server resolved it).
     pub prescale: u32,
-    /// Threads a VP8 frame is encoded on, 1 to 8 (`--video-threads`: the system's
+    /// Threads a frame is encoded on, 1 to 8 (`--video-threads`: the system's
     /// `SovEmu__Systems__<id>__VideoThreads`, as the server resolved it).
     pub video_threads: u32,
+    /// VP9 tuned for screen content rather than camera pictures (`--video-screen-content`:
+    /// `SovEmu__Streaming__Video__ScreenContent`, or the system's default, on for 2D).
+    pub screen_content: bool,
     /// What its worker may use (the system's `SovEmu__Systems__<id>__Limits__*`, as the server
     /// resolved them).
     pub limits: Limits,
@@ -867,16 +861,11 @@ impl Workers {
             .arg(self.config.video_max_kbps.to_string())
             .arg("--audio-kbps")
             .arg(self.config.audio_kbps.to_string())
-            .arg("--video-codec")
-            .arg(&self.config.video_codec)
             .arg("--video-prescale")
             .arg(launch.prescale.to_string())
-            .arg("--video-screen-content")
-            .arg(self.config.video_screen_content.to_string())
-            .arg(format!("--video-cpu-used={}", self.config.video_cpu_used))
-            .arg(format!("--video-min-quantizer={}", self.config.video_min_quantizer))
-            .args(self.config.video_vp9.args())
+            .args(self.config.video.args())
             .arg(format!("--video-threads={}", launch.video_threads))
+            .arg(format!("--video-screen-content={}", launch.screen_content))
             .arg("--core")
             .arg(&launch.core)
             .arg("--rom")
@@ -1354,13 +1343,9 @@ done
             video_min_kbps: 300,
             video_max_kbps: 2000,
             audio_kbps: 64,
-            video_codec: "auto".into(),
-            video_screen_content: 0,
-            video_cpu_used: -2,
-            video_min_quantizer: 2,
-            video_vp9: crate::encoders::Vp9Settings {
+            video: crate::encoders::VideoSettings {
                 cpu_used: 7,
-                screen_content: true,
+                min_quantizer: 2,
                 error_resilient: false,
                 chroma_444: true,
             },
@@ -1404,6 +1389,7 @@ done
             run_ahead: 0,
             prescale: 1,
             video_threads: 1,
+            screen_content: false,
             limits: Limits::default(),
             after_exit: None,
             start_id: None,
@@ -1562,19 +1548,23 @@ sleep 0.3
     }
 
     #[tokio::test]
-    async fn the_vp8_speed_reaches_the_worker_as_one_argument() {
+    async fn the_vp9_settings_reach_the_worker_each_as_one_argument() {
         // Joined with `=`: as two words, a negative speed would read as a flag of its own.
         let dir = dir("cpu-used");
         let workers = workers(&dir, "exit 0", Duration::from_secs(5));
         workers.start(launch(&dir, 1, 1)).await.unwrap();
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
-        assert!(args.contains("--video-cpu-used=-2"), "{args}");
-        assert!(args.contains("--video-min-quantizer=2"), "{args}");
-        assert!(args.contains("--video-vp9-cpu-used=7"), "{args}");
-        assert!(args.contains("--video-vp9-screen-content=true"), "{args}");
-        assert!(args.contains("--video-vp9-error-resilient=false"), "{args}");
-        assert!(args.contains("--video-vp9-chroma-444=true"), "{args}");
-        assert!(args.contains("--video-threads=1"), "{args}");
+        for expected in [
+            "--video-cpu-used=7",
+            "--video-min-quantizer=2",
+            "--video-error-resilient=false",
+            "--video-chroma-444=true",
+            "--video-threads=1",
+            "--video-screen-content=false",
+        ] {
+            assert!(args.contains(expected), "{expected} in {args}");
+        }
+        assert!(!args.contains("--video-codec") && !args.contains("--video-vp9"), "{args}");
         workers.stop_all().await;
         settle(&workers, 2).await;
     }

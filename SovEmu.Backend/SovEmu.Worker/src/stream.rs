@@ -157,19 +157,20 @@ pub(crate) struct SessionConfig {
     pub input_lapse_ms: u32,
     /// The GPU for OpenGL cores; `None` refuses them.
     pub gpu: Option<sovemu_retro_host::GpuChoice>,
-    pub video_codec: CodecSetting,
     /// Pictures are scaled up this many times (1 or 2) before they are encoded.
     pub video_prescale: u32,
-    /// VP8's screen-content mode (0, 1 or 2).
-    pub video_screen_content: u8,
-    /// VP8's speed (`cpu_used`, -16 to 16).
+    /// VP9's speed (`cpu_used`, -9 to 9; 5 to 9 in real time).
     pub video_cpu_used: i32,
-    /// VP8's lowest quantizer (0 to 63).
+    /// The lowest quantizer (0 to 63).
     pub video_min_quantizer: u32,
-    /// Threads a VP8 or VP9 frame is encoded on (1 to 8).
+    /// Threads a frame is encoded on (1 to 8).
     pub video_threads: u32,
-    /// VP9's own settings.
-    pub video_vp9: crate::video::Vp9Settings,
+    /// VP9 tuned for screen content rather than camera pictures.
+    pub video_screen_content: bool,
+    /// libvpx's error-resilient mode.
+    pub video_error_resilient: bool,
+    /// Offer 4:4:4 (profile 1), sent unscaled to a client that takes it, when pre-scaled.
+    pub video_chroma_444: bool,
     /// Testing only: frames shown instead of the game's picture (`replay.rs`).
     pub replay_frames: Option<std::path::PathBuf>,
 }
@@ -347,19 +348,16 @@ impl Session {
         Ok(Self {
             _system_dir: system_dir,
             video: Video::new(VideoSettings {
-                codec: config.video_codec,
                 bitrate_kbps: limits.start_kbps,
                 fps: av.fps.round() as u32,
                 keyframe_interval: config.keyframe_interval.max(1),
                 prescale: config.video_prescale.clamp(1, 2),
-                screen_content: config.video_screen_content.min(2),
-                cpu_used: config.video_cpu_used.clamp(-16, 16),
+                cpu_used: config.video_cpu_used.clamp(-9, 9),
                 min_quantizer: config.video_min_quantizer.min(63),
                 threads: config.video_threads.clamp(1, 8),
-                vp9: crate::video::Vp9Settings {
-                    cpu_used: config.video_vp9.cpu_used.clamp(-9, 9),
-                    ..config.video_vp9
-                },
+                screen_content: config.video_screen_content,
+                error_resilient: config.video_error_resilient,
+                chroma_444: config.video_chroma_444,
             }),
             audio: AudioEncoder::new(av.sample_rate, config.audio_kbps * 1000)?,
             fps: av.fps,
@@ -558,7 +556,6 @@ fn accept_offer(
     public: &[SocketAddr],
     video: Limits,
     starting_estimate_kbps: u64,
-    codecs: CodecSetting,
     vp9_444: bool,
 ) -> Result<(Peer, SessionDescription)> {
     let offer = SdpOffer::from_sdp_string(&offer.sdp).map_err(|e| anyhow!("bad offer: {e}"))?;
@@ -574,9 +571,9 @@ fn accept_offer(
         // if the client offers none: str0m takes the client's.
         .set_extension(PLAYOUT_DELAY_EXT_ID, Extension::PlayoutDelay)
         .clear_codecs()
-        .enable_vp8(codecs.allows(VideoCodec::Vp8))
-        // VP9 profile 0, packetised non-flexibly (str0m's default), which every browser plays.
-        .enable_vp9(codecs.allows(VideoCodec::Vp9))
+        // VP9 alone (#348): profile 0, packetised non-flexibly (str0m's default), which every
+        // browser plays. str0m's enable_vp9 also offers profile 2 (10-bit), never chosen below.
+        .enable_vp9(true)
         // Redundant audio (RED, RFC 2198) where the client offers it: each packet also carries
         // the one before, so a single lost packet is rebuilt on arrival instead of clicking.
         // Opus's own in-band FEC cannot do this: it lives in SILK, and the encoder runs CELT only
@@ -588,7 +585,7 @@ fn accept_offer(
         .enable_bwe(Some(Bitrate::kbps(starting_estimate_kbps)))
         // Loss and round trip from the client's receiver reports, for the connection check.
         .set_stats_interval(Some(PEER_STATS));
-    if vp9_444 && codecs.allows(VideoCodec::Vp9) {
+    if vp9_444 {
         // VP9 profile 1, 4:4:4 (#342): a client that takes it gets every pixel's colour with no
         // pre-scale. Its own payload types; str0m answers with the client's.
         config.codec_config().add_config(
@@ -705,14 +702,14 @@ pub(crate) fn run(
         loop {
             match commands.try_recv() {
                 Ok(Command::Offer { offer, codec, reply }) => {
-                    // The server's choice for this client, when it made one, over the setting.
+                    // The server's choice for this client, when it made one.
                     let codecs = match codec.as_deref().map(str::parse::<CodecSetting>) {
                         Some(Ok(chosen)) => chosen,
                         Some(Err(e)) => {
                             tracing::warn!(error = %e, "the server chose a codec this worker does not know");
-                            session.video.codec_setting()
+                            CodecSetting::Auto
                         }
-                        None => session.video.codec_setting(),
+                        None => CodecSetting::Auto,
                     };
                     let public = reflexive.addresses(&udp);
                     let result = accept_offer(
@@ -721,7 +718,6 @@ pub(crate) fn run(
                         &public,
                         session.adaptation.limits(),
                         session.adaptation.starting_estimate_kbps(),
-                        codecs,
                         session.video.offers_444(),
                     );
                     let answer = match result {
@@ -935,15 +931,13 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                     return Ok(None);
                 }
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => {
-                    let vp8 = payload_type(&mut p.rtc, m.mid, Codec::Vp8);
                     // VP9 by profile: 0 (4:2:0, 8-bit) or 1 (4:4:4); never 2 (10-bit), which
                     // str0m also offers and the encoder does not make.
                     let vp9 = vp9_payload_type(&mut p.rtc, m.mid, 0);
                     let vp9_444 = vp9_payload_type(&mut p.rtc, m.mid, 1);
-                    match session.video.negotiate(vp8.is_some(), vp9.is_some(), vp9_444.is_some()) {
+                    match session.video.negotiate(vp9.is_some(), vp9_444.is_some()) {
                         Some(codec) => {
                             let pt = match codec {
-                                VideoCodec::Vp8 => vp8,
                                 VideoCodec::Vp9 if session.video.full_chroma() => vp9_444,
                                 VideoCodec::Vp9 => vp9.or(vp9_444),
                             };
@@ -957,10 +951,7 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                             );
                         }
                         None => tracing::warn!(
-                            vp8 = vp8.is_some(),
-                            vp9 = vp9.is_some(),
-                            vp9_444 = vp9_444.is_some(),
-                            "client offered video without a codec in common"
+                            "client offered no VP9: no picture (VP9 is the only codec, #348)"
                         ),
                     }
                 }

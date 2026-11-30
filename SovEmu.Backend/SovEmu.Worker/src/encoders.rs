@@ -7,7 +7,7 @@
 //! real; unlike it, each is also timed.
 //!
 //! Every encoder runs exactly as a session would run it (the same settings, the same threads:
-//! VP8's speed and threads are the server's, `--video-cpu-used` and `--video-threads`),
+//! VP9's speed, threads and tuning are the server's, `--video-*`),
 //! on a moving picture like a game's at that size (see [`SIZES`]), and the time measured is the
 //! whole step a session pays: colour conversion and the encode. They run one after another, never side by side, so one encoder's threads do not slow
 //! another's timing. The whole test fits a budget (`--budget-ms`, 10 seconds): each encoder has
@@ -15,8 +15,8 @@
 //! reported too slow at the one it was on (`too_slow_at`), which the server will not send it at;
 //! one that finished no size does not work.
 //!
-//! The encoders are libvpx's VP8 and VP9 (#342), each with the session's settings for it. H.264
-//! was removed (sovereign-media/SovEmu#336).
+//! The encoder is libvpx's VP9 (#348), with the session's settings; VP8 and H.264 (#336) were
+//! removed. The report keeps its shape, a row per encoder, for the codecs to come.
 
 use std::io::Write;
 use std::sync::mpsc;
@@ -24,13 +24,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Serialize;
-use sovemu_media::{Vp8Config, VpxEncoder};
+use sovemu_media::{VpxConfig, VpxEncoder};
 
 /// The sizes timed, and the picture at each: a 2D console's at 1× and at 2× (a Mega Drive's
 /// 320×224 doubled, as the 2D systems are sent by default), and 720p for a 3D system scaled up.
 /// A 2D game's picture, flat colour that scrolls, costs an encoder a fraction of a 3D scene's:
-/// timed on a 3D scene, VP8 on one thread took 30 ms a frame at 640×448 where a Mega Drive
-/// game's scroll takes 6.5.
+/// timed on a 3D scene, VP8 (then the codec) on one thread took 30 ms a frame at 640×448 where
+/// a Mega Drive game's scroll took 6.5.
 const SIZES: [(u32, u32, Scene); 3] =
     [(256, 224, Scene::Console(1)), (640, 448, Scene::Console(2)), (1280, 720, Scene::ThreeD)];
 
@@ -70,7 +70,7 @@ struct Timing {
 /// One encoder's result.
 #[derive(Debug, Serialize)]
 struct Encoder {
-    /// `vp8` or `vp9`.
+    /// `vp9`.
     codec: &'static str,
     /// `libvpx`.
     encoder: &'static str,
@@ -100,19 +100,17 @@ struct Report {
 /// An encoder to test.
 #[derive(Debug, Clone, Copy)]
 enum Candidate {
-    Vp8,
     Vp9,
 }
 
 impl Candidate {
     /// Every encoder a session could use on this platform, in the order they are tested.
     fn all() -> Vec<Self> {
-        vec![Self::Vp8, Self::Vp9]
+        vec![Self::Vp9]
     }
 
-    fn describe(self, config: &Vp8Config) -> Encoder {
+    fn describe(self, config: &VpxConfig) -> Encoder {
         let (codec, encoder, hardware, threads) = match self {
-            Self::Vp8 => ("vp8", "libvpx", false, Some(config.threads)),
             Self::Vp9 => ("vp9", "libvpx", false, Some(config.threads)),
         };
         Encoder {
@@ -202,14 +200,13 @@ enum Progress {
 /// `Ok(Some(size))`: it ran out of time at `size`, having finished the sizes before it.
 fn test(
     candidate: Candidate,
-    config: Vp8Config,
+    config: VpxConfig,
     pictures: &[Vec<Vec<u8>>],
     deadline: Instant,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Option<(u32, u32)>, String> {
     let mut encoder = match candidate {
-        Candidate::Vp8 => VpxEncoder::new(Vp8Config { bitrate_kbps: KBPS, ..config }),
-        Candidate::Vp9 => VpxEncoder::vp9(Vp8Config { bitrate_kbps: KBPS, ..config }),
+        Candidate::Vp9 => VpxEncoder::vp9(VpxConfig { bitrate_kbps: KBPS, ..config }),
     };
     for (i, (&(width, height, _), frames)) in SIZES.iter().zip(pictures).enumerate() {
         let mut times = Vec::with_capacity(TIMED);
@@ -247,9 +244,8 @@ fn round(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-/// Runs the test and prints its report. `vp8` and `vp9` are how sessions encode each (their
-/// bitrate aside).
-pub(crate) fn run(budget_ms: u64, vp8: Vp8Config, vp9: Vp8Config) -> Result<()> {
+/// Runs the test and prints its report. `vp9` is how sessions encode (its bitrate aside).
+pub(crate) fn run(budget_ms: u64, vp9: VpxConfig) -> Result<()> {
     // Drivers may print to stdout; the JSON report must be the only thing on it.
     let mut out = sovemu_retro_host::take_stdout()?;
     let started = Instant::now();
@@ -265,7 +261,6 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config, vp9: Vp8Config) -> Result<()> 
     let mut encoders = Vec::with_capacity(candidates.len());
     for (i, candidate) in candidates.iter().copied().enumerate() {
         let config = match candidate {
-            Candidate::Vp8 => vp8,
             Candidate::Vp9 => vp9,
         };
         let mut result = candidate.describe(&config);

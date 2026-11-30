@@ -405,6 +405,7 @@ async fn launch(
             run_ahead: crate::settings::run_ahead_for_launch(&state, system).await?,
             prescale: state.config.prescale_for(system),
             video_threads: state.config.video_threads_for(system),
+            screen_content: state.config.screen_content_for(system),
             limits: state.config.limits_for(system),
             after_exit,
             start_id,
@@ -597,8 +598,6 @@ pub(crate) async fn offer(
     };
     let info = session.info();
     let choice = crate::codec::choose(&crate::codec::Inputs {
-        setting: &state.config.video_codec,
-        vp9_auto: state.config.video_vp9_auto,
         test: &state.encoders,
         capabilities: capabilities.as_ref(),
         sdp: &sdp,

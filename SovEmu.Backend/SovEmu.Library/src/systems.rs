@@ -95,6 +95,14 @@ impl System {
     pub fn default_video_threads(&self) -> u32 {
         if self.needs_gpu { 4 } else { 1 }
     }
+
+    /// Whether VP9 is tuned for screen content (flat colour, sharp edges) when
+    /// `SovEmu__Streaming__Video__ScreenContent` does not say: for a 2D system's pixel art, where
+    /// it brought VP9 level with VP8 on the test clips; not for a 3D one's scenes, where camera
+    /// tuning sent the closer picture (sovereign-media/SovEmu#342).
+    pub fn default_screen_content(&self) -> bool {
+        !self.needs_gpu
+    }
 }
 
 /// What a session's worker may use when neither the environment nor an admin says

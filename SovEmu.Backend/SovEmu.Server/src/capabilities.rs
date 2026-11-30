@@ -38,7 +38,7 @@ pub(crate) enum VideoCodec {
 }
 
 impl VideoCodec {
-    /// Its name in logs and settings (`vp8`, `h264`).
+    /// Its name in logs and settings (`vp9`, `h264`).
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "vp8",

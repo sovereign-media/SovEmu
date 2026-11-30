@@ -3295,13 +3295,12 @@ async fn admins_see_the_streaming_settings_and_test_a_connection() {
     // Within the budget, give or take a thread waking a little late.
     assert!(test["tookMs"].as_i64().unwrap() <= 10_250 && test["testedAt"].as_f64().is_some());
     let encoders = test["encoders"].as_array().unwrap();
-    let vp8 = encoders.iter().find(|e| e["encoder"] == "libvpx").expect("libvpx is always tried");
+    let vp9 = encoders.iter().find(|e| e["encoder"] == "libvpx").expect("libvpx is always tried");
     assert_eq!(
-        (&vp8["codec"], &vp8["hardware"], &vp8["threads"]),
-        (&json!("vp8"), &json!(false), &json!(1))
+        (&vp9["codec"], &vp9["hardware"], &vp9["threads"]),
+        (&json!("vp9"), &json!(false), &json!(1))
     );
-    let codecs: Vec<_> = encoders.iter().map(|e| e["codec"].as_str().unwrap()).collect();
-    assert_eq!(codecs, ["vp8", "vp9"], "both libvpx's: {test}");
+    assert_eq!(encoders.len(), 1, "VP9 alone: VP8 and H.264 were removed: {test}");
     for e in encoders {
         // An error is why it does not work, or why a working one stopped short of a size.
         if e["works"] == true {

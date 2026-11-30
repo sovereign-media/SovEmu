@@ -256,7 +256,9 @@ held 59.93 fps over 300 frames with no resyncs.
       and #238 for what Sovereign's apps expect of sign-in
 - [x] H.264 (libavcodec over VA-API, NVENC or x264), then removed in #336: x264 held frames back,
       the GPU encoders did no better in play, and a TV's hardware H.264 decoder measured six times
-      slower than its VP8 one. VP8 is the only codec; the per-client choice stays, for the next
+      slower than its VP8 one. The per-client choice stays, for the next
+- [x] VP9 the only codec (#348, after #342's measurements): about half VP8's bits on 3D, 4:4:4
+      unscaled for 2D (the Android app decodes it itself, on four threads), VP8 removed
 - [x] How each stream is made, shown to players and admins: the worker's pipeline (renderer,
       codec, encoder and its fallbacks with why, audio, run-ahead) goes to the client on the input
       channel (`0x82`) for its stats panel, and to the server, whose admin Sessions page lists

@@ -2,7 +2,7 @@
 //!
 //! The client is str0m in this process, doing what the browser test page does: offer a
 //! receive-only video and audio track plus an unordered, no-retransmit `input` DataChannel,
-//! POST the offer, apply the answer, then receive VP8 and Opus over a real UDP socket on
+//! POST the offer, apply the answer, then receive VP9 and Opus over a real UDP socket on
 //! loopback while sending input packets and collecting their acks.
 //!
 //! Set `SOVEMU_E2E_HTTP=host:port` to run the streaming test against an already running
@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use sovemu_media::{OpusDecoder, Vp8Decoder};
+use sovemu_media::{OpusDecoder, VpxDecoder};
 use sovemu_protocol::{
     Hotkeys, INPUT_CHANNEL, InputAck, InputPacket, Link, Pipeline, SdpKind, SessionDescription,
 };
@@ -247,8 +247,8 @@ fn streams_video_and_audio_and_acknowledges_input() {
     assert_eq!(status, 200, "{body}");
     let answer: SessionDescription = serde_json::from_str(&body).unwrap();
     assert_eq!(answer.kind, SdpKind::Answer);
-    assert!(answer.sdp.contains("VP8"), "answer negotiates VP8");
-    assert!(!answer.sdp.contains("H264"), "and not H.264, which is not encoded");
+    assert!(answer.sdp.contains("VP9"), "answer negotiates VP9");
+    assert!(!answer.sdp.contains("VP8"), "and not VP8, which is not encoded");
     assert!(answer.sdp.to_lowercase().contains("opus"), "answer negotiates Opus");
     let red_pt: u8 = answer
         .sdp
@@ -263,7 +263,7 @@ fn streams_video_and_audio_and_acknowledges_input() {
     assert!(answer.sdp.contains(&playout_delay), "answer takes the offered playout delay id");
     rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer.sdp).unwrap()).unwrap();
 
-    let mut vp8 = Vp8Decoder::new().unwrap();
+    let mut vp9 = VpxDecoder::vp9().unwrap();
     let mut opus = OpusDecoder::new().unwrap();
     let (mut video_frames, mut decoded, mut audio_packets, mut audio_samples) = (0, 0, 0, 0);
     // Video packets that ask to be shown at once (playout delay 0/0), so no jitter buffer.
@@ -390,7 +390,7 @@ fn streams_video_and_audio_and_acknowledges_input() {
                         {
                             zero_delay_frames += 1;
                         }
-                        if let Ok(Some(pic)) = vp8.decode(&data.data) {
+                        if let Ok(Some(pic)) = vp9.decode(&data.data) {
                             decoded += 1;
                             picture_size = Some((pic.width, pic.height));
                         }
@@ -471,7 +471,7 @@ fn streams_video_and_audio_and_acknowledges_input() {
     assert!(!link.stopped_by.is_empty() && link.start_kbps > 0, "{link:?}");
     let pipeline = pipeline.expect("the worker said how it makes the stream");
     assert_eq!(pipeline.link.as_ref(), Some(&link), "the pipeline carries the result again");
-    assert_eq!(pipeline.video.codec, "vp8");
+    assert_eq!(pipeline.video.codec, "vp9");
     assert_eq!(pipeline.video.encoder, "libvpx", "{pipeline:?}");
     assert_eq!((pipeline.video.width, pipeline.video.height), (w, h));
     assert_eq!(pipeline.audio.codec, "opus");
@@ -500,36 +500,39 @@ fn streams_video_and_audio_and_acknowledges_input() {
     );
 }
 
+/// VP9 is the only codec (#348): a client that also offers VP8 and H.264 is answered with VP9
+/// alone, and one that offers no VP9 is answered with no video at all.
 #[test]
-fn a_client_that_also_offers_h264_is_answered_with_vp8_alone() {
+fn a_client_is_answered_with_vp9_alone_or_no_video() {
     str0m::crypto::from_feature_flags().install_process_default();
     let mut worker = Worker::start();
-    let mut rtc = RtcConfig::new()
-        .clear_codecs()
-        .enable_h264(true)
-        .enable_vp8(true)
-        .enable_opus(true, false)
-        .build(Instant::now());
-    rtc.add_local_candidate(Candidate::host("127.0.0.1:9".parse().unwrap(), "udp").unwrap());
-    let mut api = rtc.sdp_api();
-    api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
-    let (offer, _) = api.apply().expect("an offer");
-    let request = SessionDescription { kind: SdpKind::Offer, sdp: offer.to_sdp_string() };
-    let (status, body) =
-        worker.request("POST", "/api/offer", &serde_json::to_string(&request).unwrap());
-    assert_eq!(status, 200, "{body}");
-    let answer: SessionDescription = serde_json::from_str(&body).unwrap();
-    assert!(answer.sdp.contains("VP8"), "answer negotiates VP8");
-    assert!(!answer.sdp.contains("H264"), "and no H.264, which is not encoded");
-    assert!(!answer.sdp.contains("red/48000"), "nor redundant audio, which it did not offer");
+    let answer = |worker: &mut Worker, config: RtcConfig| {
+        let mut rtc = config.enable_opus(true, false).build(Instant::now());
+        rtc.add_local_candidate(Candidate::host("127.0.0.1:9".parse().unwrap(), "udp").unwrap());
+        let mut api = rtc.sdp_api();
+        api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, _) = api.apply().expect("an offer");
+        let request = SessionDescription { kind: SdpKind::Offer, sdp: offer.to_sdp_string() };
+        let (status, body) =
+            worker.request("POST", "/api/offer", &serde_json::to_string(&request).unwrap());
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<SessionDescription>(&body).unwrap().sdp
+    };
+    let all = RtcConfig::new().clear_codecs().enable_h264(true).enable_vp8(true).enable_vp9(true);
+    let sdp = answer(&mut worker, all);
+    assert!(sdp.contains("VP9"), "answer negotiates VP9");
+    assert!(!sdp.contains("VP8") && !sdp.contains("H264"), "and nothing else: {sdp}");
+    assert!(!sdp.contains("red/48000"), "nor redundant audio, which it did not offer");
+    let vp8_only = RtcConfig::new().clear_codecs().enable_vp8(true);
+    let sdp = answer(&mut worker, vp8_only);
+    assert!(!sdp.contains("VP8") && !sdp.contains("VP9"), "no codec in common: {sdp}");
 }
 
-/// With `--video-codec vp9`, a client that offers VP9 (WebRTC offers it by default) is answered
-/// with VP9 alone, and the stream decodes as VP9.
+/// A session streams VP9, which a VP9 decoder reads.
 #[test]
-fn a_worker_set_to_vp9_streams_vp9() {
+fn a_session_streams_vp9() {
     str0m::crypto::from_feature_flags().install_process_default();
-    let mut worker = Worker::start_with(&["--video-codec".as_ref(), "vp9".as_ref()]);
+    let mut worker = Worker::start();
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut client = VideoClient::connect(&mut worker, socket);
     let mut vp9 = sovemu_media::VpxDecoder::vp9().unwrap();
@@ -549,13 +552,8 @@ fn a_worker_set_to_vp9_streams_vp9() {
 #[test]
 fn a_client_that_takes_vp9_profile_1_is_sent_4_4_4_unscaled() {
     str0m::crypto::from_feature_flags().install_process_default();
-    let args: [&std::ffi::OsStr; 5] = [
-        "--video-codec".as_ref(),
-        "vp9".as_ref(),
-        "--video-vp9-chroma-444=true".as_ref(),
-        "--video-prescale".as_ref(),
-        "2".as_ref(),
-    ];
+    let args: [&std::ffi::OsStr; 3] =
+        ["--video-chroma-444=true".as_ref(), "--video-prescale".as_ref(), "2".as_ref()];
     let mut worker = Worker::start_with(&args);
     let mut with_444 = RtcConfig::new();
     with_444.codec_config().add_config(
@@ -717,10 +715,10 @@ fn run_ahead_streams_the_picture_of_a_frame_ahead() {
     let mut worker = Worker::start_with(&["--run-ahead".as_ref(), "2".as_ref()]);
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut client = VideoClient::connect(&mut worker, socket);
-    let mut vp8 = Vp8Decoder::new().unwrap();
+    let mut vp9 = VpxDecoder::vp9().unwrap();
     let mut lumas = Vec::new();
     client.receive(Duration::from_secs(30), |data| {
-        if let Ok(Some(picture)) = vp8.decode(&data.data) {
+        if let Ok(Some(picture)) = vp9.decode(&data.data) {
             lumas.push(picture.luma);
         }
         lumas.len() < 30
@@ -806,7 +804,7 @@ impl VideoClient {
 /// A benchmark, not a check: how evenly frames reach a client. Streams the test core for
 /// `SOVEMU_BENCH_SECONDS` (20 by default), over IPv6 too with `SOVEMU_BENCH_IPV6=1` (the worker's
 /// two-socket path), or a real core with `SOVEMU_BENCH_CORE` (and its `SOVEMU_BENCH_ROM`), with
-/// more of the worker's arguments in `SOVEMU_BENCH_ARGS` (`--video-codec vp8`), and prints how late each frame arrived against its RTP timestamp, after the
+/// more of the worker's arguments in `SOVEMU_BENCH_ARGS` (`--video-cpu-used=8`), and prints how late each frame arrived against its RTP timestamp, after the
 /// earliest: what the worker's wake-ups, pacing and sending add before a frame leaves. The
 /// worker's own `session health` lines (every two seconds) say how late its ticks started.
 ///

@@ -11,13 +11,12 @@ use crate::AppState;
 use crate::configuration::Setting;
 use crate::error::{ApiError, ApiResult};
 
-/// The settings that shape a game's stream: its bitrates and codec, keyframes,
+/// The settings that shape a game's stream: its bitrates, keyframes,
 /// fast-forward and rewind, and how long it waits for a player.
 const STREAMING_SETTINGS: &[&str] = &[
     "SovEmu__Streaming__Video__Kbps",
     "SovEmu__Streaming__Video__MinKbps",
     "SovEmu__Streaming__Video__MaxKbps",
-    "SovEmu__Streaming__Video__Codec",
     "SovEmu__Streaming__Audio__Kbps",
     "SovEmu__Streaming__Video__KeyframeInterval",
     "SovEmu__Streaming__Video__DropoutKeyframeMilliseconds",

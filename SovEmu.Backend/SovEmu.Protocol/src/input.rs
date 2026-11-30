@@ -400,7 +400,7 @@ pub struct Pipeline {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoPath {
-    /// `vp8` or `vp9`.
+    /// `vp9`.
     pub codec: String,
     /// `libvpx`.
     pub encoder: String,
