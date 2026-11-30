@@ -102,6 +102,8 @@ pub(crate) struct VideoSettings {
     pub(crate) screen_content: u8,
     /// VP8's speed, `cpu_used` (`SovEmu__Streaming__Video__CpuUsed`).
     pub(crate) cpu_used: i32,
+    /// VP8's lowest quantizer (`SovEmu__Streaming__Video__MinQuantizer`).
+    pub(crate) min_quantizer: u32,
     /// Threads a VP8 frame is encoded on (`SovEmu__Streaming__Video__Threads`).
     pub(crate) threads: u32,
 }
@@ -165,6 +167,7 @@ impl Video {
                 keyframe_interval: settings.keyframe_interval,
                 screen_content: settings.screen_content,
                 cpu_used: settings.cpu_used,
+                min_quantizer: settings.min_quantizer,
                 threads: settings.threads,
                 ..Vp8Config::default()
             })),
@@ -387,6 +390,7 @@ mod tests {
             prescale: 1,
             screen_content: 0,
             cpu_used: -2,
+            min_quantizer: 2,
             threads: 1,
         }
     }

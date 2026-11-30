@@ -42,6 +42,9 @@ pub struct Vp8Config {
     /// The loop filter's sharpness (`VP8E_SET_SHARPNESS`, 0..=7): higher smooths less across
     /// block edges. 0 leaves the control unset (libvpx's own 0).
     pub sharpness: u8,
+    /// The lowest quantizer rate control may pick (`rc_min_quantizer`, 0..=63): lower lets a
+    /// frame with bits to spare come out closer to the source.
+    pub min_quantizer: u32,
 }
 
 impl Default for Vp8Config {
@@ -54,6 +57,7 @@ impl Default for Vp8Config {
             threads: 1,
             screen_content: 0,
             sharpness: 0,
+            min_quantizer: 2,
         }
     }
 }
@@ -154,7 +158,7 @@ impl Vp8Encoder {
         cfg.g_error_resilient = ffi::VPX_ERROR_RESILIENT_DEFAULT;
         cfg.rc_end_usage = ffi::vpx_rc_mode::VPX_CBR;
         cfg.rc_target_bitrate = config.bitrate_kbps;
-        cfg.rc_min_quantizer = 2;
+        cfg.rc_min_quantizer = config.min_quantizer.min(63);
         cfg.rc_max_quantizer = 52;
         cfg.rc_undershoot_pct = 100;
         cfg.rc_overshoot_pct = 15;

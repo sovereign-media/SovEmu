@@ -359,6 +359,15 @@ pub struct Config {
           allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-16..=16))]
     pub video_cpu_used: i32,
 
+    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), which rate control never
+    /// goes below. Lower lets a frame with bits to spare come closer to the source: at 0, the
+    /// 2D test clips came out closer (mean ΔE 0.07 lower, up to 0.3) for about 45% more bits
+    /// where they had room, and a little more decoding. Busy scenes, already held by the
+    /// bitrate, are unchanged.
+    #[arg(long, env = "SovEmu__Streaming__Video__MinQuantizer", default_value_t = 2,
+          value_parser = clap::value_parser!(u32).range(0..=63))]
+    pub video_min_quantizer: u32,
+
     /// Threads a VP8 frame is encoded on, 1 to 8. On a 2D game one sends the same picture or a
     /// better one in up to a quarter fewer bits for half the CPU: more only wait on each other at
     /// console sizes (`docs/research/encode-threads-2026-11.md`). A 3D game's busy picture needs
@@ -1234,6 +1243,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     // names the threads for every system.
     let vp8 = encoders::Vp8Settings {
         cpu_used: config.video_cpu_used,
+        min_quantizer: config.video_min_quantizer,
         threads: config.video_threads.unwrap_or(1),
     };
     let encoders = encoders::test(&worker_bin, &gpu.worker_arg, vp8, &workers::worker_env()).await;
@@ -1276,6 +1286,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_encoder: config.video_encoder.clone(),
         video_screen_content: config.video_screen_content,
         video_cpu_used: config.video_cpu_used,
+        video_min_quantizer: config.video_min_quantizer,
         replay_frames: config.debug_replay_frames.clone(),
         start_timeout: std::time::Duration::from_secs(config.worker_start_timeout),
         stop_timeout: std::time::Duration::from_secs(config.worker_stop_timeout),
@@ -1896,6 +1907,17 @@ mod tests {
         assert_eq!(speed("8").unwrap(), 8, "the old adaptive speed is still available");
         assert!(speed("17").is_err());
         assert!(speed("-17").is_err());
+    }
+
+    #[test]
+    fn the_vp8_min_quantizer_is_2_unless_set() {
+        assert_eq!(Config::parse_from(["sovemu-server"]).video_min_quantizer, 2);
+        let q = |given: &str| {
+            Config::try_parse_from(["sovemu-server", "--video-min-quantizer", given])
+                .map(|c| c.video_min_quantizer)
+        };
+        assert_eq!(q("0").unwrap(), 0);
+        assert!(q("64").is_err());
     }
 
     #[test]

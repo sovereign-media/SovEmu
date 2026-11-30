@@ -9,6 +9,9 @@
 //!   [--crop-frame 900] [--csv results.csv]
 //! ```
 //!
+//! `--min-q` is VP8's lowest quantizer for every variant (the session's, 2, by default); give
+//! each value its own `--out` or `--csv`, since rows do not record it.
+//!
 //! `--cpu-used`, `--sharpness` and `--threads` are VP8's speed, loop-filter sharpness and encoding
 //! threads (`Vp8Config`), the session's own by default; each row ends with the three it was
 //! encoded with.
@@ -137,6 +140,7 @@ struct Variant {
     sharpness: u8,
     threads: u32,
     kbps: u32,
+    min_q: u32,
 }
 
 impl Variant {
@@ -263,6 +267,7 @@ impl Encoder {
                     cpu_used: v.cpu_used,
                     sharpness: v.sharpness,
                     threads: v.threads,
+                    min_quantizer: v.min_q,
                     ..Vp8Config::default()
                 }),
                 Vp8Decoder::new()?,
@@ -467,6 +472,10 @@ fn bench(o: &Options) -> Result<()> {
     let sharpnesses: Vec<u8> = o.list("sharpness", &defaults.sharpness.to_string())?;
     let thread_counts: Vec<u32> = o.list("threads", &defaults.threads.to_string())?;
     let rates: Vec<u32> = o.list("kbps", "800,1500,2500,5000")?;
+    let min_q: u32 = match o.get("min-q") {
+        Some(q) => q.parse()?,
+        None => defaults.min_quantizer,
+    };
     let timing_runs: usize = o.get("timing-runs").unwrap_or("2").parse()?;
     let crop_frame: usize = o.get("crop-frame").unwrap_or("900").parse()?;
     let skip_floors = o.get("floors") == Some("no");
@@ -527,6 +536,7 @@ fn bench(o: &Options) -> Result<()> {
                                 sharpness,
                                 threads,
                                 kbps,
+                                min_q,
                             };
                             let t = Instant::now();
                             let mut best = run(&clip, &v)?;
