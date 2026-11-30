@@ -876,16 +876,39 @@ mod tests {
         assert_eq!(enc.lag(), 0);
     }
 
+    /// The picture the encoder was last handed: its frame's planes, each row cut to the
+    /// encoded width (the strides' padding is not part of the picture).
+    fn last_picture(enc: &H264Encoder) -> Vec<Vec<u8>> {
+        let c = enc.context.as_ref().expect("an open encoder");
+        // SAFETY: the frame was filled for `c.width`x`c.height` I420 (software x264), so plane
+        // `i` holds its rows of `linesize[i]` bytes, chroma halved.
+        let f = unsafe { &*c.frame };
+        assert_eq!(f.format, ffi::AVPixelFormat::AV_PIX_FMT_YUV420P);
+        let (w, h) = (c.width as usize, c.height as usize);
+        [(w, h), (w / 2, h / 2), (w / 2, h / 2)]
+            .iter()
+            .enumerate()
+            .map(|(i, &(pw, ph))| {
+                let stride = f.linesize[i] as usize;
+                // SAFETY: see above.
+                let plane = unsafe { std::slice::from_raw_parts(f.data[i], stride * ph) };
+                plane.chunks(stride).flat_map(|row| row[..pw].to_vec()).collect()
+            })
+            .collect()
+    }
+
     #[test]
     fn an_i420_frame_encodes_as_its_rgba_does() {
         // Odd: the encoded size is rounded up and the last column and row repeated, either way.
+        // The pictures handed to x264 are compared, not its output: with several threads its
+        // rate control can size the same picture's frames differently from run to run.
         let (mut from_rgba, mut from_i420) = (software(), software());
         for n in 0..3 {
             let rgba = gradient(255, 223, n);
             let i420 = crate::yuv::packed_i420(&rgba, 255, 223);
-            let a = from_rgba.encode(&rgba, 255, 223).unwrap();
-            let b = from_i420.encode_i420(&i420, 255, 223).unwrap();
-            assert_eq!(a, b, "frame {n}");
+            assert!(from_rgba.encode(&rgba, 255, 223).unwrap().is_some(), "frame {n}");
+            assert!(from_i420.encode_i420(&i420, 255, 223).unwrap().is_some(), "frame {n}");
+            assert_eq!(last_picture(&from_rgba), last_picture(&from_i420), "frame {n}");
         }
     }
 
