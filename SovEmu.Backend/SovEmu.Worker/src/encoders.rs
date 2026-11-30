@@ -51,6 +51,9 @@ const TIMED: usize = 60;
 const PICTURES: usize = 12;
 /// The bitrate tested at, kbit/s: a stream's default start.
 const KBPS: u32 = 5000;
+/// How long past its deadline an encoder is waited for, for the frame being encoded as the
+/// deadline passes. It comes out of the encoder's share, so the test ends within its budget.
+const PATIENCE: Duration = Duration::from_millis(100);
 
 /// One size's result for an encoder.
 #[derive(Debug, Serialize)]
@@ -259,10 +262,10 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
     for (i, candidate) in candidates.iter().copied().enumerate() {
         let mut result = candidate.describe(&vp8);
         // An equal share of what is left: an encoder that fails at once leaves its share to
-        // the rest.
+        // the rest. The wait past the deadline comes out of it.
         let left = budget.saturating_sub(started.elapsed());
         let share = left / (candidates.len() - i) as u32;
-        let deadline = Instant::now() + share;
+        let deadline = Instant::now() + share.saturating_sub(PATIENCE);
         let (tx, rx) = mpsc::channel();
         let pictures = pictures.clone();
         // On a thread of its own, so an encoder stuck inside its library cannot hold the
@@ -272,7 +275,7 @@ pub(crate) fn run(budget_ms: u64, vp8: Vp8Config) -> Result<()> {
             let _ = tx.send(Progress::Done(done));
         });
         // A little past the deadline, for the frame being encoded as it passes.
-        let patience = deadline + Duration::from_millis(100);
+        let patience = deadline + PATIENCE;
         loop {
             match rx.recv_timeout(patience.saturating_duration_since(Instant::now())) {
                 Ok(Progress::Timing(timing)) => result.timings.push(timing),
