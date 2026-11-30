@@ -166,8 +166,10 @@ pub(crate) struct SessionConfig {
     pub video_cpu_used: i32,
     /// VP8's lowest quantizer (0 to 63).
     pub video_min_quantizer: u32,
-    /// Threads a VP8 frame is encoded on (1 to 8).
+    /// Threads a VP8 or VP9 frame is encoded on (1 to 8).
     pub video_threads: u32,
+    /// VP9's own settings.
+    pub video_vp9: crate::video::Vp9Settings,
     /// Testing only: frames shown instead of the game's picture (`replay.rs`).
     pub replay_frames: Option<std::path::PathBuf>,
 }
@@ -354,6 +356,10 @@ impl Session {
                 cpu_used: config.video_cpu_used.clamp(-16, 16),
                 min_quantizer: config.video_min_quantizer.min(63),
                 threads: config.video_threads.clamp(1, 8),
+                vp9: crate::video::Vp9Settings {
+                    cpu_used: config.video_vp9.cpu_used.clamp(-9, 9),
+                    ..config.video_vp9
+                },
             }),
             audio: AudioEncoder::new(av.sample_rate, config.audio_kbps * 1000)?,
             fps: av.fps,
@@ -568,6 +574,8 @@ fn accept_offer(
         .set_extension(PLAYOUT_DELAY_EXT_ID, Extension::PlayoutDelay)
         .clear_codecs()
         .enable_vp8(codecs.allows(VideoCodec::Vp8))
+        // VP9 profile 0, packetised non-flexibly (str0m's default), which every browser plays.
+        .enable_vp9(codecs.allows(VideoCodec::Vp9))
         // Redundant audio (RED, RFC 2198) where the client offers it: each packet also carries
         // the one before, so a single lost packet is rebuilt on arrival instead of clicking.
         // Opus's own in-band FEC cannot do this: it lives in SILK, and the encoder runs CELT only
@@ -897,10 +905,12 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                 }
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => {
                     let vp8 = payload_type(&mut p.rtc, m.mid, Codec::Vp8);
-                    match session.video.negotiate(vp8.is_some()) {
+                    let vp9 = payload_type(&mut p.rtc, m.mid, Codec::Vp9);
+                    match session.video.negotiate(vp8.is_some(), vp9.is_some()) {
                         Some(codec) => {
                             let pt = match codec {
                                 VideoCodec::Vp8 => vp8,
+                                VideoCodec::Vp9 => vp9,
                             };
                             p.video = pt.map(|pt| (m.mid, pt));
                             session.video.request_keyframe();
@@ -908,6 +918,7 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                         }
                         None => tracing::warn!(
                             vp8 = vp8.is_some(),
+                            vp9 = vp9.is_some(),
                             "client offered video without a codec in common"
                         ),
                     }

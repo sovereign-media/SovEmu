@@ -56,9 +56,11 @@ run on the saver's thread, never the stream's: copy what the core hands over, th
 `PixelLayout`) → I420/NV12 straight from the core's format, SSE2 or AVX2 picked at run time and
 matching its scalar reference (kept in its tests) byte for byte, VP8 (libvpx) and Opus (libopus), both tuned for real
 time, plus `AudioEncoder` (any core rate to 48 kHz, 10 ms packets). Latency comes before quality.
-H.264 (libavcodec, x264, VA-API, NVENC) was removed in #336, being too slow for play: a new codec
-joins the worker's `VideoCodec` and `Encoder`, the encoder test's `Candidate` and the server's
-`codec.rs` (`ENCODED`, `session_encoder`), which already price codecs for each client.
+VP8 and VP9 share one libvpx encoder (`VpxEncoder::new` or `::vp9`), each with its own
+controls; VP9 has its own settings (`SovEmu__Streaming__Video__Vp9__*`, #342) and `auto` weighs it
+only when `Vp9__Auto` is on. H.264 (libavcodec, x264, VA-API, NVENC) was removed in #336, being
+too slow for play: a new codec joins the worker's `VideoCodec` and `Encoder`, the encoder test's
+`Candidate` and the server's `codec.rs` (`ENCODED`, `session_encoder`).
 
 ## The worker
 

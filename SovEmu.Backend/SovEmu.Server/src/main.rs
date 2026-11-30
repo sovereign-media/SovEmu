@@ -320,15 +320,40 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
     pub video_max_kbps: u32,
 
-    /// Video codec for game streams: `auto` or `vp8`. `auto` chooses for each client as it
-    /// connects: the cheapest of the codecs this server encodes and the client decodes, by
+    /// Video codec for game streams: `auto`, `vp8` or `vp9`. `auto` chooses for each client as
+    /// it connects: the cheapest of the codecs this server encodes and the client decodes, by
     /// what the startup encoder test measured here and what the client's decoder measured last
-    /// time (or, until it has, what it declares). VP8 is the only codec encoded today (H.264
-    /// was removed, sovereign-media/SovEmu#336), so both send VP8. Naming a codec sends it to
-    /// every client.
+    /// time (or, until it has, what it declares). It weighs VP8 alone unless
+    /// `SovEmu__Streaming__Video__Vp9__Auto` adds VP9. Naming a codec sends it to every client
+    /// that offers it; one that does not gets no picture.
     #[arg(long, env = "SovEmu__Streaming__Video__Codec", default_value = "auto",
-          value_parser = ["auto", "vp8"])]
+          value_parser = ["auto", "vp8", "vp9"])]
     pub video_codec: String,
+
+    /// Let `auto` weigh VP9 against VP8 for each client (#342). Off, `auto` sends VP8, and VP9
+    /// goes only where `SovEmu__Streaming__Video__Codec=vp9` sends it.
+    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__Auto", default_value_t = false,
+          action = clap::ArgAction::Set)]
+    pub video_vp9_auto: bool,
+
+    /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On the 2D
+    /// test clips, 6 sent the closest picture of the real-time speeds (#342).
+    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__CpuUsed", default_value_t = 6,
+          allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-9..=9))]
+    pub video_vp9_cpu_used: i32,
+
+    /// Tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures. On
+    /// the 2D test clips it was the larger of the two changes that brought VP9 level with VP8.
+    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__ScreenContent", default_value_t = true,
+          action = clap::ArgAction::Set)]
+    pub video_vp9_screen_content: bool,
+
+    /// libvpx's error-resilient mode for VP9: a lost frame damages less, but in VP9 it also
+    /// turns off probability adaptation between frames, which cost about a fifth more bits
+    /// for the same picture on the test clips. VP8 always runs with it.
+    #[arg(long, env = "SovEmu__Streaming__Video__Vp9__ErrorResilient", default_value_t = false,
+          action = clap::ArgAction::Set)]
+    pub video_vp9_error_resilient: bool,
 
     /// Scale each game's picture up this many times (1 or 2) by repeating pixels before it is
     /// encoded. At 2 every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each
@@ -722,6 +747,15 @@ const SECRETS: &[&str] = &[
 ];
 
 impl Config {
+    /// VP9's settings, as the workers take them.
+    pub(crate) fn vp9(&self) -> encoders::Vp9Settings {
+        encoders::Vp9Settings {
+            cpu_used: self.video_vp9_cpu_used,
+            screen_content: self.video_vp9_screen_content,
+            error_resilient: self.video_vp9_error_resilient,
+        }
+    }
+
     /// Parses the command line and the environment, keeping where each value came from.
     pub fn parse_with_sources<I, T>(args: I) -> Self
     where
@@ -1247,6 +1281,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         cpu_used: config.video_cpu_used,
         min_quantizer: config.video_min_quantizer,
         threads: config.video_threads.unwrap_or(1),
+        vp9: config.vp9(),
     };
     let encoders = encoders::test(&worker_bin, vp8, &workers::worker_env()).await;
     tracing::info!(
@@ -1288,6 +1323,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         video_screen_content: config.video_screen_content,
         video_cpu_used: config.video_cpu_used,
         video_min_quantizer: config.video_min_quantizer,
+        video_vp9: config.vp9(),
         replay_frames: config.debug_replay_frames.clone(),
         start_timeout: std::time::Duration::from_secs(config.worker_start_timeout),
         stop_timeout: std::time::Duration::from_secs(config.worker_stop_timeout),

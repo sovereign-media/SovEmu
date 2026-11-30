@@ -598,6 +598,7 @@ pub(crate) async fn offer(
     let info = session.info();
     let choice = crate::codec::choose(&crate::codec::Inputs {
         setting: &state.config.video_codec,
+        vp9_auto: state.config.video_vp9_auto,
         test: &state.encoders,
         capabilities: capabilities.as_ref(),
         sdp: &sdp,

@@ -132,6 +132,35 @@ struct EncodersArgs {
     /// VP8's threads, as sessions get them (`--video-threads` of `session`).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
+    /// VP9's settings, as sessions get them.
+    #[command(flatten)]
+    vp9: Vp9Args,
+}
+
+/// VP9's own settings (#342); the rest it shares with VP8.
+#[derive(Debug, Clone, clap::Args)]
+pub(crate) struct Vp9Args {
+    /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher.
+    #[arg(long, default_value_t = 6, allow_negative_numbers = true,
+          value_parser = clap::value_parser!(i32).range(-9..=9))]
+    video_vp9_cpu_used: i32,
+    /// Tune VP9 for screen content (flat colour, sharp edges): `true` or `false`.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    video_vp9_screen_content: bool,
+    /// libvpx's error-resilient mode for VP9, which also turns off its probability adaptation
+    /// between frames: `true` or `false`.
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    video_vp9_error_resilient: bool,
+}
+
+impl Vp9Args {
+    pub(crate) fn settings(&self) -> video::Vp9Settings {
+        video::Vp9Settings {
+            cpu_used: self.video_vp9_cpu_used,
+            screen_content: self.video_vp9_screen_content,
+            error_resilient: self.video_vp9_error_resilient,
+        }
+    }
 }
 
 #[derive(Debug, clap::Args)]
@@ -356,14 +385,18 @@ struct SessionArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
-    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63).
+    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), and VP9's.
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
     video_min_quantizer: u32,
 
-    /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
-    /// in fewer bits for half the CPU, slower only on the largest frames.
+    /// Threads a VP8 frame is encoded on (1 to 8), and a VP9 one. One sends the same picture
+    /// or a better one in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
+
+    /// VP9's own settings.
+    #[command(flatten)]
+    vp9: Vp9Args,
 
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
@@ -538,14 +571,18 @@ struct ServeArgs {
           value_parser = clap::value_parser!(i32).range(-16..=16))]
     video_cpu_used: i32,
 
-    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63).
+    /// VP8's lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), and VP9's.
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=63))]
     video_min_quantizer: u32,
 
-    /// Threads a VP8 frame is encoded on (1 to 8). One sends the same picture or a better one
-    /// in fewer bits for half the CPU, slower only on the largest frames.
+    /// Threads a VP8 frame is encoded on (1 to 8), and a VP9 one. One sends the same picture
+    /// or a better one in fewer bits for half the CPU, slower only on the largest frames.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
     video_threads: u32,
+
+    /// VP9's own settings.
+    #[command(flatten)]
+    vp9: Vp9Args,
 
     /// Testing only: a folder of `frame_NNNNNN.png` shown instead of the game's picture, the
     /// next one each time the game draws, looping (the encoder bench's captures, #263).
@@ -647,7 +684,14 @@ fn main() -> ExitCode {
                 threads: args.video_threads,
                 ..sovemu_media::Vp8Config::default()
             };
-            encoders::run(args.budget_ms, vp8)
+            let vp9 = args.vp9.settings();
+            let vp9 = sovemu_media::Vp8Config {
+                cpu_used: vp9.cpu_used,
+                screen_content: u8::from(vp9.screen_content),
+                error_resilient: vp9.error_resilient,
+                ..vp8
+            };
+            encoders::run(args.budget_ms, vp8, vp9)
         }
         Command::ConnectionTest(args) => connection_test::run(args),
     };

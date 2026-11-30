@@ -58,6 +58,7 @@ pub(crate) fn run(args: ServeArgs) -> Result<()> {
             video_screen_content: args.video_screen_content,
             video_cpu_used: args.video_cpu_used,
             video_min_quantizer: args.video_min_quantizer,
+            video_vp9: args.vp9.settings(),
             video_threads: args.video_threads,
             replay_frames: args.replay_frames.clone(),
             state_dir: Some(args.save_dir.join("states")),

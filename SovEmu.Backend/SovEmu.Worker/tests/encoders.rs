@@ -27,7 +27,7 @@ fn run_with(budget_ms: u64, extra: &[&str]) -> (Value, Duration) {
 #[test]
 fn vp8_is_timed_with_the_sessions_speed_and_threads() {
     let (report, _) = run_with(10_000, &["--video-cpu-used=-4", "--video-threads=3"]);
-    let vp8 = encoder(&report, "libvpx");
+    let vp8 = encoder(&report, "vp8");
     // What it ran with is the point, and that it opened and ran. A busy machine (CI, running
     // every test at once) may not finish even the smallest size in VP8's share, so running out
     // of time is allowed; any other error is not.
@@ -37,13 +37,14 @@ fn vp8_is_timed_with_the_sessions_speed_and_threads() {
     assert!(timed || out_of_time, "{report}");
 }
 
-fn encoder<'a>(report: &'a Value, name: &str) -> &'a Value {
+/// The report's row for `codec` (both are libvpx's).
+fn encoder<'a>(report: &'a Value, codec: &str) -> &'a Value {
     report["encoders"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["encoder"] == name)
-        .unwrap_or_else(|| panic!("no {name} in {report}"))
+        .find(|e| e["codec"] == codec)
+        .unwrap_or_else(|| panic!("no {codec} in {report}"))
 }
 
 #[test]
@@ -51,15 +52,15 @@ fn every_encoder_is_run_as_a_session_runs_it_and_timed() {
     let (report, _) = run(10_000);
     assert!(report["took_ms"].as_u64().unwrap() <= 10_000, "{report}");
 
-    // VP8 alone, on one thread (the session's default): H.264 was removed.
+    // VP8 and VP9, both libvpx's, on one thread (the session's default). H.264 was removed.
     let codecs: Vec<_> =
         report["encoders"].as_array().unwrap().iter().map(|e| &e["codec"]).collect();
-    assert_eq!(codecs, ["vp8"], "{report}");
-    for (name, codec, threads) in [("libvpx", "vp8", 1)] {
-        let e = encoder(&report, name);
+    assert_eq!(codecs, ["vp8", "vp9"], "{report}");
+    for (codec, threads) in [("vp8", 1), ("vp9", 1)] {
+        let e = encoder(&report, codec);
         assert_eq!(
-            (&e["codec"], &e["hardware"], &e["threads"]),
-            (&codec.into(), &false.into(), &threads.into())
+            (&e["encoder"], &e["hardware"], &e["threads"]),
+            (&"libvpx".into(), &false.into(), &threads.into())
         );
         // A busy machine may not finish every size in its share: it works at the sizes it
         // finished, smallest first, and names the one it ran out of time at.
@@ -106,5 +107,7 @@ fn an_encoder_out_of_time_is_reported_as_not_working() {
         assert_eq!(e["works"], false, "{e}");
         assert!(e["error"].is_string(), "{e}");
     }
-    assert_eq!(encoder(&report, "libvpx")["error"], "ran out of time: too slow to be of use");
+    for codec in ["vp8", "vp9"] {
+        assert_eq!(encoder(&report, codec)["error"], "ran out of time: too slow to be of use");
+    }
 }

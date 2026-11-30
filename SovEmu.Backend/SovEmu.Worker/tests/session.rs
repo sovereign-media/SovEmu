@@ -524,6 +524,25 @@ fn a_client_that_also_offers_h264_is_answered_with_vp8_alone() {
     assert!(!answer.sdp.contains("red/48000"), "nor redundant audio, which it did not offer");
 }
 
+/// With `--video-codec vp9`, a client that offers VP9 (WebRTC offers it by default) is answered
+/// with VP9 alone, and the stream decodes as VP9.
+#[test]
+fn a_worker_set_to_vp9_streams_vp9() {
+    str0m::crypto::from_feature_flags().install_process_default();
+    let mut worker = Worker::start_with(&["--video-codec".as_ref(), "vp9".as_ref()]);
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut client = VideoClient::connect(&mut worker, socket);
+    let mut vp9 = sovemu_media::VpxDecoder::vp9().unwrap();
+    let mut pictures = 0;
+    client.receive(Duration::from_secs(30), |data| {
+        if let Ok(Some(_)) = vp9.decode(&data.data) {
+            pictures += 1;
+        }
+        pictures < 10
+    });
+    assert_eq!(pictures, 10, "decoded {pictures} VP9 pictures in 30 s");
+}
+
 /// A player with IPv6 alone reaches a game at its IPv6 address, on the session's port, and the
 /// picture comes back the same way: here loopback's, given as the setting would give a global
 /// address.
