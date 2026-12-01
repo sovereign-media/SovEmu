@@ -21,7 +21,8 @@ image="${IMAGE:-ghcr.io/sovereign-media/sovemu:bleeding}"
 # case | system | core | ROM | prescale | run-ahead | core options | presses (frame:buttons). The
 # `-interp` cases run the JIT cores' interpreters: under x86 emulation (Docker on Apple silicon)
 # their JITs crash, and the interpreters' memory is what a host with a working JIT uses, give or
-# take the JIT's code cache.
+# take the JIT's code cache. No PlayStation case: its core (Beetle PSX) needs a BIOS, and there is
+# no free one (the report's PlayStation figures were PCSX-ReARMed's, with its built-in BIOS).
 cases() {
   cat <<'EOF'
 nes-nova|nes|fceumm|nes/Nova the Squirrel.nes|2|1||200:start,300:start,420:a,470:down,500:a,600:right,660:right,720:right,780:right,840:right,900:a
@@ -33,13 +34,10 @@ gbc-ucity|gbc|gambatte|gbc/uCity.gbc|2|1||200:start,330:down,360:a,450:a,480:dow
 gba-240p|gba|mgba|gba/240p Test Suite.gba|2|1||200:start,400:right,430:down,450:down,470:down,500:a
 megadrive-240p|megadrive|genesis_plus_gx|megadrive/240p Test Suite.md|2|1||450:down,490:y,530:down,550:down,570:down,590:down,620:y,660:y
 pcengine-240p|pcengine|mednafen_pce_fast|pcengine/240p Test Suite.pce|2|1||450:down,490:a,530:down,550:down,570:down,590:down,620:a,660:a
-psx-240p|psx|pcsx_rearmed|psx/240p Test Suite.cue|1|1||450:down,470:down,490:down,510:down,530:down,560:b
 n64-240p|n64|mupen64plus_next|n64/240p Test Suite.z64|1|0||300:start,450:a,520:down,560:down,600:a
 dreamcast-240p|dreamcast|flycast|dreamcast/240p Test Suite.cdi|1|0|reicast_threaded_rendering=disabled reicast_per_content_vmus=All VMUs|600:start,750:a,820:down,860:down,900:a
 gamecube-240p|gamecube|dolphin|gamecube/240p Test Suite.iso|1|0||600:start,750:a,820:down,860:down,900:a
-psx-240p-interp|psx|pcsx_rearmed|psx/240p Test Suite.cue|1|1|pcsx_rearmed_drc=disabled|450:down,470:down,490:down,510:down,530:down,560:b
 n64-240p-interp|n64|mupen64plus_next|n64/240p Test Suite.z64|1|0|mupen64plus-cpucore=cached_interpreter|300:start,450:a,520:down,560:down,600:a
-psx-240p-noahead|psx|pcsx_rearmed|psx/240p Test Suite.cue|1|0||450:down,470:down,490:down,510:down,530:down,560:b
 gamecube-240p-interp|gamecube|dolphin|gamecube/240p Test Suite.iso|1|0|dolphin_cpu_core=5 dolphin_fastmem=disabled dolphin_fastmem_arena=disabled|600:start,750:a,820:down,860:down,900:a
 EOF
 }

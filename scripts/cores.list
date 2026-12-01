@@ -29,7 +29,8 @@ core snes9x
 core mgba
 core gambatte
 core genesis_plus_gx
-core pcsx_rearmed
+# Beetle PSX's build that can also draw on a GPU (in software without one).
+core mednafen_psx_hw
 core fbneo
 # Low-spec 2D systems, all rendered in software.
 core picodrive

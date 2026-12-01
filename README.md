@@ -96,7 +96,7 @@ that have games: sort it by any column, or search it by system or file name.
 |---|---|---|
 | `bios/ps2/` | any PS2 BIOS dump, any name (`*.bin`) | **no games start** |
 | `bios/neogeo/` | `neogeo.zip` (or beside the games in `roms/neogeo/`) | **no games start** |
-| `bios/psx/` | one of `scph5501.bin`, `scph5500.bin`, `scph5502.bin`, `scph1001.bin`, `scph7001.bin`, `scph101.bin` | built-in BIOS: most games play |
+| `bios/psx/` | `scph5501.bin` (USA; or `scph5503.bin`, `scph7003.bin`), `scph5502.bin` (Europe; or `scph5552.bin`), `scph5500.bin` (Japan), one per region you play | **no games of that region start** |
 | `bios/dreamcast/` | `dc_boot.bin`; optionally `dc_flash.bin` | built-in BIOS: many games play |
 | `bios/gba/` | `gba_bios.bin` | built-in BIOS: almost every game plays |
 | `bios/fbneo/` | `neogeo.zip`, for Neo Geo games in the arcade folder | those games only |
@@ -135,7 +135,10 @@ The API's `gpu` query (admin) returns the same, and each 3D system's `rendering`
 `SOFTWARE` or `OFF`.
 
 On a hardware GPU, integrated ones included, GameCube also starts with 4× anisotropic filtering
-and shaders compiled in the background; in software or on a hypervisor's adapter it does not.
+and shaders compiled in the background, and PlayStation games draw on the GPU with PGXP (models
+that no longer wobble, textures in perspective); in software or on a hypervisor's adapter they do
+not, and PlayStation games draw with Beetle PSX's own software renderer, as on a server without
+a GPU. PlayStation is not a 3D system here: it plays on any server, and can run ahead.
 Dreamcast, GameCube and PS2 draw at the console's own resolution everywhere (N64's core draws at
 640×480): every pixel of a higher one is encoded, sent and decoded, and at 2× a Fire TV took
 18–26 ms to decode a frame, more than a frame lasts at 60 fps, while the server's read back and
@@ -193,9 +196,9 @@ flickering (`fceumm_nospritelimit`, `genesis_plus_gx_no_sprite_limit`, `pce_fast
 a few games used the limit to hide a sprite, and show it for a moment); GBA blends the pixels
 that flicker every other frame, which some games use for transparency
 (`mgba_interframe_blending=mix_smart`); NES sound is resampled at high quality
-(`fceumm_sndquality=High`); PlayStation sound uses Gaussian interpolation; and the 3D systems'
-GPU enhancements (see
-[3D systems and the GPU](#3d-systems-and-the-gpu)).
+(`fceumm_sndquality=High`); PlayStation discs are read on a thread of their own
+(`beetle_psx_hw_cd_access_method=async`), so a slow share does not stall the game; and the GPU
+enhancements (see [3D systems and the GPU](#3d-systems-and-the-gpu)).
 
 The environment always wins, and those settings show as locked on the page. The page also
 lists the admin's changes as environment variables to copy into `.env` or the Helm values, so
@@ -436,7 +439,7 @@ Folder names follow Recalbox and Batocera; the aliases each system also accepts 
 | `intellivision` | Intellivision | FreeIntv |
 | `colecovision` | ColecoVision | Gearcoleco |
 | `vectrex` | Vectrex | vecx |
-| `psx` | PlayStation | PCSX-ReARMed |
+| `psx` | PlayStation | Beetle PSX HW (needs a BIOS: see [BIOS files](#bios-files)) |
 | `fbneo`, `neogeo` | Arcade, Neo Geo | FinalBurn Neo |
 | `n64`, `dreamcast`, `gamecube`, `ps2` | Nintendo 64, Dreamcast, GameCube, PlayStation 2 | Mupen64Plus-Next, Flycast, Dolphin, LRPS2 (3D: see [3D systems and the GPU](#3d-systems-and-the-gpu)) |
 
@@ -594,7 +597,7 @@ SovEmu__Users__1__Password=...
 SovEmu__Users__1__Role=admin                         # viewer (the default) or admin
 SovEmu__Users__Prune=true                             # nobody else keeps an account
 
-SovEmu__Systems__psx__Options__pcsx_rearmed_cd_readahead=512   # libretro core option
+SovEmu__Systems__psx__Options__beetle_psx_hw_skip_bios=enabled  # libretro core option
 SovEmu__Systems__nes__Core=nestopia                  # use this core (if installed)
 SovEmu__Systems__gamegear__Enabled=false             # hide a system
 SovEmu__Systems__gba__Decoration=none                # no frame around GBA games

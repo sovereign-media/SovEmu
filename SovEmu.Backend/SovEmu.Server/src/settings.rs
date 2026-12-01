@@ -199,7 +199,7 @@ pub(crate) async fn admin_values(
 
 /// The options a game of `system` starts with, beyond the core's own defaults, and where each
 /// comes from. SovEmu's own include its GPU enhancements (`System::gpu_options`) when
-/// `hardware`: the 3D systems render on a hardware GPU here.
+/// `hardware`: games render on a hardware GPU here.
 pub(crate) fn layered(
     system: &System,
     hardware: bool,
@@ -594,15 +594,15 @@ mod tests {
     fn the_environment_wins_then_the_admin_then_sovemu() {
         let psx = sovemu_library::systems::by_id("psx").unwrap();
         let admin = BTreeMap::from([
-            ("pcsx_rearmed_cd_readahead".to_owned(), "64".to_owned()),
-            ("pcsx_rearmed_frameskip".to_owned(), "1".to_owned()),
+            ("beetle_psx_hw_cd_access_method".to_owned(), "sync".to_owned()),
+            ("beetle_psx_hw_skip_bios".to_owned(), "enabled".to_owned()),
         ]);
-        let env = BTreeMap::from([("pcsx_rearmed_frameskip".to_owned(), "2".to_owned())]);
+        let env = BTreeMap::from([("beetle_psx_hw_skip_bios".to_owned(), "disabled".to_owned())]);
         let l = layered(psx, false, &BTreeMap::new(), &BTreeMap::new());
-        assert_eq!(l["pcsx_rearmed_cd_readahead"], ("256".into(), Source::Sovemu));
+        assert_eq!(l["beetle_psx_hw_cd_access_method"], ("async".into(), Source::Sovemu));
         let l = layered(psx, false, &admin, &env);
-        assert_eq!(l["pcsx_rearmed_cd_readahead"], ("64".into(), Source::Admin));
-        assert_eq!(l["pcsx_rearmed_frameskip"], ("2".into(), Source::Environment));
+        assert_eq!(l["beetle_psx_hw_cd_access_method"], ("sync".into(), Source::Admin));
+        assert_eq!(l["beetle_psx_hw_skip_bios"], ("disabled".into(), Source::Environment));
     }
 
     #[test]
@@ -618,5 +618,17 @@ mod tests {
         let l = layered(gamecube, true, &admin, &env);
         assert_eq!(l["dolphin_max_anisotropy"], ("3".into(), Source::Admin));
         assert_eq!(l["dolphin_shader_compilation_mode"], ("0".into(), Source::Environment));
+    }
+
+    #[test]
+    fn a_gpu_enhancement_replaces_the_option_it_shares_a_key_with() {
+        let psx = sovemu_library::systems::by_id("psx").unwrap();
+        let none = BTreeMap::new();
+        let renderer =
+            |hardware| layered(psx, hardware, &none, &none)["beetle_psx_hw_renderer"].0.clone();
+        assert_eq!(renderer(false), "software", "no hardware GPU: Beetle's own renderer");
+        assert_eq!(renderer(true), "hardware_gl");
+        let l = layered(psx, false, &none, &none);
+        assert!(!l.contains_key("beetle_psx_hw_pgxp_mode"), "PGXP needs the GPU renderer");
     }
 }

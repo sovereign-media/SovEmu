@@ -29,8 +29,9 @@ pub struct System {
     pub options: &'static [(&'static str, &'static str)],
     /// Core options SovEmu sets for it only while its games render on a hardware GPU, an
     /// integrated one included: the enhancements (texture filtering, shaders compiled in the
-    /// background) that a GPU draws easily and Mesa's software renderer, or a hypervisor's
-    /// adapter, would draw too slowly to play. They apply on top of `options`. Never a higher
+    /// background, the PlayStation's GPU renderer) that a GPU draws easily and Mesa's software
+    /// renderer, or a hypervisor's adapter, would draw too slowly to play. They apply on top of
+    /// `options`, replacing any of the same key. Never a higher
     /// internal resolution: every one of its pixels is encoded, sent and decoded, and at 2× a
     /// Fire TV could not decode the stream at 60 fps (18–26 ms a frame) while the server's read
     /// back and encode outgrew the frame (sovereign-media/SovEmu#296).
@@ -259,15 +260,28 @@ pub const SYSTEMS: &[System] = &[
         folders: &["psx", "playstation", "ps1", "sony - playstation"],
         // Not .bin/.iso: other systems use them too, and a .cue/.m3u names its tracks anyway.
         extensions: &["chd", "cue", "pbp", "m3u", "ccd"],
-        cores: &["pcsx_rearmed"],
-        // Read 256 sectors (~600 KB) ahead on the core's CD thread, instead of 12: a library on
-        // a network share answers each read in tens to hundreds of milliseconds.
-        // Gaussian sound interpolation, as the console's own SPU does, for next to no CPU.
+        // Beetle PSX (Mednafen's PlayStation, the most accurate), its build that can also draw
+        // on a GPU. It needs the BIOS for the disc's region (`bios.rs`).
+        cores: &["mednafen_psx_hw"],
+        // Beetle draws in software, the most accurate way: with no hardware GPU, OpenGL would
+        // be Mesa's software renderer, slower at the same work. Discs are read on a thread
+        // (`async`), not on the emulation's, so a library on a network share, answering in tens
+        // to hundreds of milliseconds, does not stall the game; `precache` would hold the whole
+        // disc in memory, past a session's limit.
         options: &[
-            ("pcsx_rearmed_cd_readahead", "256"),
-            ("pcsx_rearmed_spu_interpolation", "gaussian"),
+            ("beetle_psx_hw_renderer", "software"),
+            ("beetle_psx_hw_cd_access_method", "async"),
         ],
-        gpu_options: &[],
+        // On a hardware GPU, Beetle draws with OpenGL at the console's own resolution, with
+        // PGXP: vertices kept at the precision the console computed them in, before it rounded
+        // them to whole pixels (less wobble and fewer seams), and textures mapped in
+        // perspective instead of warping. "Memory only" is PGXP's cheap mode; "memory + CPU"
+        // costs much more CPU and breaks geometry in some games.
+        gpu_options: &[
+            ("beetle_psx_hw_renderer", "hardware_gl"),
+            ("beetle_psx_hw_pgxp_mode", "memory only"),
+            ("beetle_psx_hw_pgxp_texture", "enabled"),
+        ],
         needs_gpu: false,
     },
     System {
@@ -761,11 +775,10 @@ mod tests {
     }
 
     #[test]
-    fn gpu_options_are_only_for_3d_systems_and_never_repeat_an_option() {
+    fn a_gpu_option_set_for_every_server_too_changes_its_value() {
         for s in SYSTEMS {
-            assert!(s.gpu_options.is_empty() || s.needs_gpu, "{}: draws on the CPU", s.id);
-            for (key, _) in s.gpu_options {
-                assert!(!s.options.iter().any(|(k, _)| k == key), "{}: {key} twice", s.id);
+            for (key, value) in s.gpu_options {
+                assert!(!s.options.contains(&(key, value)), "{}: {key} twice", s.id);
             }
         }
     }
@@ -808,6 +821,19 @@ mod tests {
         for id in ["nes", "snes", "megadrive", "gba", "psx"] {
             assert_eq!(threads(id), 1, "{id}");
         }
+    }
+
+    #[test]
+    fn playstation_draws_in_software_unless_on_a_hardware_gpu() {
+        let psx = by_id("psx").unwrap();
+        assert_eq!(psx.cores, ["mednafen_psx_hw"]);
+        assert!(!psx.needs_gpu, "plays on any server, and can run ahead");
+        let renderer = |options: &[(&str, &'static str)]| {
+            options.iter().find(|(k, _)| *k == "beetle_psx_hw_renderer").map(|(_, v)| *v)
+        };
+        assert_eq!(renderer(psx.options), Some("software"));
+        assert_eq!(renderer(psx.gpu_options), Some("hardware_gl"), "SovEmu offers no Vulkan");
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_pgxp_mode", "memory only")));
     }
 
     #[test]

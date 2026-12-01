@@ -47,7 +47,12 @@ pub const CORES: &[CoreLicence] = &[
         "Non-commercial",
         "https://github.com/libretro/Genesis-Plus-GX",
     ),
-    core("pcsx_rearmed", "PCSX-ReARMed", "GPLv2", "https://github.com/libretro/pcsx_rearmed"),
+    core(
+        "mednafen_psx_hw",
+        "Beetle PSX HW",
+        "GPLv2",
+        "https://github.com/libretro/beetle-psx-libretro",
+    ),
     core("fbneo", "FinalBurn Neo", "Non-commercial", "https://github.com/libretro/FBNeo"),
     core("picodrive", "PicoDrive", "MAME", "https://github.com/libretro/picodrive"),
     core(

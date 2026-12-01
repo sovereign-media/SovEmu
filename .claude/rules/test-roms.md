@@ -58,7 +58,7 @@ colour-bleed check and scroll test can be compared across systems, as #263 and #
   | fceumm, gambatte, mgba (pinobatch's ports) | `a` | `b` |
   | genesis_plus_gx | `y` | `start` |
   | mednafen_pce_fast | `a` | `b` |
-  | pcsx_rearmed (PS1 port) | `b` | `x` |
+  | pcsx_rearmed (PS1 port; fetched for the captures, not shipped: it needs no BIOS) | `b` | `x` |
 
   Some tests open a mode dialog first: press confirm once more.
 - **Check a clip before benching it.** Look at frames across the whole run (every 150 is
