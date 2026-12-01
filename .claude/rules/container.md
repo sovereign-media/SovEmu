@@ -94,16 +94,15 @@ web label against them. Cutting one, in order:
 SovEmu's ScreenScraper developer credentials are the repository secrets `SCREENSCRAPER_DEVID` and
 `SCREENSCRAPER_DEVPASSWORD`, passed as BuildKit secrets (`SOVEMU_BUILD_SCREENSCRAPER_*`,
 `docker-bake.hcl`) and built in by `SovEmu.Server/build.rs`: never build arguments, never in the
-tree. NAS credentials live in `.env` (gitignored and dockerignored; see `.env.example`), read by
-`compose.nas.yaml`.
+tree.
 
 ## Compose
 
 `compose.yaml` builds the image, mounts `./sovemu-data` at `/sov-data` and `./sovemu-data/roms` read-only at
 `/sov-library`, and runs the server. In a container the server cannot see the host's address, so
 `SovEmu__Streaming__AdvertiseAddress` (default `127.0.0.1` in compose) must be the address browsers
-reach the host on. `compose.gpu.yaml`, `compose.nvidia.yaml` and `compose.nas.yaml` add a GPU or
-the NAS library.
+reach the host on. A GPU or a NAS library is a few lines added to `compose.yaml`, which the
+docs show (3D Systems and the GPU, A Library on a NAS); the repository keeps no override files.
 
 ```bash
 docker build --platform linux/amd64 -f SovEmu.Backend/Dockerfile --target test .   # tests

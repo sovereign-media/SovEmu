@@ -153,16 +153,20 @@ so the emulator settings or `SovEmu__Systems__<id>__Options__<name>` change it, 
 devices decode the larger picture in time: for PS2 at 2×, for example, set
 `SovEmu__Systems__ps2__Options__pcsx2_upscale_multiplier=2x Native (~720p)`.
 
-- **Docker, AMD or Intel:** `docker compose -f compose.yaml -f compose.gpu.yaml up -d` passes
-  `/dev/dri` through. Set `SOVEMU_RENDER_GID` in `.env` to the group that owns the render node
-  (`stat -c %g /dev/dri/renderD128` on the host).
+- **Docker, AMD or Intel:** pass `/dev/dri` into the container and add the group that owns the
+  render node (`stat -c %g /dev/dri/renderD128` on the host): `devices` and `group_add` in
+  `compose.yaml`, or `--device` and `--group-add` on `docker run`.
 - **Docker, NVIDIA:** install NVIDIA's [container
-  toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) on the host, then
-  `docker compose -f compose.yaml -f compose.nvidia.yaml up -d`. The toolkit adds the host's
-  NVIDIA driver to the container; the image asks it for OpenGL/EGL and Vulkan.
-- **Kubernetes:** set `gpu.resources` to your GPU device plugin's resource (`amd.com/gpu: 1`,
-  `gpu.intel.com/i915: 1`, `nvidia.com/gpu: 1`), or use `gpu.hostDevice`. For NVIDIA, also set
-  `gpu.runtimeClassName: nvidia` if the cluster does not make NVIDIA's runtime the default.
+  toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) on the host and
+  reserve the GPU (`deploy.resources.reservations.devices` with `capabilities: [gpu, graphics,
+  utility]`, or `--gpus` on `docker run`). The toolkit adds the host's NVIDIA driver to the
+  container; the image asks it for OpenGL/EGL and Vulkan.
+- **Kubernetes:** request your GPU device plugin's resource in the container's limits
+  (`amd.com/gpu: 1`, `gpu.intel.com/i915: 1`, `nvidia.com/gpu: 1`), or mount the node's `/dev/dri`
+  with the render group in `supplementalGroups`. For NVIDIA, also set `runtimeClassName: nvidia`
+  if the cluster does not make NVIDIA's runtime the default.
+
+[3D Systems and the GPU](https://sovemu.com/docs/configuration/gpu) has the lines for each.
 - **Which GPUs:** AMD (radeonsi) and Intel (iris, crocus) through Mesa in the image; NVIDIA
   through NVIDIA's own driver (or Mesa's nouveau/NVK on the open-source driver).
 - **Dolphin** needs its `Sys` data folder. The image ships it beside the cores and overlays it on
@@ -296,17 +300,13 @@ Android and iOS clients all use it. The schema, with every type and field docume
 
 ## A library on a NAS
 
-`compose.nas.yaml` mounts an SMB share **read-only**. The share should hold a Batocera-style
-folder (`SOVEMU_NAS_PATH`) with `roms/<system>/` and `bios/`: only those two are mounted, `roms/`
-at `/sov-library` (the system folders at its root) and `bios/` at `/sov-bios`, used as it is (any
-layout), so nothing else of the share is visible in the container. Only the ROMs are read:
+A library on an SMB share is mounted **read-only** as two volumes. The share should hold a
+Batocera-style folder with `roms/<system>/` and `bios/`: `roms/` at `/sov-library` (the system
+folders at its root) and `bios/` at `/sov-bios` with `SovEmu__Paths__Bios=/sov-bios`, used as it is
+(any layout), so nothing else of the share is visible in the container. Only the ROMs are read:
 artwork folders beside them (`images/`, `videos/`) are skipped, and every game's artwork comes
-from ScreenScraper. Put the share, credentials and mode in `.env`, which git ignores (see
-`.env.example`), then:
-
-```bash
-docker compose -f compose.yaml -f compose.nas.yaml up -d
-```
+from ScreenScraper. [A Library on a NAS](https://sovemu.com/docs/library/nas) shows the volumes for
+`docker run`, Compose and Kubernetes.
 
 Choose how the server uses the share with `SovEmu__Library__Mode`:
 
@@ -598,10 +598,6 @@ server_settings_file`).
 | `SovEmu__Appearance__BackgroundDirectories__<n>` | none | More background folders, one per index, before `/sov-data/artwork/backgrounds`: WebP, PNG or JPEG images, offered by file name (`sunset-beach.png` is "Sunset beach"); one named like a built-in one replaces it. System photos of your own go in `/sov-data/artwork/systems/<system id>.webp` |
 | `SovEmu__Paths__Web`, `SovEmu__Paths__Worker`, `SovEmu__Paths__BuiltInArtwork` | set in the image | The built web client; the worker binary; the built-in artwork (`/opt/sovemu/artwork`, laid out as `/sov-data/artwork`) |
 | `RUST_LOG` | `info` | Log filter |
-| **compose.nas.yaml only** | | |
-| `SOVEMU_NAS_HOST`, `SOVEMU_NAS_PATH`, `SOVEMU_NAS_USER`, `SOVEMU_NAS_PASSWORD` | | The SMB share to mount read-only |
-| **compose.gpu.yaml only** | | |
-| `SOVEMU_RENDER_GID` | | The host group that owns `/dev/dri/renderD*` |
 
 Game workers start with an empty environment, apart from `PATH`, `HOME`, `TMPDIR`, `LANG` and
 `RUST_LOG`. Cores are third-party code, so they never see credentials.
