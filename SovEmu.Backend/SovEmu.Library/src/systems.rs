@@ -43,20 +43,35 @@ pub struct System {
 
 impl System {
     /// The shape of its games' boxes, width over height, as most of a library has them (the US
-    /// and European releases): the system's game cards take it, so box art fills them. Other
-    /// regions' boxes (a Super Famicom's, portrait) are fitted inside.
+    /// and European releases, as ScreenScraper's `box-2D` draws them): the system's game cards
+    /// take it, so box art fills them. Other regions' boxes (a Super Famicom's, portrait) are
+    /// fitted inside. The server prefers its own library's ([`median_aspect`]); this is the
+    /// shape until it has enough boxes to tell.
     pub fn box_aspect(&self) -> f64 {
         match self.id {
             // Landscape boxes.
             "snes" | "n64" | "virtualboy" => 1.4,
-            // CD jewel cases, square.
-            "psx" | "segacd" | "pcenginecd" | "dreamcast" => 1.0,
+            // A jewel case with its back's spine showing: PlayStation's US scans, 792×680.
+            "psx" => 1.17,
+            // CD jewel cases, square; GBA boxes are drawn square too.
+            "segacd" | "pcenginecd" | "dreamcast" | "gba" => 1.0,
             // Handhelds' small boxes, nearly square.
-            "gb" | "gbc" | "gba" | "ngp" | "ngpc" | "wswan" | "wswanc" => 0.9,
+            "gb" | "gbc" | "ngp" | "ngpc" | "wswan" | "wswanc" => 0.9,
             // DVD cases.
             "ps2" | "gamecube" => 0.7,
             // Cartridge boxes and clamshells, portrait; arcade flyers too.
             _ => 0.72,
+        }
+    }
+
+    /// The shape its games are shown at, width over height, as every client's player draws
+    /// them: a TV's 4:3, or `None` for a picture that keeps its own shape (the handhelds' panels
+    /// and the Vectrex's portrait tube), whatever size the core draws it at.
+    pub fn screen_aspect(&self) -> Option<f64> {
+        match self.id {
+            "gb" | "gbc" | "gba" | "gamegear" | "lynx" | "ngp" | "ngpc" | "wswan" | "wswanc"
+            | "virtualboy" | "vectrex" => None,
+            _ => Some(4.0 / 3.0),
         }
     }
 
@@ -748,6 +763,22 @@ pub(crate) fn parse_title(stem: &str) -> (String, String) {
     (title, tags.join(", "))
 }
 
+/// The fewest measured boxes a library's own shape for a system is taken from
+/// ([`median_aspect`]); with fewer, [`System::box_aspect`] stands.
+pub const MIN_MEASURED_BOXES: usize = 5;
+
+/// The middle of a system's measured box shapes (width over height), so its game cards fit
+/// most of its boxes; `None` with fewer than [`MIN_MEASURED_BOXES`].
+pub fn median_aspect(aspects: &[f64]) -> Option<f64> {
+    if aspects.len() < MIN_MEASURED_BOXES {
+        return None;
+    }
+    let mut sorted = aspects.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    Some(if sorted.len() % 2 == 1 { sorted[mid] } else { (sorted[mid - 1] + sorted[mid]) / 2.0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,6 +808,23 @@ mod tests {
         }
         assert!(by_id("snes").unwrap().box_aspect() > 1.0, "SNES boxes are landscape");
         assert!(by_id("nes").unwrap().box_aspect() < 1.0, "NES boxes are portrait");
+    }
+
+    #[test]
+    fn consoles_are_shown_at_4_3_and_handhelds_at_their_own_shape() {
+        assert_eq!(by_id("snes").unwrap().screen_aspect(), Some(4.0 / 3.0));
+        assert_eq!(by_id("psx").unwrap().screen_aspect(), Some(4.0 / 3.0));
+        assert_eq!(by_id("gba").unwrap().screen_aspect(), None);
+        assert_eq!(by_id("vectrex").unwrap().screen_aspect(), None);
+    }
+
+    #[test]
+    fn a_librarys_box_shape_is_its_middle_one() {
+        assert_eq!(median_aspect(&[]), None);
+        assert_eq!(median_aspect(&[0.7, 0.73]), None, "too few to tell");
+        let psx = [1.0, 1.165, 1.165, 1.165, 0.71, 1.165, 1.0];
+        assert_eq!(median_aspect(&psx), Some(1.165));
+        assert_eq!(median_aspect(&[0.7, 0.71, 0.72, 0.73, 0.74, 0.75]), Some(0.725));
     }
 
     #[test]

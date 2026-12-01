@@ -27,6 +27,8 @@ pub(crate) struct SystemSummary {
     /// For a 3D system: `gpu`, `software` (slow) or `off` (unplayable here).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) rendering: Option<sovemu_sessions::gpu::Mode>,
+    /// Its games' box shape, width over height: the library's own, else the table's.
+    pub(crate) box_aspect: f64,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -70,6 +72,13 @@ pub(crate) struct Game {
     /// A downloaded gameplay video (the same folder), served as `video`.
     #[serde(skip)]
     pub(crate) box_video: Option<String>,
+    /// The shapes (width over height) of its box art, screenshot and logo, as measured.
+    #[serde(skip)]
+    pub(crate) box_art_aspect: Option<f64>,
+    #[serde(skip)]
+    pub(crate) screenshot_aspect: Option<f64>,
+    #[serde(skip)]
+    pub(crate) marquee_aspect: Option<f64>,
     /// How many discs (1 for most games).
     pub(crate) discs: i64,
     /// One of this user's favourites (filled in by `collections::mark_favourites`).
@@ -141,6 +150,7 @@ pub(crate) async fn list_systems(state: &AppState) -> ApiResult<Vec<SystemSummar
             playable: find_core(state, s).is_some()
                 && (!s.needs_gpu || state.gpu.mode != sovemu_sessions::gpu::Mode::Off),
             rendering: s.needs_gpu.then_some(state.gpu.mode),
+            box_aspect: state.box_shapes.of(s),
         })
         .collect();
     Ok(summaries)
@@ -163,7 +173,8 @@ pub(crate) const GAME_COLUMNS: &str =
      CASE WHEN m.title IS NOT NULL AND m.title != g.title THEN g.title END AS file_title,
      m.description, m.release_date, m.developer, m.publisher, m.genre, m.players, m.rating,
      m.esrb, m.modes, m.series, m.themes,
-     m.box_art, m.screenshot, m.marquee, m.video AS box_video, g.release, g.parts,
+     m.box_art, m.screenshot, m.marquee, m.video AS box_video,
+     m.box_art_aspect, m.screenshot_aspect, m.marquee_aspect, g.release, g.parts,
      MAX(1, (SELECT COUNT(*) FROM game_discs d WHERE d.game_id = g.id)) AS discs";
 
 /// What a list of games carries for this user beyond its rows: which are favourites, and the
@@ -677,24 +688,37 @@ pub(crate) struct SaveSlot {
     /// Unix seconds.
     pub saved_at: u64,
     pub screenshot: bool,
+    /// The shape its screenshot is shown at ([`screenshot_aspect`]); `None` without one.
+    pub screenshot_aspect: Option<f64>,
 }
 
 /// A game's save slots (0 is the auto save), from the files in its state folder.
 pub(crate) fn slots(state: &AppState, user_id: i64, game: &Game) -> Vec<SaveSlot> {
     let (_, dir) = save_dirs(state, user_id, game);
-    (0..=MAX_SLOT).filter_map(|slot| slot_in(&dir, slot)).collect()
+    (0..=MAX_SLOT).filter_map(|slot| slot_in(&dir, &game.system, slot)).collect()
 }
 
 /// One save state of the game, if it has been saved (slot 0 is the auto save).
 pub(crate) fn slot(state: &AppState, user_id: i64, game: &Game, slot: u32) -> Option<SaveSlot> {
     let (_, dir) = save_dirs(state, user_id, game);
-    slot_in(&dir, slot)
+    slot_in(&dir, &game.system, slot)
 }
 
-fn slot_in(dir: &std::path::Path, slot: u32) -> Option<SaveSlot> {
+fn slot_in(dir: &std::path::Path, system: &str, slot: u32) -> Option<SaveSlot> {
     let meta = std::fs::metadata(dir.join(format!("slot{slot}.state"))).ok()?;
     let saved_at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some(SaveSlot { slot, saved_at, screenshot: dir.join(format!("slot{slot}.png")).is_file() })
+    let png = dir.join(format!("slot{slot}.png"));
+    let screenshot = png.is_file();
+    let screenshot_aspect = screenshot.then(|| screenshot_aspect(system, &png)).flatten();
+    Some(SaveSlot { slot, saved_at, screenshot, screenshot_aspect })
+}
+
+/// The shape a save's screenshot is shown at, as the player shows its game: its system's screen
+/// ([`System::screen_aspect`]), or for a handheld the picture's own (from its header).
+fn screenshot_aspect(system: &str, png: &std::path::Path) -> Option<f64> {
+    systems::by_id(system)
+        .and_then(|s| s.screen_aspect())
+        .or_else(|| sovemu_library::artwork::aspect(png))
 }
 
 pub(crate) async fn state_screenshot(
