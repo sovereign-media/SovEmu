@@ -94,6 +94,8 @@ jobs:
               - scripts/pin.sh
               - scripts/cores.list
               - scripts/install-cores.sh
+              # How it is published (an annotated index, for GHCR's package page).
+              - scripts/publish-image.sh
 
   backend:
     needs: changes
@@ -432,12 +434,15 @@ jobs:
 
       # The merge queue publishes the commit it tested, as `sha-<commit>`: the commit main gets
       # when the queue merges, which main then tags (next step) instead of building it again.
+      # Every publish ends in scripts/publish-image.sh, which points the tags at an index annotated
+      # with the image's OCI labels: GHCR's package page reads its description from there.
       - name: Publish the queue's image
         if: github.event_name == 'merge_group'
         working-directory: .
         run: |
           docker tag sovemu:ci "$IMAGE:sha-$GITHUB_SHA"
           docker push "$IMAGE:sha-$GITHUB_SHA"
+          scripts/publish-image.sh "$IMAGE:sha-$GITHUB_SHA" "sha-$GITHUB_SHA"
 
       # Every push to main that passed the tests and the smoke test is published, as the image
       # tested (no rebuild): `bleeding` moves with main, `bleeding-<UTC yyyymmddHHMMSS>` is fixed
@@ -460,12 +465,12 @@ jobs:
             tags=(bleeding "bleeding-$stamp")
           fi
           if [ "$QUEUED" = true ]; then
-            docker buildx imagetools create -t "$IMAGE:bleeding" -t "$IMAGE:bleeding-$stamp" "$IMAGE:sha-$GITHUB_SHA"
+            scripts/publish-image.sh "$IMAGE:sha-$GITHUB_SHA" bleeding "bleeding-$stamp"
           else
-            for tag in "${tags[@]}"; do
-              docker tag sovemu:ci "$IMAGE:$tag"
-              docker push "$IMAGE:$tag"
-            done
+            # Pushed once, under its fixed tag, then published under them all.
+            docker tag sovemu:ci "$IMAGE:bleeding-$stamp"
+            docker push "$IMAGE:bleeding-$stamp"
+            scripts/publish-image.sh "$IMAGE:bleeding-$stamp" "${tags[@]}"
           fi
           echo "Published \`$IMAGE:bleeding-$stamp\` ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
 
@@ -485,10 +490,9 @@ jobs:
           if [ "$KIND" = rc ]; then
             tags+=(rc "rc-$SOVEMU_STAMP")
           fi
-          for tag in "${tags[@]}"; do
-            docker tag sovemu:ci "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
-          done
+          docker tag sovemu:ci "$IMAGE:$VERSION"
+          docker push "$IMAGE:$VERSION"
+          scripts/publish-image.sh "$IMAGE:$VERSION" "${tags[@]}"
           echo "Published \`$IMAGE:$VERSION\` ($KIND, $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
 
   coverage:
