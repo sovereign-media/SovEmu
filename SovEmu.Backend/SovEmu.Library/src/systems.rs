@@ -786,6 +786,65 @@ mod tests {
         assert!(gamecube.gpu_options.contains(&("dolphin_max_anisotropy", "2")));
     }
 
+    /// Fields of one line of `core-options.csv` (RFC 4180: quoted fields, `""` a quote).
+    fn csv_fields(line: &str) -> Vec<String> {
+        let (mut fields, mut field, mut quoted, mut chars) =
+            (Vec::new(), String::new(), false, line.chars().peekable());
+        while let Some(c) = chars.next() {
+            match (c, quoted) {
+                ('"', true) if chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                ('"', _) => quoted = !quoted,
+                (',', false) => fields.push(std::mem::take(&mut field)),
+                _ => field.push(c),
+            }
+        }
+        fields.push(field);
+        fields
+    }
+
+    #[test]
+    fn the_core_options_list_has_every_default_sovemu_sets_and_no_other() {
+        // Written by `examples/core_options_csv.rs` from what the shipped cores declare.
+        let csv = include_str!("../core-options.csv");
+        let mut lines = csv.lines();
+        let head = csv_fields(lines.next().unwrap());
+        let col = |name: &str| head.iter().position(|h| h == name).unwrap();
+        let (system, core, choice, option) =
+            (col("system"), col("core"), col("core_choice"), col("option"));
+        let (ours, gpu) = (col("sovemu_default"), col("sovemu_default_on_gpu"));
+        let rows: Vec<Vec<String>> = lines.map(csv_fields).collect();
+        assert!(rows.iter().all(|r| r.len() == head.len()), "a row with the wrong field count");
+        for s in SYSTEMS {
+            // FinalBurn Neo declares its options only once a game is loaded.
+            if s.cores == ["fbneo"] {
+                continue;
+            }
+            let row = |key: &str| {
+                rows.iter()
+                    .find(|r| r[system] == s.id && r[choice] == "default" && r[option] == key)
+            };
+            for (key, value) in s.options {
+                let r = row(key).unwrap_or_else(|| panic!("{}: {key} is not a core option", s.id));
+                assert_eq!(r[ours], *value, "{}: {key}: rerun scripts/core-options.sh", s.id);
+            }
+            for (key, value) in s.gpu_options {
+                let r = row(key).unwrap_or_else(|| panic!("{}: {key} is not a core option", s.id));
+                assert_eq!(r[gpu], *value, "{}: {key}: rerun scripts/core-options.sh", s.id);
+            }
+        }
+        for r in &rows {
+            let s = by_id(&r[system]).unwrap_or_else(|| panic!("no system {}", r[system]));
+            assert!(s.cores.contains(&r[core].as_str()), "{}: not its core {}", s.id, r[core]);
+            let set = |list: &[(&str, &str)]| list.iter().any(|(k, _)| *k == r[option]);
+            let first = r[choice] == "default";
+            assert_eq!(!r[ours].is_empty(), first && set(s.options), "{}: {}", s.id, r[option]);
+            assert_eq!(!r[gpu].is_empty(), first && set(s.gpu_options), "{}: {}", s.id, r[option]);
+        }
+    }
+
     #[test]
     fn a_gpu_option_set_for_every_server_too_changes_its_value() {
         for s in SYSTEMS {

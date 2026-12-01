@@ -203,6 +203,13 @@ that flicker every other frame, which some games use for transparency
 (`beetle_psx_hw_cd_access_method=async`), so a slow share does not stall the game; and the GPU
 enhancements (see [3D systems and the GPU](#3d-systems-and-the-gpu)).
 
+Every option the shipped cores declare is in
+[`core-options.csv`](SovEmu.Backend/SovEmu.Library/core-options.csv), a row per system and
+option: its environment variable, the core's description and values, its default, SovEmu's
+default (and its default on a GPU), and SovEmu's notes on what it costs a stream. FinalBurn Neo
+declares its options only while a game runs, so arcade and Neo Geo have no rows.
+`scripts/core-options.sh` writes it.
+
 The environment always wins, and those settings show as locked on the page. The page also
 lists the admin's changes as environment variables to copy into `.env` or the Helm values, so
 the configuration never depends on the page. In the API: the `emulatorSettings` query and the

@@ -25,6 +25,12 @@ paths:
   Mesa).
 - **A new core needs its licence** in `src/cores.rs`; a test checks that table against
   `cores.list`.
+- **`core-options.csv` lists every option the shipped cores declare** (per system, with its
+  environment variable, SovEmu's defaults and notes on its cost), for the documentation site to
+  link to. `scripts/core-options.sh <cores dir>` writes it from the cores and
+  `examples/core_options_csv.rs`, whose notes say what SovEmu knows of an option: rerun it after
+  a new release, a change to a system's `options` or `gpu_options`, or a new note, and copy it to
+  SovEmu.Docs `public/core-options.csv`. A test fails while it and the systems table disagree.
 - **Artwork layout** is `layout`: the built-in artwork in `/opt/sovemu/artwork` is laid out
   exactly as `/sov-data/artwork`, where a file at the same path replaces the built-in one. A new
   kind of image gets a folder in both. Never ship third-party bezel art.
