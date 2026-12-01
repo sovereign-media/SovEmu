@@ -2614,9 +2614,13 @@ async fn admins_see_whether_telemetry_is_exported() {
 async fn everyone_sees_the_build_and_admins_the_attributions() {
     let mut h = Harness::new("about", false).await;
     h.sign_up_admin().await;
-    let q = "{ buildInfo { version webRelease libretroRelease licence source } }";
+    let q = "{ buildInfo { version webRelease libretroRelease licence source startedAt } }";
     let build = h.ok(q, json!({})).await["buildInfo"].clone();
+    // Run from a checkout, unpublished: the crate's version.
     assert_eq!(build["version"], env!("CARGO_PKG_VERSION"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let started = build["startedAt"].as_f64().unwrap();
+    assert!(started > 0.0 && started <= now.as_secs_f64(), "{build}");
     // A server run from a checkout has no build.json, so no web client release to name.
     assert_eq!(build["webRelease"], Value::Null);
     assert_eq!(build["libretroRelease"], sovemu_library::cores::LIBRETRO_RELEASE);
@@ -2629,6 +2633,22 @@ async fn everyone_sees_the_build_and_admins_the_attributions() {
     assert_eq!(a["services"][0], json!({"name": "ScreenScraper", "licence": "CC BY-NC-SA 4.0"}));
     assert_eq!(a["fbneoCommit"].as_str().unwrap().len(), 40);
     assert!(a["components"].as_array().unwrap().iter().any(|c| c["commit"].is_string()));
+}
+
+#[tokio::test]
+async fn everyone_sees_their_own_account_and_only_admins_others() {
+    let mut h = Harness::new("me", false).await;
+    h.sign_up_admin().await;
+    h.switch_to_new_viewer("kid").await;
+    let q = "{ me { user { username role } joinedAt signIns { id } gamesPlayed starts \
+             lastPlayedAt saveBytes saveFiles } }";
+    let me = h.ok(q, json!({})).await["me"].clone();
+    assert_eq!(me["user"], json!({"username": "kid", "role": "VIEWER"}));
+    assert!(me["joinedAt"].as_str().is_some_and(|j| j.len() == 19), "{me}");
+    assert_eq!(me["signIns"].as_array().map(Vec::len), Some(1), "this sign-in: {me}");
+    assert_eq!((me["gamesPlayed"].clone(), me["lastPlayedAt"].clone()), (json!(0), Value::Null));
+    // Someone else's account is still the admin's alone.
+    assert_eq!(h.err("{ user(id: 1) { joinedAt } }", json!({})).await.0, "FORBIDDEN");
 }
 
 #[tokio::test]

@@ -1529,6 +1529,7 @@ async fn shutdown_signal() {
 const JOBS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn main() -> Result<()> {
+    about::started();
     normalize_environment();
     let config = Config::parse_with_sources(std::env::args_os());
     if let Some(dir) = &config.write_artwork {

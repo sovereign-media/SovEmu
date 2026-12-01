@@ -413,6 +413,11 @@ jobs:
             fi
           done
           docker inspect -f '{{ range $k, $v := .Config.Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' sovemu:ci
+          # buildInfo.version, which the apps show, is the published version, not the crate's.
+          if ! docker run --rm sovemu:ci cat /opt/sovemu/bin/build.json | grep -qF "\"version\":\"$SOVEMU_VERSION\""; then
+            echo "::error::build.json does not name $SOVEMU_VERSION"
+            exit 1
+          fi
 
       # A release reports the version it is tagged with (the Release step checked the workspace's
       # version; this checks the binary), and carries the pinned web client.
