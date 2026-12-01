@@ -1563,8 +1563,9 @@ async fn checks_bios_files_per_system() {
     h.sign_up_admin().await;
     let bios = h.dir.join("bios");
     assert!(bios.join("ps2").is_dir() && bios.join("snes").is_dir(), "the recommended layout");
-    // A PCSX-ReARMed BIOS in the wrong case, and a Neo Geo set beside the games.
-    std::fs::write(bios.join("psx/SCPH1001.BIN"), vec![0u8; 512 * 1024]).unwrap();
+    // An American PlayStation BIOS under another name Beetle reads, in the wrong case, and a
+    // Neo Geo set beside the games.
+    std::fs::write(bios.join("psx/SCPH-7003.BIN"), vec![0u8; 512 * 1024]).unwrap();
     std::fs::create_dir_all(h.dir.join("roms/neogeo")).unwrap();
     std::fs::write(h.dir.join("roms/neogeo/neogeo.zip"), b"zip").unwrap();
     // Only systems with games are listed: give each one checked here a game.
@@ -1586,15 +1587,17 @@ async fn checks_bios_files_per_system() {
     assert_eq!(get("ps2")["bios"]["state"], "MISSING");
     assert_eq!(get("neogeo")["biosMissing"], false, "found beside the games");
     assert_eq!(get("neogeo")["bios"]["state"], "WARNING", "not the known version");
+    assert_eq!(get("psx")["biosMissing"], false, "a region without one boots OpenBIOS");
     let psx = get("psx")["bios"].clone();
-    assert_eq!(psx["state"], "WARNING", "used, though not a known dump");
+    assert_eq!(psx["state"], "INCOMPLETE");
     assert_eq!(psx["folder"], "psx");
-    assert_eq!(psx["groups"][0]["importance"], "RECOMMENDED");
-    assert_eq!(psx["groups"][0]["anyOne"], true);
-    let files = psx["groups"][0]["files"].as_array().unwrap();
-    let scph1001 = files.iter().find(|f| f["name"] == "scph1001.bin").unwrap();
-    assert_eq!(scph1001["state"], "UNVERIFIED", "found by its name in any case");
-    assert_eq!(scph1001["foundAt"], "psx/SCPH1001.BIN");
+    let groups = psx["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["importance"] == "RECOMMENDED"));
+    assert_eq!(groups.iter().filter(|g| g["satisfied"] == true).count(), 1, "the American one");
+    let usa = &groups[0]["files"][0];
+    assert_eq!(usa["name"], "scph5501.bin", "linked as the name Beetle reads first");
+    assert_eq!(usa["state"], "UNVERIFIED", "found by its name in any case");
+    assert_eq!(usa["foundAt"], "psx/SCPH-7003.BIN");
     let lynx = get("lynx");
     assert_eq!(lynx["biosMissing"], true, "Handy needs its boot ROM");
     assert_eq!(lynx["bios"]["groups"][0]["files"][0]["name"], "lynxboot.img");

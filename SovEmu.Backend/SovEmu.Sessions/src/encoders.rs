@@ -146,7 +146,7 @@ impl VideoSettings {
 }
 
 /// How the test times the encoder: as a session of a 2D game is encoded (the test's sizes are a
-/// 2D game's), with `SovEmu__Streaming__Video__Threads` and `ScreenContent` when set.
+/// 2D game's): one thread, tuned for screen content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSettings {
     pub video: VideoSettings,

@@ -15,7 +15,13 @@ Nothing needs click-ops.
 
 - **A new setting is a `SovEmu__<Area>__<Name>` variable on `Config`** (`main.rs`): PascalCase
   levels joined by `__`, as .NET and Sovereign name theirs, read in any letter case. It also gets
-  a row in the README's table and a line in `.env.example`.
+  a row in the README's table, a line in `.env.example`, a group and a **tier** in
+  `configuration.rs` (setup, preference, tuning, housekeeping or internal: how likely an admin is
+  to set it), and a fresh `SovEmu.Server/server-settings.csv`
+  (`UPDATE_SETTINGS=1 cargo test -p sovemu-server server_settings_file`), copied to SovEmu.Docs
+  `public/server-settings.csv`. The docs' Settings Reference shows only the setup tier.
+- **A setting with a measured default per system is set per system only**
+  (`SovEmu__Systems__<id>__…`): a server-wide one would replace every system's default at once.
 - **Lists and maps use the `__` hierarchy**: one entry per index (`SovEmu__Users__0__Username`,
   `__1`), maps by key (`SovEmu__Systems__psx__Options__<name>`), parsed in `structured.rs` and
   gathered by `environment_changes` in `main.rs`.

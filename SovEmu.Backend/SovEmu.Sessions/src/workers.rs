@@ -209,7 +209,7 @@ pub struct Launch {
     /// `SovEmu__Systems__<id>__VideoThreads`, as the server resolved it).
     pub video_threads: u32,
     /// VP9 tuned for screen content rather than camera pictures (`--video-screen-content`:
-    /// `SovEmu__Streaming__Video__ScreenContent`, or the system's default, on for 2D).
+    /// `SovEmu__Systems__<id>__ScreenContent`, or the system's default, on for 2D).
     pub screen_content: bool,
     /// What its worker may use (the system's `SovEmu__Systems__<id>__Limits__*`, as the server
     /// resolved them).

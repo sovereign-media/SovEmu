@@ -56,8 +56,10 @@ pub struct SystemSpec {
     pub run_ahead: Option<u32>,
     /// How many times its games' pictures are scaled up before they are encoded (1 or 2).
     pub prescale: Option<u32>,
-    /// Threads a VP8 frame of its games is encoded on (1 to 8).
+    /// Threads a frame of its games is encoded on (1 to 8).
     pub video_threads: Option<u32>,
+    /// Whether VP9 is tuned for screen content (flat colour, sharp edges) for its games.
+    pub screen_content: Option<bool>,
     /// What its sessions' workers may use.
     pub limits: LimitsSpec,
 }
@@ -176,11 +178,15 @@ pub(crate) fn systems(vars: &[(String, String)]) -> Result<BTreeMap<String, Syst
                         let var = format!("SovEmu__Systems__{id}__VideoThreads");
                         spec.video_threads = Some(parse_video_threads(&var, &value)?)
                     }
+                    "SCREENCONTENT" => {
+                        let var = format!("SovEmu__Systems__{id}__ScreenContent");
+                        spec.screen_content = Some(parse_bool(&var, &value)?)
+                    }
                     limit if limit.starts_with("LIMITS") => {
                         parse_limit(&id, &limit["LIMITS".len()..], &value, &mut spec.limits)?
                     }
                     other => bail!(
-                        "{var}: unknown setting {other:?} (Core, Enabled, Decoration, RunAhead, Prescale, VideoThreads, Limits__<limit> or Options__<name>)"
+                        "{var}: unknown setting {other:?} (Core, Enabled, Decoration, RunAhead, Prescale, VideoThreads, ScreenContent, Limits__<limit> or Options__<name>)"
                     ),
                 }
             }
@@ -239,7 +245,7 @@ fn parse_limit(id: &str, limit: &str, value: &str, limits: &mut LimitsSpec) -> R
     Ok(())
 }
 
-/// A pre-scale: 1 (off) or 2, as `SovEmu__Streaming__Video__Prescale` takes.
+/// A pre-scale: 1 (off) or 2.
 fn parse_prescale(var: &str, value: &str) -> Result<u32> {
     match value.trim() {
         "1" => Ok(1),
@@ -248,7 +254,7 @@ fn parse_prescale(var: &str, value: &str) -> Result<u32> {
     }
 }
 
-/// VP8's encoding threads: 1 to 8, as `SovEmu__Streaming__Video__Threads` takes.
+/// A video encoder's threads: 1 to 8.
 fn parse_video_threads(var: &str, value: &str) -> Result<u32> {
     match value.trim().parse() {
         Ok(threads @ 1..=8) => Ok(threads),
@@ -461,6 +467,21 @@ mod tests {
             let err = systems(&vars(&[("SovEmu__Systems__ps2__VideoThreads", bad)])).unwrap_err();
             assert!(format!("{err:#}").contains("SovEmu__Systems__ps2__VideoThreads"), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn screen_content_is_set_per_system() {
+        let vars = |pairs: &[(&str, &str)]| {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<Vec<_>>()
+        };
+        let s = systems(&vars(&[
+            ("SovEmu__Systems__ps2__ScreenContent", "true"),
+            ("SovEmu__Systems__snes__screen_content", "off"),
+        ]))
+        .unwrap();
+        assert_eq!((s["ps2"].screen_content, s["snes"].screen_content), (Some(true), Some(false)));
+        let bad = systems(&vars(&[("SovEmu__Systems__ps2__ScreenContent", "maybe")]));
+        assert!(bad.unwrap_err().to_string().contains("SovEmu__Systems__ps2__ScreenContent"));
     }
 
     #[test]

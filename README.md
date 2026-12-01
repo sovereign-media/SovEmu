@@ -96,7 +96,7 @@ that have games: sort it by any column, or search it by system or file name.
 |---|---|---|
 | `bios/ps2/` | any PS2 BIOS dump, any name (`*.bin`) | **no games start** |
 | `bios/neogeo/` | `neogeo.zip` (or beside the games in `roms/neogeo/`) | **no games start** |
-| `bios/psx/` | one of `scph5501.bin`, `scph5500.bin`, `scph5502.bin`, `scph1001.bin`, `scph7001.bin`, `scph101.bin` | built-in BIOS: most games play |
+| `bios/psx/` | `scph5501.bin` (USA; or `scph5503.bin`, `scph7003.bin`), `scph5502.bin` (Europe; or `scph5552.bin`), `scph5500.bin` (Japan), one per region you play | OpenBIOS, the free BIOS the image ships: most games play |
 | `bios/dreamcast/` | `dc_boot.bin`; optionally `dc_flash.bin` | built-in BIOS: many games play |
 | `bios/gba/` | `gba_bios.bin` | built-in BIOS: almost every game plays |
 | `bios/fbneo/` | `neogeo.zip`, for Neo Geo games in the arcade folder | those games only |
@@ -134,8 +134,14 @@ GPU probe:
 The API's `gpu` query (admin) returns the same, and each 3D system's `rendering` is `GPU`,
 `SOFTWARE` or `OFF`.
 
-On a hardware GPU, integrated ones included, GameCube also starts with 4× anisotropic filtering
-and shaders compiled in the background; in software or on a hypervisor's adapter it does not.
+On a hardware GPU, integrated ones included, GameCube also starts with 4× anisotropic filtering and
+shaders compiled in the background, and PlayStation games draw on the GPU with PGXP (models that no
+longer wobble, textures in perspective) and in 32-bit colour without the console's dithering, whose
+grain costs a stream most of its bits
+([docs/research/psx-dithering-2026-12.md](docs/research/psx-dithering-2026-12.md)); in software or
+on a hypervisor's adapter they do not, and PlayStation games draw with Beetle PSX's own software
+renderer, as on a server without a GPU. PlayStation is not a 3D system here: it plays on any server,
+and can run ahead.
 Dreamcast, GameCube and PS2 draw at the console's own resolution everywhere (N64's core draws at
 640×480): every pixel of a higher one is encoded, sent and decoded, and at 2× a Fire TV took
 18–26 ms to decode a frame, more than a frame lasts at 60 fps, while the server's read back and
@@ -187,15 +193,25 @@ A game starts with each setting taken from these, in order, the last one winning
 3. the admin's choice;
 4. the environment (`SovEmu__Systems__<id>__Options__<name>`).
 
-SovEmu's own defaults beyond saves and memory cards: the NES, Sega (Genesis Plus GX) and PC
-Engine systems draw every sprite on a line, past the console's limit, so busy scenes stop
-flickering (`fceumm_nospritelimit`, `genesis_plus_gx_no_sprite_limit`, `pce_fast_nospritelimit`;
-a few games used the limit to hide a sprite, and show it for a moment); GBA blends the pixels
+SovEmu's own defaults beyond saves and memory cards: the NES, SNES, Sega, PC Engine and
+ColecoVision systems draw every sprite on a line, past the console's limit, so busy scenes stop
+flickering (`fceumm_nospritelimit`, `snes9x_reduce_sprite_flicker`,
+`genesis_plus_gx_no_sprite_limit`, `picodrive_sprlim`, `pce_fast_nospritelimit`,
+`gearcoleco_no_sprite_limit`; a few games used the limit to hide a sprite, and show it for a
+moment); Vectrex draws with its emulator's own renderer at 330×410 (`vecx_use_hw=Software`), not
+OpenGL at 824×1024, six times the pixels to stream; GBA blends the pixels
 that flicker every other frame, which some games use for transparency
 (`mgba_interframe_blending=mix_smart`); NES sound is resampled at high quality
-(`fceumm_sndquality=High`); PlayStation sound uses Gaussian interpolation; and the 3D systems'
-GPU enhancements (see
-[3D systems and the GPU](#3d-systems-and-the-gpu)).
+(`fceumm_sndquality=High`); PlayStation discs are read on a thread of their own
+(`beetle_psx_hw_cd_access_method=async`), so a slow share does not stall the game; and the GPU
+enhancements (see [3D systems and the GPU](#3d-systems-and-the-gpu)).
+
+Every option the shipped cores declare is in
+[`core-options.csv`](SovEmu.Backend/SovEmu.Library/core-options.csv), a row per system and
+option: its environment variable, the core's description and values, its default, SovEmu's
+default (and its default on a GPU), and SovEmu's notes on what it costs a stream. FinalBurn Neo
+declares its options only while a game runs, so arcade and Neo Geo have no rows.
+`scripts/core-options.sh` writes it.
 
 The environment always wins, and those settings show as locked on the page. The page also
 lists the admin's changes as environment variables to copy into `.env` or the Helm values, so
@@ -436,7 +452,7 @@ Folder names follow Recalbox and Batocera; the aliases each system also accepts 
 | `intellivision` | Intellivision | FreeIntv |
 | `colecovision` | ColecoVision | Gearcoleco |
 | `vectrex` | Vectrex | vecx |
-| `psx` | PlayStation | PCSX-ReARMed |
+| `psx` | PlayStation | Beetle PSX HW (with OpenBIOS where there is no BIOS: see [BIOS files](#bios-files)) |
 | `fbneo`, `neogeo` | Arcade, Neo Geo | FinalBurn Neo |
 | `n64`, `dreamcast`, `gamecube`, `ps2` | Nintendo 64, Dreamcast, GameCube, PlayStation 2 | Mupen64Plus-Next, Flycast, Dolphin, LRPS2 (3D: see [3D systems and the GPU](#3d-systems-and-the-gpu)) |
 
@@ -456,6 +472,11 @@ Names follow the hierarchy .NET (and Sovereign) use: `SovEmu__<Area>__<Name>`, P
 joined by a double underscore, read in any letter case (`SOVEMU__HTTP__LISTEN` works too). A list
 takes one entry per index, `SovEmu__Network__TrustedProxyNetwork__0`, `__1`, …, in order; one plain
 value (`SovEmu__Http__PublicUrl=https://…`) still works for a list of one.
+
+[`server-settings.csv`](SovEmu.Backend/SovEmu.Server/server-settings.csv) has this table's rows with
+a tier each (setup, preference, tuning, housekeeping, internal), for the documentation site to link
+to; a test regenerates it from this table (`UPDATE_SETTINGS=1 cargo test -p sovemu-server
+server_settings_file`).
 
 | Variable | Default | What |
 |---|---|---|
@@ -485,7 +506,7 @@ value (`SovEmu__Http__PublicUrl=https://…`) still works for a list of one.
 | `SovEmu__Paths__Cores` | `cores` (`/opt/sovemu/cores`) | libretro cores |
 | `SovEmu__Library__Cache__LargeGameMegabytes` | `64` | `cache` mode: larger games are cached after their session, not before |
 | `SovEmu__Library__CopyThreads` | `4` | Files copied at once by the mirror sync |
-| `SovEmu__Systems__<id>__Core`, `__Enabled`, `__Decoration`, `__RunAhead`, `__Prescale`, `__VideoThreads`, `__Limits__<limit>`, `__Options__<name>` | none | Per-system core, hiding a system, decoration set, run-ahead frames (0-4, 2D systems), pre-scale (1 or 2, see `SovEmu__Streaming__Video__Prescale`), encoding threads (1 to 8, see `SovEmu__Streaming__Video__Threads`), what its games may use (`MemoryMegabytes`, `Cpus`, `Threads`, `OpenFiles`, see `SovEmu__Sessions__Limits__*`), core options (see below) |
+| `SovEmu__Systems__<id>__Core`, `__Enabled`, `__Decoration`, `__RunAhead`, `__Prescale`, `__VideoThreads`, `__ScreenContent`, `__Limits__<limit>`, `__Options__<name>` | none | Per-system core, hiding a system, decoration set, run-ahead frames (0-4, 2D systems), and core options (see below). Pre-scale, encoding threads, screen-content tuning and what its games may use (`MemoryMegabytes`, `Cpus`, `Threads`, `OpenFiles`) have rows of their own below: each system has its own measured default, so there is no setting for every system at once (but `OpenFiles`) |
 | `SovEmu__Collections__<n>__Name`, `__Games__<m>` | none | A shared collection everyone sees, its games as `<system id>/<file name>` (`nes/Super Stand-in (USA).nes`), in order. Kept in step after each scan; locked on the admin page, which offers the collections made there in this form. A collection no longer declared is deleted |
 | `SovEmu__Controllers__<n>__Id`, `__Bindings`, `__System`, `__Name` | none | Default button mapping for a controller model (`xbox`, `dualsense`, `pad:<vendor>:<product>`, `keyboard` …), as `south:B,east:A,…`: see [docs/CONTROLLERS.md](docs/CONTROLLERS.md). Wins over the admin page; a user's own mapping wins over both |
 | **Game information** | | |
@@ -514,23 +535,23 @@ value (`SovEmu__Http__PublicUrl=https://…`) still works for a list of one.
 | `SovEmu__Streaming__Video__Kbps` | `5000` | Video bitrate a stream starts at. It then adapts throughout the stream: up while the connection has headroom and down on congestion (the send-bandwidth estimate, when the stream is sending more than it leaves: an estimate the stream is already under cuts nothing, since a quiet picture makes the estimator read low on a link with room to spare. A fall is checked against the client's own report, sent once a second. Trouble it has just shown (packets lost, a keyframe asked for, or for two samples running frames arriving short or a long round trip) is believed at once. On a link that has shown no trouble yet, a client reporting a clean link overrules the estimator: it starts again from where it was and the bitrate stays, since over Wi-Fi the estimator also falls when packets merely arrive unevenly. A client that sends no stats, or a link that has shown trouble before, gets one such pass in five seconds, and a second fall is believed. A fall that is believed leaves a ceiling at 85% of what was being sent, which the bitrate does not climb past; the ceiling is tried 5% higher after 30 seconds without a fall (a try that stands doubles the next step, to 20%; one that fails goes back to the ceiling that stood and waits twice as long, to 5 minutes). One fall cuts to no less than half the ceiling), and down while the client's decoder falls behind (the stats every client sends once a second: frames decoded, frames dropped, decode time), back up as it recovers. The player is told of a change of a quarter or more, at most every 15 seconds, by a notice at the top of the screen, worded and drawn as Sovereign's ("Slow connection. Playing at a lower quality."). `video_kbps_target`, `estimate_kbps` and `client_limit_kbps` in the `session health` log line show it |
 | `SovEmu__Streaming__Video__MinKbps` | `300` | The lowest video bitrate a stream adapts down to |
 | `SovEmu__Streaming__Video__MaxKbps` | `20000` | The highest video bitrate a stream adapts up to (never below `SovEmu__Streaming__Video__Kbps`). Set it to `SovEmu__Streaming__Video__Kbps` for a stream that only adapts down |
-| `SovEmu__Streaming__Video__Prescale` | per system | `1` or `2`: scale each game's picture up this many times by repeating pixels before it is encoded. At `2` every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each pixel's own colour, for four times the pixels to encode and to decode. Unset, it is `2` for NES, SNES, Game Boy Color, GBA, Genesis and PC Engine, where it was measured to help (sovereign-media/SovEmu#263, #266), and `1` elsewhere (PlayStation games, mostly 3D, weren't measured); set, it is every system's, and `SovEmu__Systems__<id>__Prescale` still wins. Frames that would come out larger than 704×480 (SNES hi-res, PlayStation's wider modes) are sent at their own size |
+| `SovEmu__Systems__<id>__Prescale` | per system | `1` or `2`: scale the system's games' pictures up this many times by repeating pixels before it is encoded. At `2` every console pixel is a 2×2 block, so the codecs' 4:2:0 chroma keeps each pixel's own colour, for four times the pixels to encode and to decode. Unset, it is `2` for NES, SNES, Game Boy Color, GBA, Genesis and PC Engine, where it was measured to help (sovereign-media/SovEmu#263, #266), and `1` elsewhere (PlayStation games, mostly 3D, weren't measured). Frames that would come out larger than 704×480 (SNES hi-res, PlayStation's wider modes) are sent at their own size |
 | `SovEmu__Streaming__Video__CpuUsed` | `6` | VP9's speed, libvpx's `cpu_used`: real time runs `5` to `9`, faster the higher. `6` sent the closest picture of the real-time speeds on SovEmu's clips; `8` is only slightly behind and encodes faster ([#342](https://github.com/sovereign-media/SovEmu/issues/342)) |
 | `SovEmu__Streaming__Video__MinQuantizer` | `2` | The lowest quantizer, libvpx's `rc_min_quantizer` from `0` to `63`, which rate control never goes below. Lower lets a frame with bits to spare come closer to the source, for more bits where the bitrate has room; busy scenes, already held by the bitrate, do not change |
-| `SovEmu__Streaming__Video__ScreenContent` | per system | `true` or `false`: tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures. Unset, it is on for the 2D systems, where it brought VP9 level with VP8 on the test clips, and off for the 3D ones (N64, Dreamcast, GameCube, PS2), where camera tuning sent the closer picture ([#342](https://github.com/sovereign-media/SovEmu/issues/342)); set, it is every system's |
+| `SovEmu__Systems__<id>__ScreenContent` | per system | `true` or `false`: tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures. Unset, it is on for the 2D systems, where it brought VP9 level with VP8 on the test clips, and off for the 3D ones (N64, Dreamcast, GameCube, PS2), where camera tuning sent the closer picture ([#342](https://github.com/sovereign-media/SovEmu/issues/342)) |
 | `SovEmu__Streaming__Video__ErrorResilient` | `false` | libvpx's error-resilient mode. A lost frame damages less, but in VP9 it also turns off probability adaptation between frames, which cost about a fifth more bits for the same picture on the test clips |
 | `SovEmu__Streaming__Video__Chroma444` | `true` | Send the systems sent with the 2× pre-scale (the 2D ones, by default) in 4:4:4 (VP9 profile 1), unscaled, to a client that takes it: every pixel's colour in a quarter the pixels. On the 2D test clips it beat doubled VP8 at every bitrate, about a quarter less colour error in as many bits, and on a Fire TV Stick it decoded in half the time ([#342](https://github.com/sovereign-media/SovEmu/issues/342)). The Android app takes it; a client that does not is sent 4:2:0, doubled |
-| `SovEmu__Streaming__Video__Threads` | per system | Threads a frame is encoded on, `1` to `8`. On a 2D game one is enough: more only wait on each other at console sizes ([measured with VP8](docs/research/encode-threads-2026-11.md)). A 3D game's busy picture needs more. Unset, it is `1` for the 2D systems and `4` for the 3D ones (N64, Dreamcast, GameCube, PS2); set, it is every system's, and `SovEmu__Systems__<id>__VideoThreads` still wins. The startup encoder test times VP9 on this setting's threads, or one when unset (its sizes are a 2D game's) |
+| `SovEmu__Systems__<id>__VideoThreads` | per system | Threads a frame of the system's games is encoded on, `1` to `8`. On a 2D game one is enough: more only wait on each other at console sizes ([measured with VP8](docs/research/encode-threads-2026-11.md)). A 3D game's busy picture needs more. Unset, it is `1` for the 2D systems and `4` for the 3D ones (N64, Dreamcast, GameCube, PS2): a PS2 game on one thread took 14 to 17 ms a frame and fell to 42 to 48 fps. The startup encoder test times VP9 on one thread (its sizes are a 2D game's) |
 | `SovEmu__Streaming__Audio__Kbps` | `128` | Opus bitrate |
 | `SovEmu__Sessions__IdleTimeoutSeconds` | `300` | Seconds a session survives with no client |
 | `SovEmu__Sessions__StartTimeoutSeconds` | `120` | Seconds a game may take to load (disc images on a slow share) |
 | `SovEmu__Sessions__StopTimeoutSeconds` | `15` | Seconds a game may take to write its saves and exit before it is killed |
 | `SovEmu__Sessions__Rewind__Seconds` | `60` | Rewind history (0: rewind off). A session turns rewind off by itself where a save state is too large or too slow to take every other frame (PS2) |
 | `SovEmu__Sessions__Rewind__MaxMegabytes` | `64` | Memory cap for one session's rewind history |
-| `SovEmu__Sessions__Limits__MemoryMegabytes` | per system | The most memory one game may hold (resident and swapped out), MiB, before it saves and ends (0: no limit). Unset, each system has SovEmu's choice, several times what its games were measured to use (docs/research/worker-limits-2026-11.md): 1024 for the 2D systems and the PlayStation, 2048 for the N64 and Dreamcast, 4096 for the GameCube and PS2. A game that goes over it writes its battery save and auto state and ends, and shows on the admin Sessions page as over its limit; one that cannot (stuck inside the core) is stopped at 125% of it. `SovEmu__Systems__<id>__Limits__MemoryMegabytes` wins |
-| `SovEmu__Sessions__Limits__Cpus` | per system | The CPU time one game may use, in CPUs (`1.5`: a core and a half; 0: no limit): 2 for the 2D systems, none for the 3D ones, which render on the CPU without a GPU. Needs session cgroups (`…__Limits__Cgroups`) |
-| `SovEmu__Sessions__Limits__Threads` | per system | The threads one game may run (0: no limit): 64 for the 2D systems, 256 for the 3D ones. Needs session cgroups |
-| `SovEmu__Sessions__Limits__OpenFiles` | `1024` | The files one game may have open (0: as many as the server may) |
+| `SovEmu__Systems__<id>__Limits__MemoryMegabytes` | per system | The most memory one of the system's games may hold (resident and swapped out), MiB, before it saves and ends (0: no limit). Unset, each system has SovEmu's choice, several times what its games were measured to use (docs/research/worker-limits-2026-11.md): 1024 for the 2D systems and the PlayStation, 2048 for the N64 and Dreamcast, 4096 for the GameCube and PS2. A game that goes over it writes its battery save and auto state and ends, and shows on the admin Sessions page as over its limit; one that cannot (stuck inside the core) is stopped at 125% of it |
+| `SovEmu__Systems__<id>__Limits__Cpus` | per system | The CPU time one of the system's games may use, in CPUs (`1.5`: a core and a half; 0: no limit): 2 for the 2D systems, none for the 3D ones, which render on the CPU without a GPU. Needs session cgroups (`…__Limits__Cgroups`) |
+| `SovEmu__Systems__<id>__Limits__Threads` | per system | The threads one of the system's games may run (0: no limit): 64 for the 2D systems, 256 for the 3D ones. Needs session cgroups |
+| `SovEmu__Sessions__Limits__OpenFiles` | `1024` | The files one game may have open (0: as many as the server may); `SovEmu__Systems__<id>__Limits__OpenFiles` sets one system's |
 | `SovEmu__Sessions__Limits__Cgroups` | `true` | Give each game a cgroup of its own, for the CPU and thread limits and the memory one, when the server's cgroup is delegated to it (writable by its user: a systemd unit with `Delegate=yes`, rootless Podman). A stock Docker or Kubernetes container has none, and the memory and open-file limits hold without one |
 | `SovEmu__Sessions__FastForward` | `4` | Fast-forward speed |
 | `SovEmu__Streaming__Video__KeyframeInterval` | `600` | Frames between video keyframes |
@@ -594,7 +615,7 @@ SovEmu__Users__1__Password=...
 SovEmu__Users__1__Role=admin                         # viewer (the default) or admin
 SovEmu__Users__Prune=true                             # nobody else keeps an account
 
-SovEmu__Systems__psx__Options__pcsx_rearmed_cd_readahead=512   # libretro core option
+SovEmu__Systems__psx__Options__beetle_psx_hw_skip_bios=enabled  # libretro core option
 SovEmu__Systems__nes__Core=nestopia                  # use this core (if installed)
 SovEmu__Systems__gamegear__Enabled=false             # hide a system
 SovEmu__Systems__gba__Decoration=none                # no frame around GBA games

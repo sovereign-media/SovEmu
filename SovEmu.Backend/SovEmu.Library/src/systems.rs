@@ -29,8 +29,9 @@ pub struct System {
     pub options: &'static [(&'static str, &'static str)],
     /// Core options SovEmu sets for it only while its games render on a hardware GPU, an
     /// integrated one included: the enhancements (texture filtering, shaders compiled in the
-    /// background) that a GPU draws easily and Mesa's software renderer, or a hypervisor's
-    /// adapter, would draw too slowly to play. They apply on top of `options`. Never a higher
+    /// background, the PlayStation's GPU renderer) that a GPU draws easily and Mesa's software
+    /// renderer, or a hypervisor's adapter, would draw too slowly to play. They apply on top of
+    /// `options`, replacing any of the same key. Never a higher
     /// internal resolution: every one of its pixels is encoded, sent and decoded, and at 2× a
     /// Fire TV could not decode the stream at 60 fps (18–26 ms a frame) while the server's read
     /// back and encode outgrew the frame (sovereign-media/SovEmu#296).
@@ -73,8 +74,7 @@ impl System {
     }
 
     /// How many times its games' pictures are scaled up by repeating pixels before they are
-    /// encoded, when neither `SovEmu__Systems__<id>__Prescale` nor
-    /// `SovEmu__Streaming__Video__Prescale` says. 2 on the systems measured to gain from it
+    /// encoded, when `SovEmu__Systems__<id>__Prescale` does not say. 2 on the systems measured to gain from it
     /// (sovereign-media/SovEmu#263 and #266: with each console pixel a 2×2 block, 4:2:0 keeps its
     /// colour), else 1. The original Game Boy has no colour to keep. PlayStation games stay at 1:
     /// its 2D test suite gains as these do, but its games are mostly 3D, which was not measured.
@@ -85,8 +85,8 @@ impl System {
         }
     }
 
-    /// Threads a VP8 frame of its games is encoded on, when neither
-    /// `SovEmu__Systems__<id>__VideoThreads` nor `SovEmu__Streaming__Video__Threads` says. One
+    /// Threads a frame of its games is encoded on, when `SovEmu__Systems__<id>__VideoThreads`
+    /// does not say. One
     /// for the 2D systems, where more only wait on each other and choose worse
     /// (docs/research/encode-threads-2026-11.md); four for the 3D ones, whose busy pictures one
     /// thread cannot keep up with. That was seen in live PlayStation 2 sessions at 640×448, not
@@ -97,7 +97,7 @@ impl System {
     }
 
     /// Whether VP9 is tuned for screen content (flat colour, sharp edges) when
-    /// `SovEmu__Streaming__Video__ScreenContent` does not say: for a 2D system's pixel art, where
+    /// `SovEmu__Systems__<id>__ScreenContent` does not say: for a 2D system's pixel art, where
     /// it brought VP9 level with VP8 on the test clips; not for a 3D one's scenes, where camera
     /// tuning sent the closer picture (sovereign-media/SovEmu#342).
     pub fn default_screen_content(&self) -> bool {
@@ -106,7 +106,7 @@ impl System {
 }
 
 /// What a session's worker may use when neither the environment nor an admin says
-/// (`SovEmu__Systems__<id>__Limits__*`, `SovEmu__Sessions__Limits__*`; 0 is no limit): several
+/// (`SovEmu__Systems__<id>__Limits__*`; 0 is no limit): several
 /// times what each system's sessions were measured to use, in sovereign-media/SovEmu#282
 /// (docs/research/worker-limits-2026-11.md), so only a runaway core reaches them.
 impl System {
@@ -157,6 +157,7 @@ pub const SYSTEMS: &[System] = &[
         // 20 on a Mega Drive), so busy scenes stop flickering. The NES, Sega (Genesis Plus GX)
         // and PC Engine systems all set it. The few games that used the limit to hide a sprite
         // (a doorway, a title screen) show it for a moment; turn it off for the system to undo.
+        // ColecoVision, 32X and SNES set their cores' equivalents too.
         // Sound resampled at the core's high quality, not its default low, for very little CPU.
         options: &[("fceumm_nospritelimit", "enabled"), ("fceumm_sndquality", "High")],
         gpu_options: &[],
@@ -172,7 +173,11 @@ pub const SYSTEMS: &[System] = &[
         folders: &["snes", "sfc", "superfamicom", "nintendo - super nintendo entertainment system"],
         extensions: &["sfc", "smc", "swc", "fig", "bs", "st"],
         cores: &["snes9x"],
-        options: &[],
+        // More sprites on a line than the console's 32, so busy scenes flicker less, as the
+        // other systems' sprite limits (see NES). Snes9x calls it unsafe: a game that hid a
+        // sprite behind the limit shows it. No cost measured (Castle Platformer: ~1,700 fps
+        // either way, every frame the same).
+        options: &[("snes9x_reduce_sprite_flicker", "enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -259,15 +264,35 @@ pub const SYSTEMS: &[System] = &[
         folders: &["psx", "playstation", "ps1", "sony - playstation"],
         // Not .bin/.iso: other systems use them too, and a .cue/.m3u names its tracks anyway.
         extensions: &["chd", "cue", "pbp", "m3u", "ccd"],
-        cores: &["pcsx_rearmed"],
-        // Read 256 sectors (~600 KB) ahead on the core's CD thread, instead of 12: a library on
-        // a network share answers each read in tens to hundreds of milliseconds.
-        // Gaussian sound interpolation, as the console's own SPU does, for next to no CPU.
+        // Beetle PSX (Mednafen's PlayStation, the most accurate), its build that can also draw
+        // on a GPU. It needs the BIOS for the disc's region (`bios.rs`).
+        cores: &["mednafen_psx_hw"],
+        // Beetle draws in software, the most accurate way: with no hardware GPU, OpenGL would
+        // be Mesa's software renderer, slower at the same work. Discs are read on a thread
+        // (`async`), not on the emulation's, so a library on a network share, answering in tens
+        // to hundreds of milliseconds, does not stall the game; `precache` would hold the whole
+        // disc in memory, past a session's limit.
         options: &[
-            ("pcsx_rearmed_cd_readahead", "256"),
-            ("pcsx_rearmed_spu_interpolation", "gaussian"),
+            ("beetle_psx_hw_renderer", "software"),
+            ("beetle_psx_hw_cd_access_method", "async"),
         ],
-        gpu_options: &[],
+        // On a hardware GPU, Beetle draws with OpenGL at the console's own resolution, with
+        // PGXP: vertices kept at the precision the console computed them in, before it rounded
+        // them to whole pixels (less wobble and fewer seams), and textures mapped in
+        // perspective instead of warping. "Memory only" is PGXP's cheap mode; "memory + CPU"
+        // costs much more CPU and breaks geometry in some games. And 32-bit colour without the
+        // console's dithering: its grain is what a stream spends its bits on, and 4:2:0 smears it
+        // anyway. On a dithered test scene VP9 took all of 5,000 kbps and still drew 14% of pixels
+        // visibly wrong; smooth, it settled at 1,180 kbps with 1% wrong, and decoded in 0.5 ms
+        // against 1.3 (docs/research/psx-dithering-2026-12.md). Without the 32-bit colour, no
+        // dithering would show the console's colour bands.
+        gpu_options: &[
+            ("beetle_psx_hw_renderer", "hardware_gl"),
+            ("beetle_psx_hw_pgxp_mode", "memory only"),
+            ("beetle_psx_hw_pgxp_texture", "enabled"),
+            ("beetle_psx_hw_depth", "32bpp"),
+            ("beetle_psx_hw_dither_mode", "disabled"),
+        ],
         needs_gpu: false,
     },
     System {
@@ -354,7 +379,8 @@ pub const SYSTEMS: &[System] = &[
         folders: &["sega32x", "32x", "sega - 32x"],
         extensions: &["32x"],
         cores: &["picodrive"],
-        options: &[],
+        // Every sprite on a line, past the Mega Drive's 20 (see NES).
+        options: &[("picodrive_sprlim", "enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -522,7 +548,8 @@ pub const SYSTEMS: &[System] = &[
         folders: &["colecovision", "coleco", "coleco - colecovision"],
         extensions: &["col", "cv", "bin", "rom"],
         cores: &["gearcoleco"],
-        options: &[],
+        // Every sprite on a line, past the console's 4 (see NES).
+        options: &[("gearcoleco_no_sprite_limit", "Enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -536,7 +563,12 @@ pub const SYSTEMS: &[System] = &[
         folders: &["vectrex", "gce - vectrex"],
         extensions: &["vec", "bin"],
         cores: &["vecx"],
-        options: &[],
+        // vecx's own renderer, at 330×410. Its OpenGL one, its default whenever workers may
+        // render with a GPU (Mesa's software renderer included), draws 824×1024: six times the
+        // pixels to encode, send and decode, past every other system's picture, and on Mesa's
+        // software renderer about 15 times slower to emulate (83 fps against 1,239). Its lines
+        // are thinner, without the OpenGL renderer's glow.
+        options: &[("vecx_use_hw", "Software")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -760,33 +792,95 @@ mod tests {
         assert!(gamecube.gpu_options.contains(&("dolphin_max_anisotropy", "2")));
     }
 
+    /// Fields of one line of `core-options.csv` (RFC 4180: quoted fields, `""` a quote).
+    fn csv_fields(line: &str) -> Vec<String> {
+        let (mut fields, mut field, mut quoted, mut chars) =
+            (Vec::new(), String::new(), false, line.chars().peekable());
+        while let Some(c) = chars.next() {
+            match (c, quoted) {
+                ('"', true) if chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                ('"', _) => quoted = !quoted,
+                (',', false) => fields.push(std::mem::take(&mut field)),
+                _ => field.push(c),
+            }
+        }
+        fields.push(field);
+        fields
+    }
+
     #[test]
-    fn gpu_options_are_only_for_3d_systems_and_never_repeat_an_option() {
+    fn the_core_options_list_has_every_default_sovemu_sets_and_no_other() {
+        // Written by `examples/core_options_csv.rs` from what the shipped cores declare.
+        let csv = include_str!("../core-options.csv");
+        let mut lines = csv.lines();
+        let head = csv_fields(lines.next().unwrap());
+        let col = |name: &str| head.iter().position(|h| h == name).unwrap();
+        let (system, core, choice, option) =
+            (col("system"), col("core"), col("core_choice"), col("option"));
+        let (ours, gpu) = (col("sovemu_default"), col("sovemu_default_on_gpu"));
+        let rows: Vec<Vec<String>> = lines.map(csv_fields).collect();
+        assert!(rows.iter().all(|r| r.len() == head.len()), "a row with the wrong field count");
         for s in SYSTEMS {
-            assert!(s.gpu_options.is_empty() || s.needs_gpu, "{}: draws on the CPU", s.id);
-            for (key, _) in s.gpu_options {
-                assert!(!s.options.iter().any(|(k, _)| k == key), "{}: {key} twice", s.id);
+            // FinalBurn Neo declares its options only once a game is loaded.
+            if s.cores == ["fbneo"] {
+                continue;
+            }
+            let row = |key: &str| {
+                rows.iter()
+                    .find(|r| r[system] == s.id && r[choice] == "default" && r[option] == key)
+            };
+            for (key, value) in s.options {
+                let r = row(key).unwrap_or_else(|| panic!("{}: {key} is not a core option", s.id));
+                assert_eq!(r[ours], *value, "{}: {key}: rerun scripts/core-options.sh", s.id);
+            }
+            for (key, value) in s.gpu_options {
+                let r = row(key).unwrap_or_else(|| panic!("{}: {key} is not a core option", s.id));
+                assert_eq!(r[gpu], *value, "{}: {key}: rerun scripts/core-options.sh", s.id);
+            }
+        }
+        for r in &rows {
+            let s = by_id(&r[system]).unwrap_or_else(|| panic!("no system {}", r[system]));
+            assert!(s.cores.contains(&r[core].as_str()), "{}: not its core {}", s.id, r[core]);
+            let set = |list: &[(&str, &str)]| list.iter().any(|(k, _)| *k == r[option]);
+            let first = r[choice] == "default";
+            assert_eq!(!r[ours].is_empty(), first && set(s.options), "{}: {}", s.id, r[option]);
+            assert_eq!(!r[gpu].is_empty(), first && set(s.gpu_options), "{}: {}", s.id, r[option]);
+        }
+    }
+
+    #[test]
+    fn a_gpu_option_set_for_every_server_too_changes_its_value() {
+        for s in SYSTEMS {
+            for (key, value) in s.gpu_options {
+                assert!(!s.options.contains(&(key, value)), "{}: {key} twice", s.id);
             }
         }
     }
 
     #[test]
     fn every_core_that_can_draw_past_the_sprite_limit_does() {
-        let limits: &[(&str, &str)] = &[
-            ("fceumm", "fceumm_nospritelimit"),
-            ("genesis_plus_gx", "genesis_plus_gx_no_sprite_limit"),
-            ("mednafen_pce_fast", "pce_fast_nospritelimit"),
+        let limits: &[(&str, &str, &str)] = &[
+            ("fceumm", "fceumm_nospritelimit", "enabled"),
+            ("genesis_plus_gx", "genesis_plus_gx_no_sprite_limit", "enabled"),
+            ("mednafen_pce_fast", "pce_fast_nospritelimit", "enabled"),
+            ("gearcoleco", "gearcoleco_no_sprite_limit", "Enabled"),
+            ("picodrive", "picodrive_sprlim", "enabled"),
+            ("snes9x", "snes9x_reduce_sprite_flicker", "enabled"),
         ];
         let mut seen = 0;
         for s in SYSTEMS {
-            let Some((_, key)) = limits.iter().find(|(core, _)| s.cores.first() == Some(core))
+            let Some((_, key, on)) =
+                limits.iter().find(|(core, _, _)| s.cores.first() == Some(core))
             else {
                 continue;
             };
-            assert!(s.options.contains(&(*key, "enabled")), "{}: {key}", s.id);
+            assert!(s.options.contains(&(*key, *on)), "{}: {key}", s.id);
             seen += 1;
         }
-        assert_eq!(seen, 8, "NES, five Sega systems and both PC Engines");
+        assert_eq!(seen, 11, "NES, SNES, six Sega systems, both PC Engines and ColecoVision");
     }
 
     #[test]
@@ -808,6 +902,22 @@ mod tests {
         for id in ["nes", "snes", "megadrive", "gba", "psx"] {
             assert_eq!(threads(id), 1, "{id}");
         }
+    }
+
+    #[test]
+    fn playstation_draws_in_software_unless_on_a_hardware_gpu() {
+        let psx = by_id("psx").unwrap();
+        assert_eq!(psx.cores, ["mednafen_psx_hw"]);
+        assert!(!psx.needs_gpu, "plays on any server, and can run ahead");
+        let renderer = |options: &[(&str, &'static str)]| {
+            options.iter().find(|(k, _)| *k == "beetle_psx_hw_renderer").map(|(_, v)| *v)
+        };
+        assert_eq!(renderer(psx.options), Some("software"));
+        assert_eq!(renderer(psx.gpu_options), Some("hardware_gl"), "SovEmu offers no Vulkan");
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_pgxp_mode", "memory only")));
+        // Smooth colour on a GPU, both or neither: dithering off alone shows colour bands.
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_depth", "32bpp")));
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_dither_mode", "disabled")));
     }
 
     #[test]

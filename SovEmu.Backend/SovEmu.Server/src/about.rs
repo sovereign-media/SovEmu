@@ -118,9 +118,10 @@ pub(crate) struct Component {
     pub(crate) commit: Option<&'static str>,
 }
 
-/// Dolphin's `Data/Sys` and PCSX2's resources, at the commits `scripts/cores.list` pins.
+/// Dolphin's `Data/Sys`, PCSX2's resources and OpenBIOS, at the commits `scripts/cores.list` pins.
 const DOLPHIN_SYS_COMMIT: &str = "0863ee3700978e826b0d95b72d4742e537a7325b";
 const PCSX2_RESOURCES_COMMIT: &str = "9691a4f995862436c3d25ce686ac3bd02065ad62";
+const OPENBIOS_COMMIT: &str = "7210b4da5121e82feb2c3c3fee8ae190ff8cf8ee";
 
 pub(crate) const COMPONENTS: &[Component] = &[
     Component {
@@ -158,24 +159,35 @@ pub(crate) const COMPONENTS: &[Component] = &[
         url: "https://pcsx2.net",
         commit: Some(PCSX2_RESOURCES_COMMIT),
     },
+    Component {
+        name: "OpenBIOS",
+        what: "A free PlayStation BIOS, for the regions without a dump (PlayStation)",
+        licence: "MIT",
+        url: "https://github.com/pcsx-redux/nugget/tree/main/openbios",
+        commit: Some(OPENBIOS_COMMIT),
+    },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The image's list, whose `data` lines pin the components' commits.
+    /// The image's list, whose `data` and `openbios` lines pin the components' commits.
     const CORES_LIST: &str = include_str!("../../../scripts/cores.list");
 
     #[test]
     fn pinned_components_are_the_commits_the_image_installs() {
         let pinned: Vec<&str> = CORES_LIST
             .lines()
-            .filter_map(|l| l.trim().strip_prefix("data "))
+            .filter_map(|l| {
+                let l = l.trim();
+                l.strip_prefix("data ").or_else(|| l.strip_prefix("openbios "))
+            })
+            // `<repo> <commit> …` on both kinds of line.
             .filter_map(|l| l.split_whitespace().nth(1))
             .collect();
         let ours: Vec<&str> = COMPONENTS.iter().filter_map(|c| c.commit).collect();
-        assert_eq!(pinned, ours, "scripts/cores.list moved a data commit: update about.rs");
+        assert_eq!(pinned, ours, "scripts/cores.list moved a pinned commit: update about.rs");
     }
 
     #[test]

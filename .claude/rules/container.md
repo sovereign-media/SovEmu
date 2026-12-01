@@ -22,6 +22,8 @@ Never split it into per-GPU images.
 
 Stages: `web` (the web client's released bundle, from `.web/`: never built here, see below); `cores`
 (`scripts/install-cores.sh` over `scripts/cores.list`, refusing anything but `linux/amd64`);
+`openbios` (OpenBIOS, the free PlayStation BIOS, built from source with Debian's MIPS cross
+compilers by `scripts/install-openbios.sh`, at the commit `scripts/cores.list` pins);
 `toolchain` (`rust:<ver>-trixie` with Debian's libvpx and libopus, and the pinned nextest and
 cargo-about); `notices` (cargo-about with `about.toml`/`about.hbs`, writing
 `third-party-notices.json`); `sources` and `planner` (cargo-chef's recipe: the manifests and the

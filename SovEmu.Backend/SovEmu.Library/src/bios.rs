@@ -388,35 +388,56 @@ pub(crate) const SPECS: &[Spec] = &[
         system: "psx",
         core_path: "",
         beside_games: false,
-        groups: &[Group {
-            label: "BIOS",
-            importance: Importance::Recommended,
-            help: "PCSX-ReARMed's built-in BIOS plays most games; a real one fixes the rest and shows \
-                   the start-up screen. Any one of these is enough, whatever the games' region.",
-            kind: Kind::AnyOf(&[
-                one("scph5501.bin", "SCPH-5501 (USA)", PSX, &["490f666e1afb15b7362b406ed1cea246"]),
-                one(
-                    "scph5500.bin",
-                    "SCPH-5500 (Japan)",
-                    PSX,
-                    &["8dd7d5296a650fac7319bce665a6a53c"],
-                ),
-                one(
-                    "scph5502.bin",
-                    "SCPH-5502 (Europe)",
-                    PSX,
-                    &["32736f17079d0b2b7024407c39bd3050"],
-                ),
-                one("scph1001.bin", "SCPH-1001 (USA)", PSX, &["924e392ed05558ffdb115408c263dccf"]),
-                one("scph7001.bin", "SCPH-7001 (USA)", PSX, &["1e68c231d0896b7eadcad1d7d8e76129"]),
-                one(
-                    "scph101.bin",
-                    "SCPH-101 (PSone, USA)",
-                    PSX,
-                    &["6e3735ff4c7dc899ee98981385f6f3d0"],
-                ),
-            ]),
-        }],
+        // Beetle PSX reads the BIOS of the disc's region (each region's names below, in any
+        // letter case, `SCPH-5501.bin` too) and only warns about a dump it does not know. The
+        // image ships OpenBIOS under all three names (scripts/install-openbios.sh), so a region
+        // without a dump boots that, and a dump here, linked over the same name, wins.
+        groups: &[
+            Group {
+                label: "BIOS (USA)",
+                importance: Importance::Recommended,
+                help: "For American PlayStation games. Beetle PSX picks the BIOS by the game's \
+                       region; a region without one boots OpenBIOS, the free BIOS SovEmu ships, \
+                       which plays most games but not all.",
+                kind: Kind::AnyOf(&[Known {
+                    name: "scph5501.bin",
+                    alt: &[
+                        "scph-5501.bin",
+                        "scph5503.bin",
+                        "scph-5503.bin",
+                        "scph7003.bin",
+                        "scph-7003.bin",
+                    ],
+                    label: "SCPH-5501 (USA)",
+                    size: PSX,
+                    md5: &["490f666e1afb15b7362b406ed1cea246"],
+                }]),
+            },
+            Group {
+                label: "BIOS (Europe)",
+                importance: Importance::Recommended,
+                help: "For European PlayStation games; without it they boot OpenBIOS.",
+                kind: Kind::AnyOf(&[Known {
+                    name: "scph5502.bin",
+                    alt: &["scph-5502.bin", "scph5552.bin", "scph-5552.bin"],
+                    label: "SCPH-5502 (Europe)",
+                    size: PSX,
+                    md5: &["32736f17079d0b2b7024407c39bd3050"],
+                }]),
+            },
+            Group {
+                label: "BIOS (Japan)",
+                importance: Importance::Recommended,
+                help: "For Japanese PlayStation games; without it they boot OpenBIOS.",
+                kind: Kind::AnyOf(&[Known {
+                    name: "scph5500.bin",
+                    alt: &["scph-5500.bin"],
+                    label: "SCPH-5500 (Japan)",
+                    size: PSX,
+                    md5: &["8dd7d5296a650fac7319bce665a6a53c"],
+                }]),
+            },
+        ],
     },
     Spec {
         system: "fbneo",
@@ -1185,7 +1206,9 @@ mod tests {
     fn a_file_is_found_by_its_name_in_any_layout_and_any_case() {
         let bios = tmp("any-case");
         std::fs::create_dir_all(bios.join("psx")).unwrap();
-        std::fs::write(bios.join("psx/SCPH5501.BIN"), junk(PSX)).unwrap();
+        for name in ["SCPH5501.BIN", "scph5500.BIN", "Scph5502.bin"] {
+            std::fs::write(bios.join("psx").join(name), junk(PSX)).unwrap();
+        }
         let r = check(&bios, &[], "psx").unwrap();
         let f = file(&r, "scph5501.bin");
         assert_eq!(f.state, FileState::Unverified, "found by name, not a known dump");
@@ -1280,6 +1303,26 @@ mod tests {
             PSX,
             "untouched"
         );
+        std::fs::remove_dir_all(dest).ok();
+        std::fs::remove_dir_all(bios).ok();
+    }
+
+    #[test]
+    fn a_playstation_bios_is_one_per_region_under_any_name_beetle_reads() {
+        let bios = tmp("psx-regions");
+        std::fs::create_dir_all(bios.join("psx")).unwrap();
+        std::fs::write(bios.join("psx/SCPH-7003.bin"), junk(PSX)).unwrap();
+        let none = Vec::new;
+        assert!(!missing_required(&bios, none, "psx"), "the others boot the shipped OpenBIOS");
+        let r = check(&bios, &[], "psx").unwrap();
+        assert_eq!(r.state, State::Incomplete, "no European or Japanese dump");
+        let usa = file(&r, "scph5501.bin");
+        assert_eq!(usa.found_at.as_deref(), Some("psx/SCPH-7003.bin"));
+        assert_eq!(usa.state, FileState::Unverified, "found by its name, not its checksum");
+        let dest = bios.join("../psx-regions-out");
+        let _ = std::fs::remove_dir_all(&dest);
+        assert_eq!(link_session(&bios, "psx", &dest).unwrap(), 1);
+        assert!(dest.join("scph5501.bin").exists(), "under the name Beetle reads first");
         std::fs::remove_dir_all(dest).ok();
         std::fs::remove_dir_all(bios).ok();
     }

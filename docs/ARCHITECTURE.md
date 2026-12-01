@@ -162,8 +162,8 @@ The library can sit on a share reached over a tunnel. That means about 100 ms pe
 few MB/s. Three things keep the slowness away from playing:
 - **Cartridge games:** a game is read into memory when it loads, so play itself never touches the
   network.
-- **Disc games:** a disc is read during play on the core's own CD thread (PCSX-ReARMed, read-ahead
-  256 sectors).
+- **Disc games:** a disc is read during play on the core's own CD thread (Beetle PSX's
+  `async` access method).
 - **The cache:** `data/cache/games` holds what has been played:
   - a game is served from its copy once it has been played;
   - small files are copied straight away; disc images are copied after their first session;

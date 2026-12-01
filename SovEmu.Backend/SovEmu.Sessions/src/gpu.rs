@@ -101,7 +101,7 @@ impl GpuStatus {
 
     /// Whether workers render on a hardware GPU, integrated or discrete: not on the software
     /// renderer, and not on a hypervisor's adapter (`virtual`), which passes the work to its
-    /// host slowly. The 3D systems' enhancements (`System::gpu_options`) apply only then.
+    /// host slowly. The systems' GPU enhancements (`System::gpu_options`) apply only then.
     pub fn renders_on_hardware(&self) -> bool {
         self.mode == Mode::Gpu
             && self.devices.iter().any(|d| self.chosen(d) && d.kind == "hardware")
