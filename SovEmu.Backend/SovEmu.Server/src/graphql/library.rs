@@ -559,6 +559,15 @@ impl SaveSlotNode {
     }
 }
 
+/// One system's games in `searchBySystem`.
+#[derive(SimpleObject)]
+pub(super) struct SearchGroup {
+    /// The system's id (`nes`), as `Game.system`.
+    pub(super) system: String,
+    /// Its matching games, best first.
+    pub(super) games: Vec<GameNode>,
+}
+
 /// The home screen's feed.
 #[derive(SimpleObject)]
 pub(super) struct Home {
@@ -740,6 +749,27 @@ impl LibraryQuery {
             .api()?
             .into_iter()
             .map(GameNode)
+            .collect())
+    }
+    /// The same matches as `search`, a group per system for a search page's rows: each the
+    /// system's best `perSystem` (default 20, up to 50), best first, and the systems in the
+    /// order of their best match. No group for a system with no match; none for a blank query.
+    async fn search_by_system(
+        &self,
+        ctx: &Context<'_>,
+        text: String,
+        per_system: Option<i32>,
+    ) -> Result<Vec<SearchGroup>> {
+        let user = user(ctx).await?;
+        let per_system = per_system.map_or(crate::search::DEFAULT_PER_SYSTEM, |n| n.max(1) as u32);
+        Ok(crate::search::search_by_system(state(ctx), &user, &text, per_system)
+            .await
+            .api()?
+            .into_iter()
+            .map(|(system, games)| SearchGroup {
+                system,
+                games: games.into_iter().map(GameNode).collect(),
+            })
             .collect())
     }
 

@@ -2462,6 +2462,30 @@ async fn search_spans_every_system() {
 }
 
 #[tokio::test]
+async fn search_by_system_gives_a_row_per_system_best_first() {
+    let mut h = Harness::new("search-by-system", false).await;
+    h.sign_up_admin().await;
+    h.games("nes").await;
+
+    let q = r#"query($t: String!, $n: Int) {
+        searchBySystem(text: $t, perSystem: $n) { system games { title system } }
+    }"#;
+    // "Other" and "Test Game" both hold the word; at the same rank, by title.
+    assert_eq!(
+        h.ok(q, json!({"t": "e", "n": 1})).await["searchBySystem"],
+        json!([
+            {"system": "gba", "games": [{"title": "Other", "system": "gba"}]},
+            {"system": "nes", "games": [{"title": "Test Game", "system": "nes"}]},
+        ])
+    );
+    // A system with no match has no row.
+    let found = h.ok(q, json!({"t": "test game"})).await;
+    assert_eq!(found["searchBySystem"].as_array().unwrap().len(), 1);
+    assert_eq!(found["searchBySystem"][0]["system"], "nes");
+    assert_eq!(h.ok(q, json!({"t": "   "})).await["searchBySystem"], json!([]), "blank");
+}
+
+#[tokio::test]
 async fn admins_see_how_the_server_is_reached() {
     let mut h =
         Harness::new_with("network", false, vec!["--advertise-ip".into(), "192.0.2.10".into()])
