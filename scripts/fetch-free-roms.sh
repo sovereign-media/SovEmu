@@ -3,14 +3,14 @@
 # per system using the Recalbox/Batocera names SovEmu understands. Every file is pinned by
 # SHA-256 and its licence is listed below; nothing here is a commercial game.
 #
-#   scripts/fetch-free-roms.sh                 # into data/roms (what compose mounts)
+#   scripts/fetch-free-roms.sh                 # into sovemu-data/roms (what compose mounts)
 #   scripts/fetch-free-roms.sh /path/to/roms
 #
 # For trying SovEmu out before a library of your own is connected.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-dest="${1:-$root/data/roms}"
+dest="${1:-$root/sovemu-data/roms}"
 mkdir -p "$dest"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

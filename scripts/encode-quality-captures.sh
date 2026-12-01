@@ -14,7 +14,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/test-results/encode-quality/captures}"
 shift || true
 worker="$root/SovEmu.Backend/target/release/sovemu-worker"
-roms="$root/data/roms"
+roms="$root/sovemu-data/roms"
 ext="so"; [ "$(uname)" = "Darwin" ] && ext="dylib"
 
 # clip | core | ROM | lead-in frames | worker arguments | frames kept. A clip is the 1,800 frames
@@ -53,7 +53,7 @@ while IFS='|' read -r clip core rom lead args kept; do
   rm -rf "${out:?}/$clip"
   # shellcheck disable=SC2086 # the arguments are split on purpose
   cmd=("$worker" headless --core "$root/cores/${core}_libretro.$ext" --rom "$roms/$rom"
-    --frames $((lead + kept)) --png-every 1 --system-dir "$root/data/bios" --out "$out/$clip" $args)
+    --frames $((lead + kept)) --png-every 1 --system-dir "$root/sovemu-data/bios" --out "$out/$clip" $args)
   "${cmd[@]}" >/dev/null 2>"$out/$clip.log"
   for ((n = 0; n < kept; n++)); do
     if [ "$lead" -gt 0 ]; then
@@ -62,7 +62,7 @@ while IFS='|' read -r clip core rom lead args kept; do
   done
   find "$out/$clip" -name 'frame_*.png' | sort | tail -n +$((kept + 1)) | xargs rm -f
   rm -f "$out/$clip/last.png"
-  printf 'sovemu-worker headless --core cores/%s_libretro.%s --rom "data/roms/%s" --frames %s --png-every 1 %s\n# kept frames %s-%s as frame_000000-frame_%06d\n' \
+  printf 'sovemu-worker headless --core cores/%s_libretro.%s --rom "sovemu-data/roms/%s" --frames %s --png-every 1 %s\n# kept frames %s-%s as frame_000000-frame_%06d\n' \
     "$core" "$ext" "$rom" $((lead + kept)) "$args" "$lead" $((lead + kept - 1)) $((kept - 1)) >"$out/$clip/command.txt"
   printf '%-20s %s frames\n' "$clip" "$(ls "$out/$clip" | grep -c '^frame_')"
 done < <(clips)

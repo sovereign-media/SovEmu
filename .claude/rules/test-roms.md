@@ -40,7 +40,7 @@ colour-bleed check and scroll test can be compared across systems, as #263 and #
 - **A disc is its `.cue` and `.bin`, comma-separated.** Both are copied and the cue is repointed.
 - **Name the library file after the suite** (`240p Test Suite.<ext>`), with an extension the
   system's entry in `systems.rs` accepts.
-- **Fetched ROMs stay in the gitignored `data/roms/`.** Never commit one.
+- **Fetched ROMs stay in the gitignored `sovemu-data/roms/`.** Never commit one.
 
 ## Clips
 

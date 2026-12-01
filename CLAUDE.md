@@ -107,10 +107,10 @@ the repository root:
 
 ```bash
 scripts/fetch-cores.sh fceumm                         # → cores/fceumm_libretro.dylib
-scripts/fetch-free-roms.sh                            # → data/roms/{nes,snes,gb,gbc,gba,…}
+scripts/fetch-free-roms.sh                            # → sovemu-data/roms/{nes,snes,gb,gbc,gba,…}
 scripts/fetch-web.sh bleeding                         # → .web (the web client; no argument: the pin)
 cd SovEmu.Backend && cargo build --release -p sovemu-worker -p sovemu-server
-target/release/sovemu-server --data-dir ../data --cores-dir ../cores \
+target/release/sovemu-server --data-dir ../sovemu-data --cores-dir ../cores \
   --web-dir ../.web --http 127.0.0.1:8080
 # open http://127.0.0.1:8080: first visit creates the admin account
 ```
