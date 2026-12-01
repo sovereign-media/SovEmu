@@ -69,27 +69,31 @@ impl Kind {
         }
     }
 
-    /// The statements that record a downloaded file, and a failed attempt and its reason.
+    /// The statements that record a downloaded file (binds: its name, a picture's shape, the
+    /// game), and a failed attempt and its reason.
     fn records(self) -> (&'static str, &'static str) {
         match self {
             Self::BoxArt => (
-                "UPDATE game_metadata SET box_art = ?, box_art_error = NULL WHERE game_id = ?",
+                "UPDATE game_metadata SET box_art = ?1, box_art_aspect = ?2, box_art_error = NULL
+                 WHERE game_id = ?3",
                 "UPDATE game_metadata SET box_art_attempts = box_art_attempts + 1,
                    box_art_error = ? WHERE game_id = ?",
             ),
             Self::Screenshot => (
-                "UPDATE game_metadata SET screenshot = ?, screenshot_error = NULL
-                 WHERE game_id = ?",
+                "UPDATE game_metadata SET screenshot = ?1, screenshot_aspect = ?2,
+                   screenshot_error = NULL WHERE game_id = ?3",
                 "UPDATE game_metadata SET screenshot_attempts = screenshot_attempts + 1,
                    screenshot_error = ? WHERE game_id = ?",
             ),
             Self::Marquee => (
-                "UPDATE game_metadata SET marquee = ?, marquee_error = NULL WHERE game_id = ?",
+                "UPDATE game_metadata SET marquee = ?1, marquee_aspect = ?2, marquee_error = NULL
+                 WHERE game_id = ?3",
                 "UPDATE game_metadata SET marquee_attempts = marquee_attempts + 1,
                    marquee_error = ? WHERE game_id = ?",
             ),
             Self::Video => (
-                "UPDATE game_metadata SET video = ?, video_error = NULL WHERE game_id = ?",
+                // A video keeps no shape: ?2 goes unused.
+                "UPDATE game_metadata SET video = ?1, video_error = NULL WHERE game_id = ?3",
                 "UPDATE game_metadata SET video_attempts = video_attempts + 1,
                    video_error = ? WHERE game_id = ?",
             ),
@@ -285,6 +289,9 @@ pub(crate) async fn run_claimed(state: AppState) {
         while tasks.join_next().await.is_some() {}
     }
     update(&meta, |s| s.running = false);
+    if let Err(e) = state.box_shapes.refresh(&state.db).await {
+        tracing::warn!(error = %e, "cannot work out the systems' box shapes");
+    }
     let s = meta.artwork_status();
     if s.total > 0 {
         let failed = |kind| s.kinds.iter().find(|k| k.kind == kind).map_or(0, |k| k.failed);
@@ -317,7 +324,13 @@ async fn fetch(state: &AppState, kind: Kind, item: &Wanted) -> Result<String, Do
     };
     let (done, failed) = kind.records();
     let result = match &file {
-        Ok(name) => sqlx::query(done).bind(name).bind(item.game_id).execute(&state.db).await,
+        Ok(name) => {
+            let aspect = match picture {
+                Some(_) => measure(meta.media_dir.join(name)).await,
+                None => None,
+            };
+            sqlx::query(done).bind(name).bind(aspect).bind(item.game_id).execute(&state.db).await
+        }
         Err(e) => {
             sqlx::query(failed).bind(e.to_string()).bind(item.game_id).execute(&state.db).await
         }
@@ -326,4 +339,10 @@ async fn fetch(state: &AppState, kind: Kind, item: &Wanted) -> Result<String, Do
         tracing::warn!(game_id = item.game_id, kind = kind.column(), error = %e, "cannot record a download");
     }
     file
+}
+
+/// The shape of a stored picture (width over height), read from its header off the runtime's
+/// threads; `None` when it cannot be read (the next library check tries again).
+pub(crate) async fn measure(path: std::path::PathBuf) -> Option<f64> {
+    tokio::task::spawn_blocking(move || sovemu_library::artwork::aspect(&path)).await.ok()?
 }

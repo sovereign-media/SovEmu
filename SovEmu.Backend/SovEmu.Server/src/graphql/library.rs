@@ -66,13 +66,13 @@ impl SystemNode {
     async fn playable(&self) -> bool {
         self.0.playable
     }
-    /// A 3D system: its cores render with OpenGL and read analog sticks.
-    /// The shape of its games' boxes, width over height (US and European releases): game cards
-    /// take it so box art fills them.
+    /// The shape of its games' boxes, width over height: the middle of this library's own
+    /// measured boxes, else the usual shape of its US and European boxes. Game cards take it so
+    /// box art fills them.
     async fn box_aspect(&self) -> f64 {
-        self.0.system.box_aspect()
+        self.0.box_aspect
     }
-
+    /// A 3D system: its cores render with OpenGL and read analog sticks.
     async fn needs_gpu(&self) -> bool {
         self.0.system.needs_gpu
     }
@@ -440,6 +440,19 @@ impl GameNode {
         }
         Ok(Some(state(ctx).assets.sign(user.id, &path)))
     }
+    /// The shape of a kind of its artwork, width over height, so its card can take that shape
+    /// before the picture loads. Null when it has none of that kind, for a video, and for a
+    /// picture not measured yet (the library check measures it).
+    async fn media_aspect(&self, kind: MediaKind) -> Option<f64> {
+        let present = self.0.media.split(',').any(|k| k == kind.name());
+        match kind {
+            MediaKind::Image => self.0.screenshot_aspect,
+            MediaKind::Thumb => self.0.box_art_aspect,
+            MediaKind::Marquee => self.0.marquee_aspect,
+            MediaKind::Video => None,
+        }
+        .filter(|_| present)
+    }
     async fn description(&self) -> Option<&str> {
         self.0.description.as_deref()
     }
@@ -556,6 +569,12 @@ impl SaveSlotNode {
             self.game_id, self.slot.slot, self.slot.saved_at
         );
         Ok(Some(state(ctx).assets.sign(user.id, &url)))
+    }
+    /// The shape to show the screenshot at, width over height, as the player shows the game: 4:3
+    /// for a console, the picture's own for a handheld. The picture is the core's frame as it
+    /// drew it (256×224 for a SNES), so a client stretches it to this shape. Null without one.
+    async fn screenshot_aspect(&self) -> Option<f64> {
+        self.slot.screenshot_aspect
     }
 }
 

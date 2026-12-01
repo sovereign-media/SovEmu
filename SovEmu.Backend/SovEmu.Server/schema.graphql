@@ -1449,6 +1449,12 @@ type Game {
 	not enlarged. Without it, the original. Videos are always the original.
 	"""
 	mediaUrl(kind: MediaKind!, width: Int): String
+	"""
+	The shape of a kind of its artwork, width over height, so its card can take that shape
+	before the picture loads. Null when it has none of that kind, for a video, and for a
+	picture not measured yet (the library check measures it).
+	"""
+	mediaAspect(kind: MediaKind!): Float
 	description: String
 	"""
 	`YYYY-MM-DD`, `YYYY-MM` or `YYYY`.
@@ -3111,6 +3117,12 @@ type SaveSlot {
 	with each save.
 	"""
 	screenshotUrl: String
+	"""
+	The shape to show the screenshot at, width over height, as the player shows the game: 4:3
+	for a console, the picture's own for a handheld. The picture is the core's frame as it
+	drew it (256×224 for a SNES), so a client stretches it to this shape. Null without one.
+	"""
+	screenshotAspect: Float
 }
 
 type ScanReport {
@@ -3572,11 +3584,14 @@ type System {
 	"""
 	playable: Boolean!
 	"""
-	A 3D system: its cores render with OpenGL and read analog sticks.
-	The shape of its games' boxes, width over height (US and European releases): game cards
-	take it so box art fills them.
+	The shape of its games' boxes, width over height: the middle of this library's own
+	measured boxes, else the usual shape of its US and European boxes. Game cards take it so
+	box art fills them.
 	"""
 	boxAspect: Float!
+	"""
+	A 3D system: its cores render with OpenGL and read analog sticks.
+	"""
 	needsGpu: Boolean!
 	"""
 	For a 3D system, where it renders here.

@@ -8,6 +8,9 @@
 //!   (`cache/artwork/games/<id>/`);
 //! - a downloaded file that has gone (deleted by hand, a volume restored without it) is forgotten,
 //!   so the download job fetches it again;
+//! - a downloaded picture whose shape is not known (stored before shapes were kept, or not
+//!   readable when it came) is measured from its header, and each system's box shape is worked
+//!   out again ([`BoxShapes`](crate::library::BoxShapes));
 //! - games with no information yet are counted; the lookup that follows asks for them, and ends
 //!   by downloading what is missing.
 //!
@@ -32,6 +35,8 @@ pub(crate) struct Report {
     pub(crate) copies: u64,
     /// Downloaded files that had gone, to be downloaded again.
     pub(crate) missing: u64,
+    /// Pictures whose shape was measured.
+    pub(crate) measured: u64,
     /// Games with no information yet.
     pub(crate) unknown: u64,
 }
@@ -41,8 +46,9 @@ impl std::fmt::Display for Report {
         write!(
             f,
             "{} removed games' information, {} files and {} games' resized copies deleted; \
-             {} missing files to download again; {} games without information",
-            self.rows, self.files, self.copies, self.missing, self.unknown
+             {} missing files to download again; {} pictures measured; {} games without \
+             information",
+            self.rows, self.files, self.copies, self.missing, self.measured, self.unknown
         )
     }
 }
@@ -122,6 +128,9 @@ pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
         tracing::info!(files = report.missing, "downloaded files gone: downloading them again");
     }
 
+    report.measured = measure_shapes(state).await?;
+    state.box_shapes.refresh(db).await?;
+
     // Files on disk no row names.
     let games: HashSet<i64> =
         sqlx::query_scalar("SELECT id FROM games").fetch_all(db).await?.into_iter().collect();
@@ -176,6 +185,59 @@ pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
     .fetch_one(db)
     .await? as u64;
     Ok(report)
+}
+
+/// The picture columns whose shape is kept beside them (`<column>_aspect`).
+const PICTURE_COLUMNS: [&str; 3] = ["box_art", "screenshot", "marquee"];
+
+/// Measures the stored pictures whose shape is not known; returns how many it measured. One
+/// that cannot be read stays unknown, and is tried again next time.
+async fn measure_shapes(state: &AppState) -> anyhow::Result<u64> {
+    let db = &state.db;
+    let select = PICTURE_COLUMNS
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            format!(
+                "SELECT game_id, {i} AS kind, {c} AS name FROM game_metadata
+                 WHERE {c} IS NOT NULL AND {c}_aspect IS NULL"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ");
+    let unmeasured: Vec<(i64, i64, String)> = sqlx::query_as(&select).fetch_all(db).await?;
+    if unmeasured.is_empty() {
+        return Ok(0);
+    }
+    let dir = state.metadata.media_dir.clone();
+    let shapes: Vec<(i64, usize, String, f64)> = tokio::task::spawn_blocking(move || {
+        unmeasured
+            .into_iter()
+            .filter_map(|(id, kind, name)| {
+                let aspect = sovemu_library::artwork::aspect(&dir.join(&name))?;
+                Some((id, kind as usize, name, aspect))
+            })
+            .collect()
+    })
+    .await?;
+    let mut measured = 0;
+    let mut tx = crate::db::write_tx(db).await?;
+    for (id, kind, name, aspect) in &shapes {
+        let column = PICTURE_COLUMNS[*kind];
+        // Only the file measured: one replaced since keeps the shape its download recorded.
+        measured += sqlx::query(&format!(
+            "UPDATE game_metadata SET {column}_aspect = ? WHERE game_id = ? AND {column} = ?"
+        ))
+        .bind(aspect)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    }
+    tx.commit().await?;
+    tracing::info!(pictures = measured, "pictures' shapes measured");
+    Ok(measured)
 }
 
 #[cfg(test)]
