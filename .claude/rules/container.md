@@ -61,6 +61,25 @@ libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`, and what the release's
   `/opt/sovemu/cores/manifest.json`), so a core that cannot load fails the build;
 - runs `sovemu-server` (`CMD`).
 
+## Metadata
+
+The image's OCI labels are what GHCR shows on the package page and what `docker inspect` answers
+without running anything. The fixed ones (title, description, vendor, `licenses`
+AGPL-3.0-or-later, `url` and `documentation` on sovemu.com, `source`, `base.name`) are a `LABEL`
+at the end of `runtime`, so a local build carries them too; the build's own (`created` the
+commit's time, `revision`, `version`, and `media.sovereign.sovemu.web`) come from the build
+arguments CI passes through `docker-bake.hcl` (`SOVEMU_BUILT`, `SOVEMU_REVISION`,
+`SOVEMU_VERSION`, `SOVEMU_WEB_RELEASE`), empty in a local build. The `LABEL` stays after the
+last `RUN`: a label adds no layer, and nothing cached may depend on a per-build value. CI's Build
+stamp step works out the stamp once (the commit's time, `yyyymmddHHMMSS`; a run by hand's own
+time) and the version: the tag's for a release, else the workspace's with the stamp
+(`0.1.0-bleeding.<stamp>`), the same stamp as its `bleeding-<stamp>` or `rc-<stamp>` tag. The
+smoke test fails a build whose labels are not this build's.
+
+The image is one platform, pushed as one manifest, so GHCR reads the labels; it needs no index
+annotations (Sovereign's are for its two-platform index). No provenance or SBOM attestations are
+attached: as in Sovereign, they would appear on GHCR as extra `unknown/unknown` platforms.
+
 ## The web client is a release
 
 The image takes a released bundle of `sovereign-media/SovEmu.Web` (#308), as Sovereign's takes
@@ -115,8 +134,9 @@ scripts/fetch-free-roms.sh && docker compose up --build     # then open http://l
 
 CI (`.github/workflows/ci.yml`) lints the backend (`Backend (lint)`: fmt and clippy), runs its
 tests once in the container's `test` stage, builds the web client's `main` against the schema, and runs coverage on
-`main` and by hand, and on `main` publishes the image to GHCR as `bleeding` and
-`bleeding-<UTC stamp>`. Nothing in CI runs on macOS. The pre-push hook (`.githooks/pre-push`) runs the
+`main` and by hand, and on `main` publishes the image to GHCR (`ghcr.io/sovereign-media/sovemu`,
+public, as the repository is) as `bleeding` and `bleeding-<UTC stamp>`. The documentation
+(`SovEmu.Docs`) runs that image: a change to its tags changes the docs too. Nothing in CI runs on macOS. The pre-push hook (`.githooks/pre-push`) runs the
 same checks for whatever a push changes.
 
 **Each commit's image is built once** (#245). The merge queue builds and tests the commit `main`
