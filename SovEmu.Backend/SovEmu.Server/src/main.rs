@@ -1424,8 +1424,10 @@ enum EnvChange {
 /// - a setting in any letter case is renamed to its own spelling (`SOVEMU__HTTP__LISTEN`);
 /// - a list setting's entries, one per index (`SovEmu__Network__TrustedProxyNetwork__0`, `__1`),
 ///   are joined into the setting, in index order (a single plain value still works);
-/// - an empty setting is unset, as are the NAS mount's credentials, which compose passes in
-///   (`SOVEMU_NAS_*`).
+/// - an empty setting is unset, as are the NAS mount's credentials (`SOVEMU_NAS_*`): the
+///   repository's compose files no longer use them, but an older `.env` that has them still
+///   reaches the container through `env_file`, and its password must not stay in the server's
+///   environment.
 ///
 /// `known` are the options' variables; `lists` those that take several values.
 fn environment_changes(

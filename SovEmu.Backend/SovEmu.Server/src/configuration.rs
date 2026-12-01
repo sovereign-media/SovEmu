@@ -564,7 +564,7 @@ mod tests {
                 group = heading;
                 continue;
             }
-            // The compose files' own variables (`SOVEMU_NAS_HOST`) are not the server's.
+            // Variables that aren't the server's (`RUST_LOG`) have no tier.
             let Some(first) = cells[0].strip_prefix("`SovEmu__") else { continue };
             let first = format!("SovEmu__{}", &first[..first.find('`').unwrap()]);
             let tier = tier(&first).unwrap_or_else(|| panic!("{first} has no tier"));
