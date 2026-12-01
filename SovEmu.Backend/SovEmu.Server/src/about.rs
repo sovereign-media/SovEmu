@@ -29,6 +29,9 @@ pub(crate) const BUILD: BuildInfo = BuildInfo {
 /// every commit and the test and image builds share it. A local build has none.
 #[derive(Debug, Default, Deserialize, PartialEq)]
 pub(crate) struct Stamp {
+    /// The version CI published the image as (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`,
+    /// `0.1.0`), which names the channel too; the crate's own version stands in without one.
+    pub(crate) version: Option<String>,
     /// The commit it was built from.
     pub(crate) revision: Option<String>,
     /// The commit's time (ISO 8601).
@@ -48,6 +51,7 @@ impl Stamp {
         });
         let non_empty = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
         Self {
+            version: non_empty(stamp.version),
             revision: non_empty(stamp.revision),
             built: non_empty(stamp.built),
             web: non_empty(stamp.web),
@@ -63,6 +67,20 @@ pub(crate) fn stamp() -> &'static Stamp {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .map_or_else(Stamp::default, |text| Stamp::parse(&text))
     })
+}
+
+impl Stamp {
+    /// The version this build is known by: the published one, else the crate's.
+    pub(crate) fn version(&self) -> &str {
+        self.version.as_deref().unwrap_or(BUILD.version)
+    }
+}
+
+/// When this process started, for the uptime the apps show. Read first by `main`, so it is the
+/// start of the process, not of the first request that asks.
+pub(crate) fn started() -> std::time::SystemTime {
+    static STARTED: OnceLock<std::time::SystemTime> = OnceLock::new();
+    *STARTED.get_or_init(std::time::SystemTime::now)
 }
 
 /// A file beside the server binary (`/opt/sovemu/bin` in the image), as the worker is found.
@@ -206,6 +224,9 @@ mod tests {
         // An image from before the web client was released apart has no `web`.
         let older = Stamp::parse(r#"{"revision":"0e1bbf0","built":"2026-11-26T19:28:52Z"}"#);
         assert_eq!(older.web, None);
+        assert_eq!(older.version(), BUILD.version, "no published version: the crate's");
+        let published = Stamp::parse(r#"{"version":"0.1.0-bleeding.20261201165140"}"#);
+        assert_eq!(published.version(), "0.1.0-bleeding.20261201165140");
     }
 
     #[test]

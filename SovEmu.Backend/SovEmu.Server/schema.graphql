@@ -630,7 +630,9 @@ Which build of the server this is.
 """
 type BuildInfoNode {
 	"""
-	The server's version.
+	The server's version, as the image was published: `0.1.0`, `0.1.0-rc.1` or
+	`0.1.0-bleeding.<yyyyMMddHHmmss>`, which also names the channel. A server run from a
+	checkout gives the crate's version.
 	"""
 	version: String!
 	"""
@@ -659,6 +661,10 @@ type BuildInfoNode {
 	Where SovEmu's source is. A modified server must point this at its own.
 	"""
 	source: String!
+	"""
+	When the server process started (Unix seconds), for its uptime.
+	"""
+	startedAt: Float!
 }
 
 """
@@ -2773,6 +2779,11 @@ type Query {
 	viewer: Viewer!
 	clientConfig: ClientConfig!
 	"""
+	The signed-in account, with its sign-ins, what it has played and its saves: what the
+	apps' Account screen shows.
+	"""
+	me: UserDetails!
+	"""
 	Admins: one account, with its sign-ins, what it has played and its saves.
 	"""
 	user(id: Int!): UserDetails!
@@ -3795,7 +3806,7 @@ type User {
 }
 
 """
-One account, as the admin's user page shows it.
+One account, as the admin's user page shows it, and its own Account screen (`me`).
 """
 type UserDetails {
 	user: User!

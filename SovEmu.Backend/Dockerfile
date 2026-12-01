@@ -284,24 +284,25 @@ RUN sovemu-server --write-artwork /opt/sovemu/artwork
 # The web client, near the end: it changes apart from the server, and nothing above reads it.
 COPY --from=web /web/ /opt/sovemu/web/
 
-# Which build this is, for the admin About page: the commit and its time, which CI passes
-# (docker-bake.hcl), written beside the server, which reads it there (SovEmu.Server about.rs).
-# Empty in a local build. Last, so a new commit changes only this layer and the ones after it.
-# SOVEMU_WEB_RELEASE is the web bundle's release (`v0.1.0`, `bleeding@<commit>`), which
+# Which build this is, for the About page and the apps' Account screen: the version CI publishes
+# (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`, `0.1.0`), the commit and its time, which CI
+# passes (docker-bake.hcl), written beside the server, which reads it there (SovEmu.Server
+# about.rs). Empty in a local build. Last, so a new commit changes only this layer and the ones
+# after it. SOVEMU_WEB_RELEASE is the web bundle's release (`v0.1.0`, `bleeding@<commit>`), which
 # scripts/fetch-web.sh reports.
+ARG SOVEMU_VERSION=""
 ARG SOVEMU_REVISION=""
 ARG SOVEMU_BUILT=""
 ARG SOVEMU_WEB_RELEASE=""
-RUN printf '{"revision":"%s","built":"%s","web":"%s"}\n' "$SOVEMU_REVISION" "$SOVEMU_BUILT" "$SOVEMU_WEB_RELEASE" \
+RUN printf '{"version":"%s","revision":"%s","built":"%s","web":"%s"}\n' \
+        "$SOVEMU_VERSION" "$SOVEMU_REVISION" "$SOVEMU_BUILT" "$SOVEMU_WEB_RELEASE" \
     > /opt/sovemu/bin/build.json
 
 # The image's OCI metadata: what GHCR shows on the package page (description, licence, source),
 # and what `docker inspect` answers without running anything. The fixed values are here, so a
 # local build carries them too. The build's own values come from the arguments above, and are empty
-# in a local build. SOVEMU_VERSION is the version CI publishes (`0.1.0-bleeding.20261201165140`,
-# `0.1.0-rc.1`, `0.1.0`). A LABEL adds no layer and no RUN follows it, so nothing cached changes.
+# in a local build. A LABEL adds no layer and no RUN follows it, so nothing cached changes.
 ARG DEBIAN_RELEASE
-ARG SOVEMU_VERSION=""
 LABEL org.opencontainers.image.title="SovEmu" \
       org.opencontainers.image.description="Self-hosted console emulation: a Rust server runs libretro cores and streams them to web, Android and Apple TV clients over WebRTC." \
       org.opencontainers.image.vendor="Sovereign Media" \

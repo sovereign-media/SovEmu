@@ -108,7 +108,7 @@ impl SignInNode {
     }
 }
 
-/// One account, as the admin's user page shows it.
+/// One account, as the admin's user page shows it, and its own Account screen (`me`).
 #[derive(SimpleObject)]
 pub(super) struct UserDetails {
     pub(super) user: Account,
@@ -182,7 +182,9 @@ pub(super) struct ClientConfig {
 /// Which build of the server this is.
 #[derive(SimpleObject)]
 pub(super) struct BuildInfoNode {
-    /// The server's version.
+    /// The server's version, as the image was published: `0.1.0`, `0.1.0-rc.1` or
+    /// `0.1.0-bleeding.<yyyyMMddHHmmss>`, which also names the channel. A server run from a
+    /// checkout gives the crate's version.
     pub(super) version: String,
     /// The commit it was built from; null for a local build.
     pub(super) revision: Option<String>,
@@ -198,6 +200,8 @@ pub(super) struct BuildInfoNode {
     pub(super) licence: String,
     /// Where SovEmu's source is. A modified server must point this at its own.
     pub(super) source: String,
+    /// When the server process started (Unix seconds), for its uptime.
+    pub(super) started_at: f64,
 }
 
 #[derive(InputObject)]
@@ -249,13 +253,14 @@ impl AccountsQuery {
         let b = crate::about::BUILD;
         let stamp = crate::about::stamp();
         Ok(BuildInfoNode {
-            version: b.version.to_owned(),
+            version: stamp.version().to_owned(),
             revision: stamp.revision.clone(),
             built: stamp.built.clone(),
             web_release: stamp.web.clone(),
             libretro_release: b.libretro_release.to_owned(),
             licence: b.licence.to_owned(),
             source: b.source.to_owned(),
+            started_at: unix(crate::about::started()),
         })
     }
 
@@ -279,29 +284,17 @@ impl AccountsQuery {
         Ok(ClientConfig { ice_servers: Json(ice_servers.into()) })
     }
 
+    /// The signed-in account, with its sign-ins, what it has played and its saves: what the
+    /// apps' Account screen shows.
+    async fn me(&self, ctx: &Context<'_>) -> Result<UserDetails> {
+        let user = user(ctx).await?;
+        user_details(ctx, user.id).await
+    }
+
     /// Admins: one account, with its sign-ins, what it has played and its saves.
     async fn user(&self, ctx: &Context<'_>, id: i64) -> Result<UserDetails> {
         admin(ctx).await?;
-        let identity = &state(ctx).identity;
-        let d = crate::user_details::details(state(ctx), id).await.api()?;
-        let name = d.user.username.clone();
-        Ok(UserDetails {
-            sign_ins: d
-                .sign_ins
-                .into_iter()
-                .map(|s| {
-                    let kind = identity.client_kind(&s.client_id);
-                    SignInNode::new(s, Some(name.clone()), kind)
-                })
-                .collect(),
-            user: d.user.into(),
-            joined_at: d.joined_at,
-            games_played: d.played.games as i32,
-            starts: d.played.starts as i32,
-            last_played_at: d.played.last_played_at,
-            save_bytes: d.saves.0 as f64,
-            save_files: d.saves.1 as i32,
-        })
+        user_details(ctx, id).await
     }
 
     /// Admins: every browser and app signed in, across accounts, the most recently used first.
@@ -459,4 +452,28 @@ impl AccountsMutation {
         record(ctx, &me, Entry::new(Kind::SignedOutEverywhere).about(user.username));
         Ok(true)
     }
+}
+
+/// One account's details, for `me` and the admin's `user`.
+async fn user_details(ctx: &Context<'_>, id: i64) -> Result<UserDetails> {
+    let identity = &state(ctx).identity;
+    let d = crate::user_details::details(state(ctx), id).await.api()?;
+    let name = d.user.username.clone();
+    Ok(UserDetails {
+        sign_ins: d
+            .sign_ins
+            .into_iter()
+            .map(|s| {
+                let kind = identity.client_kind(&s.client_id);
+                SignInNode::new(s, Some(name.clone()), kind)
+            })
+            .collect(),
+        user: d.user.into(),
+        joined_at: d.joined_at,
+        games_played: d.played.games as i32,
+        starts: d.played.starts as i32,
+        last_played_at: d.played.last_played_at,
+        save_bytes: d.saves.0 as f64,
+        save_files: d.saves.1 as i32,
+    })
 }
