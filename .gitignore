@@ -24,6 +24,7 @@ headless-out/
 
 # The compose data volume (ROMs, BIOS, saves) mounted at /data
 /data/
+/sovemu-data/
 
 # Local secrets for compose (NAS credentials); see .env.example
 /.env

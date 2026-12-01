@@ -32,19 +32,22 @@ for loading during the build. libretro's stable releases have no Linux arm64 cor
 is x86_64 only; an arm64 machine (a Mac) builds and runs it under x86_64 emulation.
 
 ```bash
-scripts/fetch-free-roms.sh            # free homebrew into data/roms, or add your own
+scripts/fetch-free-roms.sh            # free homebrew into sovemu-data/roms, or add your own
 scripts/fetch-web.sh bleeding         # the web client's latest build, which the image copies
 docker compose up --build             # then open http://localhost:8080
 ```
 
-The first visit creates the admin account. `./data` is mounted at `/sov-data` (the database,
-`data/bios/` for BIOS files, see [BIOS files](#bios-files), `data/saves/` and `data/artwork/`),
-and `./data/roms` read-only at `/sov-library`, the library: one folder per system (`nes/`,
+The first visit creates the admin account. `./sovemu-data` is mounted at `/sov-data` (the database,
+`/sov-data/bios/` for BIOS files, see [BIOS files](#bios-files), `/sov-data/saves/` and `/sov-data/artwork/`),
+and `./sovemu-data/roms` read-only at `/sov-library`, the library: one folder per system (`nes/`,
 `snes/`, `gb/`, `gbc/`, `gba/`, `megadrive/`, `mastersystem/`, `gamegear/`, `segacd/`,
 `pcengine/`, `atari2600/`, `psx/`, `n64/`, `dreamcast/`, `gamecube/`, `ps2/`, …; the full list is
 under [Supported systems](#supported-systems)). Browsers on other machines need
 `SovEmu__Streaming__AdvertiseAddress` set to this host's LAN address (it defaults to `127.0.0.1`), plus UDP
 50000-50009 reachable.
+
+A checkout from before the folder was renamed keeps its database and saves in `./data`. Move it before
+the next `docker compose up`, or SovEmu starts with an empty data folder: `mv data sovemu-data`.
 
 ### Folders
 
@@ -83,7 +86,7 @@ refuses to start, so a volume still mounted at the old place never looks like an
 
 ## BIOS files
 
-BIOS files live on the server, in `data/bios/` (`SovEmu__Paths__Bios`), in **any layout**: SovEmu
+BIOS files live on the server, in `/sov-data/bios/` (`SovEmu__Paths__Bios`), in **any layout**: SovEmu
 indexes the whole folder and finds each file a core needs by its MD5 (a known dump, under any
 name) or else by its name in any letter case. A Batocera `bios/` folder, or a read-only share,
 works as it is. The recommended layout is a folder per system, named like its folder of games, as
@@ -252,7 +255,7 @@ Android and iOS clients all use it. The schema, with every type and field docume
   [`oauth-as`](https://crates.io/crates/oauth-as) crate). Discovery is at
   `/.well-known/openid-configuration`, and every API request carries `Authorization: Bearer
   <access token>`. Three clients are built in, all public, as in Sovereign. Their ids are made
-  once per install and kept in `data/server.json` (`webClientId`, `deviceClientId`,
+  once per install and kept in `/sov-data/server.json` (`webClientId`, `deviceClientId`,
   `mobileClientId`). Replacing an id there removes the old registration, and every sign-in under it, on
   the next start. Apps learn the ids from `bootstrapConfig`; there is no setting for them.
   - The **web** client: the authorization code flow with PKCE (S256, required) and refresh
@@ -310,8 +313,8 @@ Choose how the server uses the share with `SovEmu__Library__Mode`:
 | Mode | When | What happens |
 |---|---|---|
 | `direct` (default) | The NAS is on the same network | Games are read straight from the share |
-| `cache` | The NAS is remote (VPN, a Cloudflare tunnel) | Played games are kept in `data/cache/games` (`SovEmu__Library__Cache__MaxGigabytes`, least recently used out). Small games are copied on first play; disc images are copied after their first session. A 32 MB GBA game: 7.9 s cold, 0.3 s warm over a tunnel. |
-| `mirror` | You want a full local copy | A background sync copies the library's games into `data/library` (not its artwork folders), copying only what changed and removing what was deleted. Games are played from the copy. `SovEmu__Library__Mirror__Systems=nes,snes` limits it. Start a sync from the Library page. |
+| `cache` | The NAS is remote (VPN, a Cloudflare tunnel) | Played games are kept in `/sov-data/cache/games` (`SovEmu__Library__Cache__MaxGigabytes`, least recently used out). Small games are copied on first play; disc images are copied after their first session. A 32 MB GBA game: 7.9 s cold, 0.3 s warm over a tunnel. |
+| `mirror` | You want a full local copy | A background sync copies the library's games into `/sov-data/library` (not its artwork folders), copying only what changed and removing what was deleted. Games are played from the copy. `SovEmu__Library__Mirror__Systems=nes,snes` limits it. Start a sync from the Library page. |
 
 Scans run in the background, in parallel.
 
@@ -349,7 +352,7 @@ decorations/<set>/default.png         + default.info  everything else
 Each `.info` gives the image's size and the margins of its transparent window
 (`{"width":1920,"height":1080,"top":0,"left":240,"bottom":0,"right":240}`); without one, the window
 is the largest centred 4:3 area. Sets are read from `SovEmu__Decorations__Directories`, then
-`data/artwork/decorations`, then the built-in folder (`/opt/sovemu/artwork/decorations`). A set found in several of them is merged, with
+`/sov-data/artwork/decorations`, then the built-in folder (`/opt/sovemu/artwork/decorations`). A set found in several of them is merged, with
 the earlier folder winning for the same file. Folders are listed again with every library scan.
 
 SovEmu's own set, `sovemu`, is a frame per system in its colour, shaped to its screen (4:3, or
@@ -359,7 +362,7 @@ yourself.
 
 The ESRB's rating icons that a game's panel shows are built-in artwork too:
 `artwork/ratings/esrb/<rating>.png` (`ec`, `e`, `e10`, `t`, `m`, `ao`, `rp`; the 2013 set from
-Wikimedia Commons). Put your own PNG at that path in `data/artwork/` to replace one.
+Wikimedia Commons). Put your own PNG at that path in `/sov-data/artwork/` to replace one.
 Choose the set with `SovEmu__Decorations__Set`, per system with `SovEmu__Systems__<id>__Decoration`,
 and `none` turns frames off.
 
@@ -378,7 +381,7 @@ scan; videos are ScreenScraper's normalised ones where it has them (smaller, one
 `SovEmu__Metadata__Videos=false` skips them. Pictures are kept as lossy WebP
 (`SovEmu__Artwork__WebpQuality`), and every client asks for artwork at the width it shows it: the
 server makes a WebP copy at that width the first time and
-keeps it in `data/cache/artwork`, so a grid of covers moves a few kilobytes a card rather
+keeps it in `/sov-data/cache/artwork`, so a grid of covers moves a few kilobytes a card rather
 than the original files. Clearing the cache clears the copies; they are made again as needed. A system's game cards take the shape of its boxes
 (SNES and N64 landscape, CD systems square, cartridge systems portrait), so box art fills them;
 a box of another shape (a Super Famicom's) is fitted inside its card. Sources, asked in the order `SovEmu__Metadata__Sources`
@@ -423,7 +426,7 @@ only the fields it was asked for, and never clears one a source no longer knows.
 After every scan, before its lookup, a **library check** (the `reconcile` job, on the Jobs page)
 keeps what was downloaded in step with the library: a game whose ROM is gone loses its
 information, its downloaded artwork and video, and its resized copies; a downloaded file that has
-gone missing from `data/artwork/games/` is downloaded again. An admin can run it from the Jobs
+gone missing from `/sov-data/artwork/games/` is downloaded again. An admin can run it from the Jobs
 page, and then it also looks up games without information even when `SovEmu__Metadata__AutoLookup` is off.
 
 ## Supported systems
@@ -490,7 +493,7 @@ server_settings_file`).
 | `SovEmu__Http__PublicUrl__<n>` | `localhost`, `127.0.0.1` and `SovEmu__Streaming__AdvertiseAddress` on the HTTP port | The addresses people reach the server at, one per index (`__0=https://games.example.com`, `__1=http://192.168.1.10:8080`). Each issues sign-in tokens; signing in elsewhere is refused. Set it when you use a hostname or a proxy |
 | `SovEmu__Authentication__PasswordSignIn` | `true` | Whether the apps may sign in with a username and password, as well as with a code shown on the screen |
 | `SovEmu__ClientErrors__Enabled` | `true` | Whether what goes wrong on a client (a failed connection, a stalled picture, a screen error) is logged as `client event` and kept for the admin Client errors page (`SovEmu__ClientErrors__RetentionDays`). Off, clients' reports are dropped |
-| `SovEmu__Authentication__TokenSigningKey` | generated, in `data/server.json` | The secret the ID-token signing key (ES256) is derived from. A secret |
+| `SovEmu__Authentication__TokenSigningKey` | generated, in `/sov-data/server.json` | The secret the ID-token signing key (ES256) is derived from. A secret |
 | `SovEmu__Authentication__Lockout__MaxFailures` | `5` | Failed sign-ins before a username is locked out (0: never) |
 | `SovEmu__Authentication__Lockout__MaxFailuresPerAddress` | `20` | Failed sign-ins from one address, across usernames, before it is locked out (0: never) |
 | `SovEmu__Authentication__Lockout__Minutes` | `5` | How long the lockout lasts |
@@ -584,16 +587,16 @@ server_settings_file`).
 | `SovEmu__ClientErrors__RetentionDays` | `30` | Days of client errors kept (what the apps reported, on the admin Client errors page; 0: kept for ever) |
 | `SovEmu__SystemResources__SampleSeconds` | `5` | Seconds between readings of the container's CPU and memory (its cgroup: the server and every game session), for the admin Resources page and the OpenTelemetry gauges (0: not read) |
 | `SovEmu__SystemResources__RetentionDays` | `30` | Days of CPU and memory history kept, a row per minute (0: kept for ever) |
-| `SovEmu__Assets__SecretKey` | generated, in `data/server.json` | The key signing the file URLs the API hands out (artwork, videos, screenshots, decorations). A secret. Changing it invalidates URLs already handed out |
+| `SovEmu__Assets__SecretKey` | generated, in `/sov-data/server.json` | The key signing the file URLs the API hands out (artwork, videos, screenshots, decorations). A secret. Changing it invalidates URLs already handed out |
 | `SovEmu__Assets__UrlHours` | `24` | How long a signed file URL is valid (rounded to the hour, so URLs stay cacheable) |
 | `TZ` | `UTC` | The time zone of log timestamps, an IANA name (`America/Chicago`); workers follow it. The standard variable, not a `SovEmu__` one, so container tools and cluster injectors (k8tz) that set it just work. The chart's `timezone` sets it |
 | `SovEmu__Logging__Format` | `text` | Log lines on stderr: `text`, or `json` (one object per line, with the request's or session's fields) for a log collector; workers follow it |
 | `SovEmu__Telemetry__Otlp__Endpoint` | unset | An OpenTelemetry collector's OTLP/HTTP address (`http://otel-collector:4318`): traces and metrics are exported there. Off when unset. The standard `OTEL_*` variables apply on top (`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_METRIC_EXPORT_INTERVAL`) |
 | `SovEmu__Decorations__Set` | `sovemu` | The decoration (bezel) set games are framed with: `sovemu` (built in), a set from the decoration folders, or `none` |
-| `SovEmu__Decorations__Directories__<n>` | none | More decoration folders (Batocera layout), one per index, before `data/artwork/decorations` and the built-in one |
+| `SovEmu__Decorations__Directories__<n>` | none | More decoration folders (Batocera layout), one per index, before `/sov-data/artwork/decorations` and the built-in one |
 | `SovEmu__Appearance__Background` | unset (the admin's choice on the Appearance page, else `random`) | The background behind every screen, in every client: `dither`, `lattice`, `screens`, a file's name from the background folders, `random` (a different one each visit) or `none`. Set, it locks the Appearance page |
-| `SovEmu__Appearance__BackgroundDirectories__<n>` | none | More background folders, one per index, before `data/artwork/backgrounds`: WebP, PNG or JPEG images, offered by file name (`sunset-beach.png` is "Sunset beach"); one named like a built-in one replaces it. System photos of your own go in `data/artwork/systems/<system id>.webp` |
-| `SovEmu__Paths__Web`, `SovEmu__Paths__Worker`, `SovEmu__Paths__BuiltInArtwork` | set in the image | The built web client; the worker binary; the built-in artwork (`/opt/sovemu/artwork`, laid out as `data/artwork`) |
+| `SovEmu__Appearance__BackgroundDirectories__<n>` | none | More background folders, one per index, before `/sov-data/artwork/backgrounds`: WebP, PNG or JPEG images, offered by file name (`sunset-beach.png` is "Sunset beach"); one named like a built-in one replaces it. System photos of your own go in `/sov-data/artwork/systems/<system id>.webp` |
+| `SovEmu__Paths__Web`, `SovEmu__Paths__Worker`, `SovEmu__Paths__BuiltInArtwork` | set in the image | The built web client; the worker binary; the built-in artwork (`/opt/sovemu/artwork`, laid out as `/sov-data/artwork`) |
 | `RUST_LOG` | `info` | Log filter |
 | **compose.nas.yaml only** | | |
 | `SOVEMU_NAS_HOST`, `SOVEMU_NAS_PATH`, `SOVEMU_NAS_USER`, `SOVEMU_NAS_PASSWORD` | | The SMB share to mount read-only |
@@ -723,7 +726,7 @@ cd SovEmu.Backend
 cargo nextest run --workspace     # or cargo test --workspace (slower); cargo install cargo-nextest --locked
 cargo build --release -p sovemu-worker
 cargo build --release -p sovemu-server
-target/release/sovemu-server --data-dir ../data --cores-dir ../cores --web-dir ../.web
+target/release/sovemu-server --data-dir ../sovemu-data --cores-dir ../cores --web-dir ../.web
 ```
 
 Turn on the pre-push hook once per clone: `git config core.hooksPath .githooks`. Before a push

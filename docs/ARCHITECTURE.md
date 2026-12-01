@@ -122,7 +122,7 @@ by path, so game ids (and with them play history and saves) survive a rescan.
   disk or a NAS on the LAN.
 - **`cache`**: for a remote share; see below.
 - **`mirror`**: copy the library's games (optionally only some systems; never the artwork
-  folders beside them) into `data/library` and play from there. A background sync copies new and changed files (size, and modification time
+  folders beside them) into `/sov-data/library` and play from there. A background sync copies new and changed files (size, and modification time
   within 2 s), removes deleted ones, and then rescans. The NAS stays mounted read-only as its
   source.
 
@@ -146,7 +146,7 @@ rejects credentials, runs out of quota or is closed is skipped for the rest of t
 credentials (ScreenScraper's are stripped, and added again when downloading). When the lookup
 ends, a second background job (`metadata/artwork.rs`) downloads them, `SovEmu__Artwork__MaxConcurrentDownloads`
 at a time, giving up on a URL after three failures. Its queue is the table, so a restart resumes
-it. The files live in `data/artwork/games/<game id>/` (`box.webp`, `shot.webp`, `marquee.webp`,
+it. The files live in `/sov-data/artwork/games/<game id>/` (`box.webp`, `shot.webp`, `marquee.webp`,
 `video.mp4`), pictures as lossy WebP, and are a game's only
 artwork: the scan reads ROMs alone, never the artwork folders a Batocera library keeps beside them
 (`images/`, `videos/`). The API's artwork
@@ -164,7 +164,7 @@ few MB/s. Three things keep the slowness away from playing:
   network.
 - **Disc games:** a disc is read during play on the core's own CD thread (Beetle PSX's
   `async` access method).
-- **The cache:** `data/cache/games` holds what has been played:
+- **The cache:** `/sov-data/cache/games` holds what has been played:
   - a game is served from its copy once it has been played;
   - small files are copied straight away; disc images are copied after their first session;
   - least recently used files go first;

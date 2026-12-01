@@ -1,12 +1,12 @@
 # Run SovEmu locally: http://localhost:8080. Set SovEmu__Authentication__AdminUsername and SovEmu__Authentication__AdminPassword
 # in .env to create the admin; without them the first visit asks for one.
 #
-#   scripts/fetch-free-roms.sh        # free homebrew into data/roms (or add your own ROMs there)
+#   scripts/fetch-free-roms.sh        # free homebrew into sovemu-data/roms (or add your own ROMs there)
 #   scripts/fetch-web.sh bleeding     # the web client's release, which the image copies (.web)
 #   docker compose up --build
 #
-# ./data is mounted at /sov-data: the database, data/bios (BIOS files, any layout), data/saves and
-# data/artwork (your own images, and downloaded game art). The library, data/roms (one folder per
+# ./sovemu-data is mounted at /sov-data: the database, bios/ (BIOS files, any layout), saves/ and
+# artwork/ (your own images, and downloaded game art). The library, sovemu-data/roms (one folder per
 # system: nes/, snes/, …), is mounted read-only at /sov-library: SovEmu never writes to it.
 #
 # Each game session streams WebRTC on its own UDP port (50000-50009). Browsers send media to
@@ -39,8 +39,8 @@ services:
       - "3478:3478/udp"
       - "3478:3478/tcp"
     volumes:
-      - ./data:/sov-data
-      - ./data/roms:/sov-library:ro
+      - ./sovemu-data:/sov-data
+      - ./sovemu-data/roms:/sov-library:ro
     # Dolphin (GameCube) maps its emulated memory from /dev/shm; Docker's default 64 MB makes
     # it die with a bus error.
     shm_size: 1gb

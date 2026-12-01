@@ -99,7 +99,7 @@ tree. NAS credentials live in `.env` (gitignored and dockerignored; see `.env.ex
 
 ## Compose
 
-`compose.yaml` builds the image, mounts `./data` at `/sov-data` and `./data/roms` read-only at
+`compose.yaml` builds the image, mounts `./sovemu-data` at `/sov-data` and `./sovemu-data/roms` read-only at
 `/sov-library`, and runs the server. In a container the server cannot see the host's address, so
 `SovEmu__Streaming__AdvertiseAddress` (default `127.0.0.1` in compose) must be the address browsers
 reach the host on. `compose.gpu.yaml`, `compose.nvidia.yaml` and `compose.nas.yaml` add a GPU or
@@ -131,7 +131,7 @@ them.
 
 ## Never commit
 
-Cores, ROMs, BIOS files or data: `cores/`, `roms/`, `system/` and `data/` are gitignored.
+Cores, ROMs, BIOS files or data: `cores/`, `roms/`, `system/`, `data/` and `sovemu-data/` are gitignored.
 `scripts/fetch-cores.sh` downloads cores for local testing, `scripts/fetch-free-roms.sh` freely
 licensed homebrew, chosen as [test-roms.md](test-roms.md) says (Artemio's 240p Test Suite first).
 

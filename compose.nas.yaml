@@ -1,4 +1,4 @@
-# Use a NAS library instead of data/roms:
+# Use a NAS library instead of sovemu-data/roms:
 #
 #   docker compose -f compose.yaml -f compose.nas.yaml up -d
 #
@@ -24,7 +24,7 @@ services:
       SOVEMU_NAS_USER: ""
       SOVEMU_NAS_PASSWORD: ""
     volumes:
-      # Replaces compose.yaml's ./data/roms mount at the same path.
+      # Replaces compose.yaml's ./sovemu-data/roms mount at the same path.
       - nas-roms:/sov-library:ro
       - nas-bios:/sov-bios:ro
 
