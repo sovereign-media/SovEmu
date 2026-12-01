@@ -119,6 +119,14 @@ pub fn to_webp(
     Ok(encoded)
 }
 
+/// The shape of the picture at `path`, width over height, from its header alone (the picture is
+/// not decoded); `None` when it is not a picture `image` reads.
+pub fn aspect(path: &Path) -> Option<f64> {
+    let (width, height) =
+        image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+    (width > 0 && height > 0).then(|| f64::from(width) / f64::from(height))
+}
+
 /// Writes `bytes` to `path` whole: a temp file beside it, then a rename.
 pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), ArtError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -197,6 +205,24 @@ mod tests {
         assert_eq!(size_of(&clear), (100, 50));
         assert!(image::load_from_memory(&clear).unwrap().color().has_alpha());
         assert!(matches!(to_webp(b"<html>", None, None, 80.0), Err(ArtError::Decode(_))));
+    }
+
+    #[test]
+    fn measures_a_pictures_shape_from_its_header() {
+        let dir = std::env::temp_dir().join(format!("sovemu-aspect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (box_art, shot, text) = (dir.join("box.webp"), dir.join("shot.png"), dir.join("x.png"));
+        std::fs::write(&box_art, to_webp(&png(497, 680, 255), None, None, 80.0).unwrap()).unwrap();
+        std::fs::write(&shot, png(256, 224, 255)).unwrap();
+        std::fs::write(&text, b"<html>").unwrap();
+        assert!((aspect(&box_art).unwrap() - 497.0 / 680.0).abs() < 1e-9);
+        assert!(
+            (aspect(&shot).unwrap() - 8.0 / 7.0).abs() < 1e-9,
+            "the file's own extension aside"
+        );
+        assert_eq!(aspect(&text), None);
+        assert_eq!(aspect(&dir.join("gone.webp")), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

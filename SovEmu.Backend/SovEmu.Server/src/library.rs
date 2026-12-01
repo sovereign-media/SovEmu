@@ -130,6 +130,51 @@ pub(crate) async fn scan(pool: &SqlitePool, root: &Path) -> anyhow::Result<ScanR
     Ok(ScanReport { found: found.len(), added, removed })
 }
 
+/// Each system's box shape (width over height) as the library's own measured boxes have it
+/// ([`median_aspect`](sovemu_library::systems::median_aspect)), worked out at startup and again
+/// when pictures are measured (the library check) or downloaded. A system with too few
+/// measured boxes is not in it: its table shape ([`System::box_aspect`](sovemu_library::systems::System::box_aspect)) stands.
+#[derive(Default)]
+pub(crate) struct BoxShapes(
+    std::sync::RwLock<std::sync::Arc<std::collections::BTreeMap<String, f64>>>,
+);
+
+impl BoxShapes {
+    pub(crate) async fn load(pool: &SqlitePool) -> sqlx::Result<Self> {
+        let shapes = Self::default();
+        shapes.refresh(pool).await?;
+        Ok(shapes)
+    }
+
+    /// Works them out again.
+    pub(crate) async fn refresh(&self, pool: &SqlitePool) -> sqlx::Result<()> {
+        let rows: Vec<(String, f64)> = sqlx::query_as(
+            "SELECT g.system, m.box_art_aspect FROM games g JOIN game_metadata m ON m.game_id = g.id
+             WHERE m.box_art IS NOT NULL AND m.box_art_aspect IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        let mut by_system: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        for (system, aspect) in rows {
+            by_system.entry(system).or_default().push(aspect);
+        }
+        let shapes = by_system
+            .into_iter()
+            .filter_map(|(system, aspects)| {
+                Some((system, sovemu_library::systems::median_aspect(&aspects)?))
+            })
+            .collect();
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = std::sync::Arc::new(shapes);
+        Ok(())
+    }
+
+    /// A system's box shape: its library's, else its table's.
+    pub(crate) fn of(&self, system: &sovemu_library::systems::System) -> f64 {
+        let shapes = self.0.read().unwrap_or_else(|e| e.into_inner());
+        shapes.get(system.id).copied().unwrap_or_else(|| system.box_aspect())
+    }
+}
+
 /// Games per system, counted when the library changes (after each scan, and at startup), not on
 /// each request that lists the systems.
 #[derive(Debug, Default)]

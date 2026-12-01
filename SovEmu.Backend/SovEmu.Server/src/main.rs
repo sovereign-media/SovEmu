@@ -921,6 +921,8 @@ pub struct AppState {
     pub(crate) storage: Arc<storage::StorageCache>,
     /// Games per system, counted when the library changes (`library`).
     pub(crate) game_counts: Arc<library::GameCounts>,
+    /// Each system's box shape, from the library's own boxes (`library`).
+    pub(crate) box_shapes: Arc<library::BoxShapes>,
     /// The most recent games that failed, for the Sessions page (`failures`).
     pub(crate) failures: Arc<failures::Failures>,
     /// Who did what, and when (`activity`).
@@ -1351,6 +1353,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let resources = Arc::new(resources::Monitor::new(host, config.resource_sample_seconds));
     let core_info = Arc::new(settings::CoreInfoCache::from_manifest(&config.cores_dir));
     let game_counts = Arc::new(library::GameCounts::load(&db).await?);
+    let box_shapes = Arc::new(library::BoxShapes::load(&db).await?);
     let relay = relay::start(&config).await?;
     let port_mapping = port_mapping::start(&config, relay.as_deref().map(|r| r.port()), forwarded);
     Ok(AppState {
@@ -1371,6 +1374,7 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         client_events: Arc::default(),
         storage: Arc::default(),
         game_counts,
+        box_shapes,
         failures: session_failures,
         activity,
         logs: logs::installed(),

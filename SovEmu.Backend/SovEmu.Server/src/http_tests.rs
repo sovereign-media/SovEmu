@@ -1189,6 +1189,11 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
         let kept = std::fs::read(h.dir.join(format!("artwork/games/{gba_id}/{picture}.webp")));
         assert_eq!(&kept.unwrap()[8..12], b"WEBP", "{picture} is kept as WebP");
     }
+    // Each picture's shape is recorded as it is downloaded (the mock's is 300×400).
+    let shapes = "query($id: Int!) { game(id: $id) { box: mediaAspect(kind: THUMB)
+        shot: mediaAspect(kind: IMAGE) logo: mediaAspect(kind: MARQUEE) } }";
+    let shapes = h.ok(shapes, json!({"id": gba_id})).await["game"].clone();
+    assert_eq!(shapes, json!({"box": 0.75, "shot": 0.75, "logo": 0.75}));
     let url = gba[0]["mediaUrl"].as_str().unwrap().to_owned();
     assert_eq!(h.call("GET", &url, None).await.0, StatusCode::OK);
 
@@ -1329,6 +1334,53 @@ async fn artwork_at_a_width_is_a_kept_webp_copy() {
 }
 
 #[tokio::test]
+async fn pictures_and_save_screenshots_carry_their_shape() {
+    let mut h = Harness::new("shapes", false).await;
+    h.sign_up_admin().await;
+    const BOX: &[u8] = include_bytes!("../../SovEmu.Library/tests/fixtures/box.png"); // 300×400
+    h.give_box_art(BOX).await;
+    let nes = h.games("nes").await[0]["id"].as_i64().unwrap();
+    let shapes = "query($id: Int!) { game(id: $id) {
+        thumb: mediaAspect(kind: THUMB) image: mediaAspect(kind: IMAGE)
+        video: mediaAspect(kind: VIDEO) saves { slot screenshotAspect } } }";
+    let game = h.ok(shapes, json!({"id": nes})).await["game"].clone();
+    assert_eq!(game["thumb"], Value::Null, "not measured yet");
+
+    // The library check measures a picture stored before shapes were kept.
+    let report = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
+    assert_eq!(report.measured, 1);
+    let game = h.ok(shapes, json!({"id": nes})).await["game"].clone();
+    assert_eq!((game["thumb"].as_f64(), game["image"].clone()), (Some(0.75), Value::Null));
+    assert_eq!(game["video"], Value::Null);
+    assert_eq!(crate::metadata::reconcile::reconcile(&h.state).await.unwrap().measured, 0);
+
+    // One box is too few to tell a system's shape by: the table's stands.
+    let systems = h.ok("{ systems { id boxAspect } }", json!({})).await["systems"].clone();
+    let aspect = |id: &str| {
+        systems.as_array().unwrap().iter().find(|s| s["id"] == id).unwrap()["boxAspect"].as_f64()
+    };
+    assert_eq!(aspect("nes"), Some(0.72));
+    assert_eq!(aspect("gba"), Some(1.0));
+
+    // A save's screenshot is shown as the player shows its game: a console's at 4:3 whatever
+    // the core drew, a handheld's at the picture's own shape.
+    let gba = h.games("gba").await[0]["id"].as_i64().unwrap();
+    for (system, title) in [("nes", "Test Game (USA)"), ("gba", "Other")] {
+        let dir = h.dir.join(format!("saves/1/{system}/states/{title}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot1.state"), b"state").unwrap();
+        std::fs::write(dir.join("slot1.png"), BOX).unwrap();
+        std::fs::write(dir.join("slot2.state"), b"state").unwrap();
+    }
+    let slots = |game: &Value| game["saves"].as_array().unwrap().clone();
+    let nes_saves = slots(&h.ok(shapes, json!({"id": nes})).await["game"]);
+    assert_eq!(nes_saves[0]["screenshotAspect"].as_f64(), Some(4.0 / 3.0));
+    assert_eq!(nes_saves[1]["screenshotAspect"], Value::Null, "no screenshot");
+    let gba_saves = slots(&h.ok(shapes, json!({"id": gba})).await["game"]);
+    assert_eq!(gba_saves[0]["screenshotAspect"].as_f64(), Some(0.75));
+}
+
+#[tokio::test]
 async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_again() {
     let mut h = Harness::new("reconcile", false).await;
     h.sign_up_admin().await;
@@ -1378,7 +1430,14 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
     let report = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
     assert_eq!(
         report,
-        crate::metadata::reconcile::Report { rows: 0, files: 2, copies: 1, missing: 1, unknown: 1 },
+        crate::metadata::reconcile::Report {
+            rows: 0,
+            files: 2,
+            copies: 1,
+            missing: 1,
+            measured: 0,
+            unknown: 1
+        },
         "the scan's delete took the row; the GBA game has no information"
     );
     assert!(!media.join(format!("{gone}/box.webp")).exists(), "a removed game's art goes");
