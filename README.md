@@ -190,10 +190,13 @@ A game starts with each setting taken from these, in order, the last one winning
 3. the admin's choice;
 4. the environment (`SovEmu__Systems__<id>__Options__<name>`).
 
-SovEmu's own defaults beyond saves and memory cards: the NES, Sega (Genesis Plus GX) and PC
-Engine systems draw every sprite on a line, past the console's limit, so busy scenes stop
-flickering (`fceumm_nospritelimit`, `genesis_plus_gx_no_sprite_limit`, `pce_fast_nospritelimit`;
-a few games used the limit to hide a sprite, and show it for a moment); GBA blends the pixels
+SovEmu's own defaults beyond saves and memory cards: the NES, SNES, Sega, PC Engine and
+ColecoVision systems draw every sprite on a line, past the console's limit, so busy scenes stop
+flickering (`fceumm_nospritelimit`, `snes9x_reduce_sprite_flicker`,
+`genesis_plus_gx_no_sprite_limit`, `picodrive_sprlim`, `pce_fast_nospritelimit`,
+`gearcoleco_no_sprite_limit`; a few games used the limit to hide a sprite, and show it for a
+moment); Vectrex draws with its emulator's own renderer at 330×410 (`vecx_use_hw=Software`), not
+OpenGL at 824×1024, six times the pixels to stream; GBA blends the pixels
 that flicker every other frame, which some games use for transparency
 (`mgba_interframe_blending=mix_smart`); NES sound is resampled at high quality
 (`fceumm_sndquality=High`); PlayStation discs are read on a thread of their own

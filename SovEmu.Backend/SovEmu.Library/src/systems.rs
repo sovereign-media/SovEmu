@@ -158,6 +158,7 @@ pub const SYSTEMS: &[System] = &[
         // 20 on a Mega Drive), so busy scenes stop flickering. The NES, Sega (Genesis Plus GX)
         // and PC Engine systems all set it. The few games that used the limit to hide a sprite
         // (a doorway, a title screen) show it for a moment; turn it off for the system to undo.
+        // ColecoVision, 32X and SNES set their cores' equivalents too.
         // Sound resampled at the core's high quality, not its default low, for very little CPU.
         options: &[("fceumm_nospritelimit", "enabled"), ("fceumm_sndquality", "High")],
         gpu_options: &[],
@@ -173,7 +174,11 @@ pub const SYSTEMS: &[System] = &[
         folders: &["snes", "sfc", "superfamicom", "nintendo - super nintendo entertainment system"],
         extensions: &["sfc", "smc", "swc", "fig", "bs", "st"],
         cores: &["snes9x"],
-        options: &[],
+        // More sprites on a line than the console's 32, so busy scenes flicker less, as the
+        // other systems' sprite limits (see NES). Snes9x calls it unsafe: a game that hid a
+        // sprite behind the limit shows it. No cost measured (Castle Platformer: ~1,700 fps
+        // either way, every frame the same).
+        options: &[("snes9x_reduce_sprite_flicker", "enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -368,7 +373,8 @@ pub const SYSTEMS: &[System] = &[
         folders: &["sega32x", "32x", "sega - 32x"],
         extensions: &["32x"],
         cores: &["picodrive"],
-        options: &[],
+        // Every sprite on a line, past the Mega Drive's 20 (see NES).
+        options: &[("picodrive_sprlim", "enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -536,7 +542,8 @@ pub const SYSTEMS: &[System] = &[
         folders: &["colecovision", "coleco", "coleco - colecovision"],
         extensions: &["col", "cv", "bin", "rom"],
         cores: &["gearcoleco"],
-        options: &[],
+        // Every sprite on a line, past the console's 4 (see NES).
+        options: &[("gearcoleco_no_sprite_limit", "Enabled")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -550,7 +557,12 @@ pub const SYSTEMS: &[System] = &[
         folders: &["vectrex", "gce - vectrex"],
         extensions: &["vec", "bin"],
         cores: &["vecx"],
-        options: &[],
+        // vecx's own renderer, at 330×410. Its OpenGL one, its default whenever workers may
+        // render with a GPU (Mesa's software renderer included), draws 824×1024: six times the
+        // pixels to encode, send and decode, past every other system's picture, and on Mesa's
+        // software renderer about 15 times slower to emulate (83 fps against 1,239). Its lines
+        // are thinner, without the OpenGL renderer's glow.
+        options: &[("vecx_use_hw", "Software")],
         gpu_options: &[],
         needs_gpu: false,
     },
@@ -785,21 +797,25 @@ mod tests {
 
     #[test]
     fn every_core_that_can_draw_past_the_sprite_limit_does() {
-        let limits: &[(&str, &str)] = &[
-            ("fceumm", "fceumm_nospritelimit"),
-            ("genesis_plus_gx", "genesis_plus_gx_no_sprite_limit"),
-            ("mednafen_pce_fast", "pce_fast_nospritelimit"),
+        let limits: &[(&str, &str, &str)] = &[
+            ("fceumm", "fceumm_nospritelimit", "enabled"),
+            ("genesis_plus_gx", "genesis_plus_gx_no_sprite_limit", "enabled"),
+            ("mednafen_pce_fast", "pce_fast_nospritelimit", "enabled"),
+            ("gearcoleco", "gearcoleco_no_sprite_limit", "Enabled"),
+            ("picodrive", "picodrive_sprlim", "enabled"),
+            ("snes9x", "snes9x_reduce_sprite_flicker", "enabled"),
         ];
         let mut seen = 0;
         for s in SYSTEMS {
-            let Some((_, key)) = limits.iter().find(|(core, _)| s.cores.first() == Some(core))
+            let Some((_, key, on)) =
+                limits.iter().find(|(core, _, _)| s.cores.first() == Some(core))
             else {
                 continue;
             };
-            assert!(s.options.contains(&(*key, "enabled")), "{}: {key}", s.id);
+            assert!(s.options.contains(&(*key, *on)), "{}: {key}", s.id);
             seen += 1;
         }
-        assert_eq!(seen, 8, "NES, five Sega systems and both PC Engines");
+        assert_eq!(seen, 11, "NES, SNES, six Sega systems, both PC Engines and ColecoVision");
     }
 
     #[test]
