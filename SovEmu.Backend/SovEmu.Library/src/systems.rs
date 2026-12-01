@@ -74,8 +74,7 @@ impl System {
     }
 
     /// How many times its games' pictures are scaled up by repeating pixels before they are
-    /// encoded, when neither `SovEmu__Systems__<id>__Prescale` nor
-    /// `SovEmu__Streaming__Video__Prescale` says. 2 on the systems measured to gain from it
+    /// encoded, when `SovEmu__Systems__<id>__Prescale` does not say. 2 on the systems measured to gain from it
     /// (sovereign-media/SovEmu#263 and #266: with each console pixel a 2×2 block, 4:2:0 keeps its
     /// colour), else 1. The original Game Boy has no colour to keep. PlayStation games stay at 1:
     /// its 2D test suite gains as these do, but its games are mostly 3D, which was not measured.
@@ -86,8 +85,8 @@ impl System {
         }
     }
 
-    /// Threads a VP8 frame of its games is encoded on, when neither
-    /// `SovEmu__Systems__<id>__VideoThreads` nor `SovEmu__Streaming__Video__Threads` says. One
+    /// Threads a frame of its games is encoded on, when `SovEmu__Systems__<id>__VideoThreads`
+    /// does not say. One
     /// for the 2D systems, where more only wait on each other and choose worse
     /// (docs/research/encode-threads-2026-11.md); four for the 3D ones, whose busy pictures one
     /// thread cannot keep up with. That was seen in live PlayStation 2 sessions at 640×448, not
@@ -98,7 +97,7 @@ impl System {
     }
 
     /// Whether VP9 is tuned for screen content (flat colour, sharp edges) when
-    /// `SovEmu__Streaming__Video__ScreenContent` does not say: for a 2D system's pixel art, where
+    /// `SovEmu__Systems__<id>__ScreenContent` does not say: for a 2D system's pixel art, where
     /// it brought VP9 level with VP8 on the test clips; not for a 3D one's scenes, where camera
     /// tuning sent the closer picture (sovereign-media/SovEmu#342).
     pub fn default_screen_content(&self) -> bool {
@@ -107,7 +106,7 @@ impl System {
 }
 
 /// What a session's worker may use when neither the environment nor an admin says
-/// (`SovEmu__Systems__<id>__Limits__*`, `SovEmu__Sessions__Limits__*`; 0 is no limit): several
+/// (`SovEmu__Systems__<id>__Limits__*`; 0 is no limit): several
 /// times what each system's sessions were measured to use, in sovereign-media/SovEmu#282
 /// (docs/research/worker-limits-2026-11.md), so only a runaway core reaches them.
 impl System {

@@ -320,16 +320,6 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
     pub video_max_kbps: u32,
 
-    /// Scale each game's picture up this many times (1 or 2) by repeating pixels before it is
-    /// encoded. At 2 every console pixel is a 2×2 block, so 4:2:0 chroma keeps each pixel's own
-    /// colour, for four times the pixels to encode and to decode; a client that takes 4:4:4 is
-    /// sent the picture unscaled instead (`SovEmu__Streaming__Video__Chroma444`). Unset, each
-    /// system has SovEmu's choice (`System::default_prescale`: 2 for NES, SNES, Game Boy Color,
-    /// GBA, Genesis and PC Engine); per system, `SovEmu__Systems__<id>__Prescale` wins over both.
-    #[arg(long, env = "SovEmu__Streaming__Video__Prescale",
-          value_parser = clap::value_parser!(u32).range(1..=2))]
-    pub video_prescale: Option<u32>,
-
     /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On SovEmu's
     /// clips 6 sent the closest picture of the real-time speeds; 8 is only slightly behind and
     /// encodes faster (sovereign-media/SovEmu#342).
@@ -343,13 +333,6 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__MinQuantizer", default_value_t = 2,
           value_parser = clap::value_parser!(u32).range(0..=63))]
     pub video_min_quantizer: u32,
-
-    /// Tune VP9 for screen content (flat colour, sharp edges) rather than camera pictures:
-    /// `true` or `false`. Unset, each system has SovEmu's choice (`System::default_screen_content`:
-    /// on for the 2D systems, where it brought VP9 level with VP8 on the test clips; off for the
-    /// 3D ones, where camera tuning sent the closer picture, #342).
-    #[arg(long, env = "SovEmu__Streaming__Video__ScreenContent", action = clap::ArgAction::Set)]
-    pub video_screen_content: Option<bool>,
 
     /// libvpx's error-resilient mode: a lost frame damages less, but in VP9 it also turns off
     /// probability adaptation between frames, which cost about a fifth more bits for the same
@@ -367,15 +350,6 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Streaming__Video__Chroma444", default_value_t = true,
           action = clap::ArgAction::Set)]
     pub video_chroma_444: bool,
-
-    /// Threads a frame is encoded on, 1 to 8. On a 2D game one is enough: more only wait on each
-    /// other at console sizes (`docs/research/encode-threads-2026-11.md`, measured with VP8). A
-    /// 3D game's busy picture needs more. Unset, each system has SovEmu's choice (`System::default_video_threads`: 1 for the
-    /// 2D systems, 4 for the 3D ones); per system, `SovEmu__Systems__<id>__VideoThreads` wins over
-    /// both.
-    #[arg(long, env = "SovEmu__Streaming__Video__Threads",
-          value_parser = clap::value_parser!(u32).range(1..=8))]
-    pub video_threads: Option<u32>,
 
     /// Opus audio bitrate for game streams, kbit/s.
     #[arg(long, env = "SovEmu__Streaming__Audio__Kbps", default_value_t = 128)]
@@ -480,25 +454,6 @@ pub struct Config {
     /// Memory cap for one session's rewind history, MiB.
     #[arg(long, env = "SovEmu__Sessions__Rewind__MaxMegabytes", default_value_t = 64)]
     pub rewind_max_mb: u32,
-
-    /// The most memory (resident and swapped out) one session's worker may hold, MiB, before it
-    /// saves and ends the session (0: no limit). Unset, each system has SovEmu's choice
-    /// (`System::default_memory_mb`); per system, `SovEmu__Systems__<id>__Limits__MemoryMegabytes`
-    /// wins over both.
-    #[arg(long, env = "SovEmu__Sessions__Limits__MemoryMegabytes")]
-    pub limit_memory_mb: Option<u64>,
-
-    /// The CPU time one session's worker may use, in CPUs (1.5 is a core and a half; 0: no
-    /// limit). Needs a delegated cgroup (`SovEmu__Sessions__Limits__Cgroups`). Unset, each system
-    /// has SovEmu's choice (`System::default_cpus`); per system, `…__Limits__Cpus`.
-    #[arg(long, env = "SovEmu__Sessions__Limits__Cpus")]
-    pub limit_cpus: Option<f64>,
-
-    /// The threads one session's worker may run (0: no limit). Needs a delegated cgroup. Unset,
-    /// each system has SovEmu's choice (`System::default_threads`); per system,
-    /// `…__Limits__Threads`.
-    #[arg(long, env = "SovEmu__Sessions__Limits__Threads")]
-    pub limit_threads: Option<u32>,
 
     /// The files one session's worker may have open (0: as many as the server may). Per system,
     /// `SovEmu__Systems__<id>__Limits__OpenFiles`.
@@ -729,9 +684,14 @@ impl Config {
         }
     }
 
-    /// Whether VP9 is tuned for screen content for `system`: the setting, else the system's.
+    /// Whether VP9 is tuned for screen content for a system's games: the system's own setting
+    /// (`SovEmu__Systems__<id>__ScreenContent`), else SovEmu's choice for it (on for the 2D
+    /// systems, off for the 3D ones, #342).
     pub(crate) fn screen_content_for(&self, system: &sovemu_library::systems::System) -> bool {
-        self.video_screen_content.unwrap_or_else(|| system.default_screen_content())
+        self.systems
+            .get(system.id)
+            .and_then(|s| s.screen_content)
+            .unwrap_or_else(|| system.default_screen_content())
     }
 
     /// Parses the command line and the environment, keeping where each value came from.
@@ -772,45 +732,36 @@ impl Config {
     }
 
     /// How many times a system's games' pictures are scaled up before they are encoded: the
-    /// system's own setting, else the streaming one, else SovEmu's choice for the system.
+    /// system's own setting (`SovEmu__Systems__<id>__Prescale`), else SovEmu's choice for it.
     pub fn prescale_for(&self, system: &sovemu_library::systems::System) -> u32 {
         self.systems
             .get(system.id)
             .and_then(|s| s.prescale)
-            .or(self.video_prescale)
             .unwrap_or_else(|| system.default_prescale())
     }
 
-    /// Threads a VP8 frame of a system's games is encoded on: the system's own setting, else the
-    /// streaming one, else SovEmu's choice for the system.
+    /// Threads a frame of a system's games is encoded on: the system's own setting
+    /// (`SovEmu__Systems__<id>__VideoThreads`), else SovEmu's choice for it.
     pub fn video_threads_for(&self, system: &sovemu_library::systems::System) -> u32 {
         self.systems
             .get(system.id)
             .and_then(|s| s.video_threads)
-            .or(self.video_threads)
             .unwrap_or_else(|| system.default_video_threads())
     }
 
-    /// What a system's session workers may use: each limit the system's own setting, else the
-    /// sessions' one, else SovEmu's choice for the system.
+    /// What a system's session workers may use: each limit the system's own setting
+    /// (`SovEmu__Systems__<id>__Limits__*`), else SovEmu's choice for it; open files, the
+    /// system's, else `SovEmu__Sessions__Limits__OpenFiles`, the one limit with no per-system
+    /// default.
     pub fn limits_for(
         &self,
         system: &sovemu_library::systems::System,
     ) -> sovemu_sessions::limits::Limits {
         let own = self.systems.get(system.id).map(|s| &s.limits);
         sovemu_sessions::limits::Limits {
-            memory_mb: own
-                .and_then(|l| l.memory_mb)
-                .or(self.limit_memory_mb)
-                .unwrap_or_else(|| system.default_memory_mb()),
-            cpus: own
-                .and_then(|l| l.cpus)
-                .or(self.limit_cpus)
-                .unwrap_or_else(|| system.default_cpus()),
-            threads: own
-                .and_then(|l| l.threads)
-                .or(self.limit_threads)
-                .unwrap_or_else(|| system.default_threads()),
+            memory_mb: own.and_then(|l| l.memory_mb).unwrap_or_else(|| system.default_memory_mb()),
+            cpus: own.and_then(|l| l.cpus).unwrap_or_else(|| system.default_cpus()),
+            threads: own.and_then(|l| l.threads).unwrap_or_else(|| system.default_threads()),
             open_files: own.and_then(|l| l.open_files).unwrap_or(self.limit_open_files),
         }
     }
@@ -1253,13 +1204,9 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let gpu = gpu::detect(&worker_bin, &config.gpu, &workers::worker_env()).await;
     tracing::info!(summary = %gpu.summary(), "GPU probe");
     // The encoder, run and timed before the server listens: no game starts without it. Timed
-    // as a 2D game is encoded (its sizes are the test's), unless a setting names the threads or
-    // the tuning for every system.
-    let test_settings = encoders::TestSettings {
-        video: config.video(),
-        threads: config.video_threads.unwrap_or(1),
-        screen_content: config.video_screen_content.unwrap_or(true),
-    };
+    // as a 2D game is encoded (its sizes are the test's): one thread, tuned for screen content.
+    let test_settings =
+        encoders::TestSettings { video: config.video(), threads: 1, screen_content: true };
     let encoders = encoders::test(&worker_bin, test_settings, &workers::worker_env()).await;
     tracing::info!(
         took_ms = encoders.took_ms,
@@ -1663,21 +1610,18 @@ mod tests {
     }
 
     #[test]
-    fn limits_are_the_system_s_then_the_sessions_then_sovemu_s_choice() {
+    fn limits_are_the_system_s_then_sovemu_s_choice() {
         use sovemu_library::systems::by_id;
         let (nes, gamecube) = (by_id("nes").unwrap(), by_id("gamecube").unwrap());
         let mut config = Config::parse_from(["sovemu-server"]);
         let nes_default = config.limits_for(nes);
         assert_eq!(nes_default.memory_mb, nes.default_memory_mb());
+        assert_eq!(nes_default.cpus, nes.default_cpus());
         assert_eq!(nes_default.open_files, DEFAULT_OPEN_FILES);
         assert!(
             config.limits_for(gamecube).memory_mb > nes_default.memory_mb,
             "3D systems get more memory than the NES"
         );
-        config.limit_memory_mb = Some(0);
-        config.limit_cpus = Some(1.0);
-        assert_eq!(config.limits_for(gamecube).memory_mb, 0, "the sessions' setting: no limit");
-        assert_eq!(config.limits_for(nes).cpus, 1.0);
         config.systems.insert(
             "gamecube".into(),
             structured::SystemSpec {
@@ -1690,14 +1634,19 @@ mod tests {
             },
         );
         let gc = config.limits_for(gamecube);
-        assert_eq!((gc.memory_mb, gc.open_files, gc.cpus), (6000, 4096, 1.0), "the system's wins");
-        assert_eq!(config.limits_for(nes).memory_mb, 0);
+        assert_eq!((gc.memory_mb, gc.open_files), (6000, 4096), "the system's wins");
+        assert_eq!(gc.cpus, gamecube.default_cpus(), "each limit on its own");
+        assert_eq!(config.limits_for(nes).memory_mb, nes.default_memory_mb(), "only its system");
+        // No sessions-wide limit but open files: one would override every system's measured one.
+        for gone in ["--limit-memory-mb", "--limit-cpus", "--limit-threads"] {
+            assert!(Config::try_parse_from(["sovemu-server", gone, "1"]).is_err(), "{gone}");
+        }
         let config = Config::parse_from(["sovemu-server", "--limit-cgroups", "false"]);
         assert!(!config.limit_cgroups);
     }
 
     #[test]
-    fn prescale_is_the_system_s_then_the_streaming_setting_then_sovemu_s_choice() {
+    fn prescale_is_the_system_s_then_sovemu_s_choice() {
         use sovemu_library::systems::by_id;
         let (nes, gb, psx) = (by_id("nes").unwrap(), by_id("gb").unwrap(), by_id("psx").unwrap());
         let mut config = Config::parse_from(["sovemu-server"]);
@@ -1706,16 +1655,13 @@ mod tests {
             [2, 1, 1],
             "SovEmu's choice: 2 where it was measured to help"
         );
-        config.video_prescale = Some(1);
-        assert_eq!(config.prescale_for(nes), 1, "the streaming setting turns it off everywhere");
         config.systems.insert(
             "nes".into(),
-            structured::SystemSpec { prescale: Some(2), ..Default::default() },
+            structured::SystemSpec { prescale: Some(1), ..Default::default() },
         );
-        assert_eq!(config.prescale_for(nes), 2, "a system's own setting wins");
-        assert_eq!(config.prescale_for(psx), 1);
-        let config = Config::parse_from(["sovemu-server", "--video-prescale", "2"]);
-        assert_eq!(config.prescale_for(psx), 2, "the streaming setting is every system's default");
+        assert_eq!(config.prescale_for(nes), 1, "a system's own setting wins");
+        assert_eq!(config.prescale_for(psx), 1, "only its system");
+        assert!(Config::try_parse_from(["sovemu-server", "--video-prescale", "2"]).is_err());
     }
 
     #[test]
@@ -1881,7 +1827,7 @@ mod tests {
     }
 
     #[test]
-    fn threads_are_the_system_s_then_the_streaming_setting_then_sovemu_s_choice() {
+    fn threads_are_the_system_s_then_sovemu_s_choice() {
         use sovemu_library::systems::by_id;
         let (snes, ps2) = (by_id("snes").unwrap(), by_id("ps2").unwrap());
         let mut config = Config::parse_from(["sovemu-server"]);
@@ -1890,20 +1836,12 @@ mod tests {
             [1, 4],
             "SovEmu's choice: one for 2D, four for 3D"
         );
-        config.video_threads = Some(2);
-        assert_eq!([snes, ps2].map(|s| config.video_threads_for(s)), [2, 2], "every system's");
         config.systems.insert(
             "ps2".into(),
             structured::SystemSpec { video_threads: Some(6), ..Default::default() },
         );
-        assert_eq!(config.video_threads_for(ps2), 6, "a system's own setting wins");
-        let threads = |given: &str| {
-            Config::try_parse_from(["sovemu-server", "--video-threads", given])
-                .map(|c| c.video_threads)
-        };
-        assert_eq!(threads("4").unwrap(), Some(4));
-        assert!(threads("0").is_err());
-        assert!(threads("9").is_err());
+        assert_eq!([snes, ps2].map(|s| config.video_threads_for(s)), [1, 6], "only its system");
+        assert!(Config::try_parse_from(["sovemu-server", "--video-threads", "2"]).is_err());
     }
 
     #[test]
@@ -1911,19 +1849,23 @@ mod tests {
         let config = Config::parse_from(["sovemu-server"]);
         assert_eq!(config.video_cpu_used, 6);
         assert_eq!((config.video_error_resilient, config.video_chroma_444), (false, true));
-        assert_eq!(config.video_screen_content, None, "each system's own");
         let speed = |given: &str| {
             Config::try_parse_from(["sovemu-server", "--video-cpu-used", given])
                 .map(|c| c.video_cpu_used)
         };
         assert_eq!(speed("-9").unwrap(), -9, "a negative value is a speed, not a flag");
         assert!(speed("10").is_err());
-        // Screen-content tuning: the system's (on for 2D, off for 3D) unless set for all.
+        // Screen-content tuning: SovEmu's choice (on for 2D, off for 3D), or the system's own.
         let by_id = |id| sovemu_library::systems::by_id(id).unwrap();
         let (snes, ps2) = (by_id("snes"), by_id("ps2"));
         assert_eq!([snes, ps2].map(|s| config.screen_content_for(s)), [true, false]);
-        let set = Config::parse_from(["sovemu-server", "--video-screen-content", "false"]);
-        assert_eq!([snes, ps2].map(|s| set.screen_content_for(s)), [false, false]);
+        let mut config = config;
+        config.systems.insert(
+            "ps2".into(),
+            structured::SystemSpec { screen_content: Some(true), ..Default::default() },
+        );
+        assert_eq!([snes, ps2].map(|s| config.screen_content_for(s)), [true, true]);
+        assert!(Config::try_parse_from(["sovemu-server", "--video-screen-content", "x"]).is_err());
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub struct VpxConfig {
     pub cpu_used: i32,
     /// Longest gap between keyframes, in frames, when no client asks for one.
     pub keyframe_interval: u32,
-    /// Threads a frame is encoded on (`SovEmu__Streaming__Video__Threads`). One by default:
+    /// Threads a frame is encoded on (`SovEmu__Systems__<id>__VideoThreads`). One for 2D:
     /// see the module's docs. The frame is cut into four parts (`TOKEN_PARTITIONS`) however many.
     pub threads: u32,
     /// libvpx's screen-content mode (`VP8E_SET_SCREEN_CONTENT_MODE`), tuned for flat colour and

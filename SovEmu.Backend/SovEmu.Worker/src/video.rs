@@ -87,10 +87,10 @@ pub(crate) struct VideoSettings {
     pub(crate) cpu_used: i32,
     /// The lowest quantizer (`SovEmu__Streaming__Video__MinQuantizer`).
     pub(crate) min_quantizer: u32,
-    /// Threads a frame is encoded on (`SovEmu__Streaming__Video__Threads`).
+    /// Threads a frame is encoded on (`SovEmu__Systems__<id>__VideoThreads`).
     pub(crate) threads: u32,
     /// Tuned for screen content (flat colour, sharp edges) rather than camera pictures: the
-    /// system's (`SovEmu__Streaming__Video__ScreenContent`, on for the 2D systems).
+    /// system's (`SovEmu__Systems__<id>__ScreenContent`, on for the 2D systems).
     pub(crate) screen_content: bool,
     /// libvpx's error-resilient mode, which in VP9 also turns off probability adaptation
     /// (`SovEmu__Streaming__Video__ErrorResilient`).
