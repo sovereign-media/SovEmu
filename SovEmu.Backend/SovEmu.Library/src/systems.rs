@@ -281,11 +281,18 @@ pub const SYSTEMS: &[System] = &[
         // PGXP: vertices kept at the precision the console computed them in, before it rounded
         // them to whole pixels (less wobble and fewer seams), and textures mapped in
         // perspective instead of warping. "Memory only" is PGXP's cheap mode; "memory + CPU"
-        // costs much more CPU and breaks geometry in some games.
+        // costs much more CPU and breaks geometry in some games. And 32-bit colour without the
+        // console's dithering: its grain is what a stream spends its bits on, and 4:2:0 smears it
+        // anyway. On a dithered test scene VP9 took all of 5,000 kbps and still drew 14% of pixels
+        // visibly wrong; smooth, it settled at 1,180 kbps with 1% wrong, and decoded in 0.5 ms
+        // against 1.3 (docs/research/psx-dithering-2026-12.md). Without the 32-bit colour, no
+        // dithering would show the console's colour bands.
         gpu_options: &[
             ("beetle_psx_hw_renderer", "hardware_gl"),
             ("beetle_psx_hw_pgxp_mode", "memory only"),
             ("beetle_psx_hw_pgxp_texture", "enabled"),
+            ("beetle_psx_hw_depth", "32bpp"),
+            ("beetle_psx_hw_dither_mode", "disabled"),
         ],
         needs_gpu: false,
     },
@@ -909,6 +916,9 @@ mod tests {
         assert_eq!(renderer(psx.options), Some("software"));
         assert_eq!(renderer(psx.gpu_options), Some("hardware_gl"), "SovEmu offers no Vulkan");
         assert!(psx.gpu_options.contains(&("beetle_psx_hw_pgxp_mode", "memory only")));
+        // Smooth colour on a GPU, both or neither: dithering off alone shows colour bands.
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_depth", "32bpp")));
+        assert!(psx.gpu_options.contains(&("beetle_psx_hw_dither_mode", "disabled")));
     }
 
     #[test]

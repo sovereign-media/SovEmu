@@ -134,11 +134,14 @@ GPU probe:
 The API's `gpu` query (admin) returns the same, and each 3D system's `rendering` is `GPU`,
 `SOFTWARE` or `OFF`.
 
-On a hardware GPU, integrated ones included, GameCube also starts with 4× anisotropic filtering
-and shaders compiled in the background, and PlayStation games draw on the GPU with PGXP (models
-that no longer wobble, textures in perspective); in software or on a hypervisor's adapter they do
-not, and PlayStation games draw with Beetle PSX's own software renderer, as on a server without
-a GPU. PlayStation is not a 3D system here: it plays on any server, and can run ahead.
+On a hardware GPU, integrated ones included, GameCube also starts with 4× anisotropic filtering and
+shaders compiled in the background, and PlayStation games draw on the GPU with PGXP (models that no
+longer wobble, textures in perspective) and in 32-bit colour without the console's dithering, whose
+grain costs a stream most of its bits
+([docs/research/psx-dithering-2026-12.md](docs/research/psx-dithering-2026-12.md)); in software or
+on a hypervisor's adapter they do not, and PlayStation games draw with Beetle PSX's own software
+renderer, as on a server without a GPU. PlayStation is not a 3D system here: it plays on any server,
+and can run ahead.
 Dreamcast, GameCube and PS2 draw at the console's own resolution everywhere (N64's core draws at
 640×480): every pixel of a higher one is encoded, sent and decoded, and at 2× a Fire TV took
 18–26 ms to decode a frame, more than a frame lasts at 60 fps, while the server's read back and

@@ -84,6 +84,21 @@ const NOTES: &[(&str, &str, &str)] = &[
         "SovEmu turns it on with PGXP on a \
         hardware GPU: textures no longer warp.",
     ),
+    (
+        "mednafen_psx_hw",
+        "beetle_psx_hw_depth",
+        "SovEmu draws 32-bit colour on a hardware GPU, \
+        with dithering off: smooth gradients instead of the console's grain, which a stream \
+        spends its bits on (docs/research/psx-dithering-2026-12.md).",
+    ),
+    (
+        "mednafen_psx_hw",
+        "beetle_psx_hw_dither_mode",
+        "SovEmu turns dithering off on a hardware \
+        GPU, with 32-bit colour. On a dithered test scene VP9 took all of 5,000 kbps and still \
+        drew 14% of pixels visibly wrong; smooth, it needed 1,180 kbps for 1%, and decoded in \
+        under half the time. Off without 32-bit colour shows colour bands.",
+    ),
     ("mednafen_psx_hw", "beetle_psx_hw_pgxp_nclip", "The core warns that some games lock up."),
     (
         "mednafen_psx_hw",
