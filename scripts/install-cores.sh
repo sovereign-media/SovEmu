@@ -30,6 +30,7 @@ while read -r kind a b c d; do
     release) version="$a" sha="$b" ;;
     core) cores+=("$a") ;;
     data) data+=("$a $b $c $d") ;;
+    openbios) ;;  # scripts/install-openbios.sh
     *) echo "cores.list: unknown line '$kind'" >&2; exit 1 ;;
   esac
 done < "$list"

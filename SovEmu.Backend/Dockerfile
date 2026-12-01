@@ -58,6 +58,19 @@ WORKDIR /build
 COPY scripts/cores.list scripts/install-cores.sh ./
 RUN ./install-cores.sh --out /out/cores
 
+## ---- openbios: a free PlayStation BIOS, built from source ----------------------------------------
+# OpenBIOS (MIT), at the commit scripts/cores.list pins, for the regions the admin has no
+# PlayStation BIOS for: Beetle PSX boots it under the regional names (scripts/install-openbios.sh).
+# Its own stage, so the MIPS cross compilers never reach the image.
+FROM debian:${DEBIAN_RELEASE}-slim AS openbios
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
+        bash ca-certificates git make gcc-mipsel-linux-gnu g++-mipsel-linux-gnu \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY scripts/cores.list scripts/install-openbios.sh ./
+RUN ./install-openbios.sh --out /out/system
+
 ## ---- toolchain: Rust and the build dependencies ---------------------------------------------------
 # Everything the compiles need but SovEmu's sources, so the dependency stages below (`deps-release`,
 # `deps-test`) depend on it and on the cargo-chef recipe only, never on a source file (#245).
@@ -236,6 +249,8 @@ RUN apt-get update \
     && chown sovemu:sovemu /sov-data
 
 COPY --from=cores /out/cores/ /opt/sovemu/cores/
+# Beside the cores' shared data, so every session's system folder has it (SovEmu.Worker sysdir.rs).
+COPY --from=openbios /out/system/ /opt/sovemu/cores/system/
 COPY --from=build /out/sovemu-worker /out/sovemu-server /opt/sovemu/bin/
 # The crates' licences for the admin About page, read beside the server (SovEmu.Server notices.rs).
 COPY --from=notices /out/third-party-notices.json /opt/sovemu/bin/third-party-notices.json

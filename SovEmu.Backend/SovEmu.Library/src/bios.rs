@@ -389,13 +389,16 @@ pub(crate) const SPECS: &[Spec] = &[
         core_path: "",
         beside_games: false,
         // Beetle PSX reads the BIOS of the disc's region (each region's names below, in any
-        // letter case, `SCPH-5501.bin` too) and only warns about a dump it does not know.
+        // letter case, `SCPH-5501.bin` too) and only warns about a dump it does not know. The
+        // image ships OpenBIOS under all three names (scripts/install-openbios.sh), so a region
+        // without a dump boots that, and a dump here, linked over the same name, wins.
         groups: &[
             Group {
                 label: "BIOS (USA)",
-                importance: Importance::Required,
-                help: "American PlayStation games need it. Beetle PSX picks the BIOS by the \
-                       game's region, so keep the one for each region you play.",
+                importance: Importance::Recommended,
+                help: "For American PlayStation games. Beetle PSX picks the BIOS by the game's \
+                       region; a region without one boots OpenBIOS, the free BIOS SovEmu ships, \
+                       which plays most games but not all.",
                 kind: Kind::AnyOf(&[Known {
                     name: "scph5501.bin",
                     alt: &[
@@ -412,8 +415,8 @@ pub(crate) const SPECS: &[Spec] = &[
             },
             Group {
                 label: "BIOS (Europe)",
-                importance: Importance::Required,
-                help: "European PlayStation games need it.",
+                importance: Importance::Recommended,
+                help: "For European PlayStation games; without it they boot OpenBIOS.",
                 kind: Kind::AnyOf(&[Known {
                     name: "scph5502.bin",
                     alt: &["scph-5502.bin", "scph5552.bin", "scph-5552.bin"],
@@ -424,8 +427,8 @@ pub(crate) const SPECS: &[Spec] = &[
             },
             Group {
                 label: "BIOS (Japan)",
-                importance: Importance::Required,
-                help: "Japanese PlayStation games need it.",
+                importance: Importance::Recommended,
+                help: "For Japanese PlayStation games; without it they boot OpenBIOS.",
                 kind: Kind::AnyOf(&[Known {
                     name: "scph5500.bin",
                     alt: &["scph-5500.bin"],
@@ -1310,8 +1313,9 @@ mod tests {
         std::fs::create_dir_all(bios.join("psx")).unwrap();
         std::fs::write(bios.join("psx/SCPH-7003.bin"), junk(PSX)).unwrap();
         let none = Vec::new;
-        assert!(missing_required(&bios, none, "psx"), "no European or Japanese BIOS");
+        assert!(!missing_required(&bios, none, "psx"), "the others boot the shipped OpenBIOS");
         let r = check(&bios, &[], "psx").unwrap();
+        assert_eq!(r.state, State::Incomplete, "no European or Japanese dump");
         let usa = file(&r, "scph5501.bin");
         assert_eq!(usa.found_at.as_deref(), Some("psx/SCPH-7003.bin"));
         assert_eq!(usa.state, FileState::Unverified, "found by its name, not its checksum");

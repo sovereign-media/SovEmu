@@ -16,6 +16,9 @@
 #   data <repo> <commit> <path in repo> <dest>   a data folder a core needs, copied to
 #                                                <cores>/system/<dest> (the worker overlays it
 #                                                on the BIOS folder)
+#   openbios <repo> <commit>                     OpenBIOS, built from source by
+#                                                scripts/install-openbios.sh (the image's
+#                                                `openbios` stage), not by install-cores.sh
 #
 # Licences (SovEmu.Library/src/cores.rs, shown on the admin Cores page): snes9x,
 # genesis_plus_gx and fbneo are non-commercial, picodrive is under the (non-commercial) MAME
@@ -54,3 +57,7 @@ core pcsx2
 # and libretro's asset zips of them are rebuilt nightly, so they come from git at pinned commits.
 data https://github.com/libretro/dolphin.git  0863ee3700978e826b0d95b72d4742e537a7325b  Data/Sys       dolphin-emu/Sys
 data https://github.com/libretro/ps2.git      9691a4f995862436c3d25ce686ac3bd02065ad62  bin/resources  pcsx2/resources
+
+# OpenBIOS (MIT): a free PlayStation BIOS, which Beetle PSX boots for any region the BIOS folder
+# has no dump for. In pcsx-redux's nugget repository.
+openbios https://github.com/pcsx-redux/nugget.git 7210b4da5121e82feb2c3c3fee8ae190ff8cf8ee

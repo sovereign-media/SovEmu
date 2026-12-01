@@ -1587,12 +1587,12 @@ async fn checks_bios_files_per_system() {
     assert_eq!(get("ps2")["bios"]["state"], "MISSING");
     assert_eq!(get("neogeo")["biosMissing"], false, "found beside the games");
     assert_eq!(get("neogeo")["bios"]["state"], "WARNING", "not the known version");
-    assert_eq!(get("psx")["biosMissing"], true, "Beetle PSX needs one for each region");
+    assert_eq!(get("psx")["biosMissing"], false, "a region without one boots OpenBIOS");
     let psx = get("psx")["bios"].clone();
-    assert_eq!(psx["state"], "MISSING");
+    assert_eq!(psx["state"], "INCOMPLETE");
     assert_eq!(psx["folder"], "psx");
     let groups = psx["groups"].as_array().unwrap();
-    assert!(groups.iter().all(|g| g["importance"] == "REQUIRED"));
+    assert!(groups.iter().all(|g| g["importance"] == "RECOMMENDED"));
     assert_eq!(groups.iter().filter(|g| g["satisfied"] == true).count(), 1, "the American one");
     let usa = &groups[0]["files"][0];
     assert_eq!(usa["name"], "scph5501.bin", "linked as the name Beetle reads first");

@@ -96,7 +96,7 @@ that have games: sort it by any column, or search it by system or file name.
 |---|---|---|
 | `bios/ps2/` | any PS2 BIOS dump, any name (`*.bin`) | **no games start** |
 | `bios/neogeo/` | `neogeo.zip` (or beside the games in `roms/neogeo/`) | **no games start** |
-| `bios/psx/` | `scph5501.bin` (USA; or `scph5503.bin`, `scph7003.bin`), `scph5502.bin` (Europe; or `scph5552.bin`), `scph5500.bin` (Japan), one per region you play | **no games of that region start** |
+| `bios/psx/` | `scph5501.bin` (USA; or `scph5503.bin`, `scph7003.bin`), `scph5502.bin` (Europe; or `scph5552.bin`), `scph5500.bin` (Japan), one per region you play | OpenBIOS, the free BIOS the image ships: most games play |
 | `bios/dreamcast/` | `dc_boot.bin`; optionally `dc_flash.bin` | built-in BIOS: many games play |
 | `bios/gba/` | `gba_bios.bin` | built-in BIOS: almost every game plays |
 | `bios/fbneo/` | `neogeo.zip`, for Neo Geo games in the arcade folder | those games only |
@@ -439,7 +439,7 @@ Folder names follow Recalbox and Batocera; the aliases each system also accepts 
 | `intellivision` | Intellivision | FreeIntv |
 | `colecovision` | ColecoVision | Gearcoleco |
 | `vectrex` | Vectrex | vecx |
-| `psx` | PlayStation | Beetle PSX HW (needs a BIOS: see [BIOS files](#bios-files)) |
+| `psx` | PlayStation | Beetle PSX HW (with OpenBIOS where there is no BIOS: see [BIOS files](#bios-files)) |
 | `fbneo`, `neogeo` | Arcade, Neo Geo | FinalBurn Neo |
 | `n64`, `dreamcast`, `gamecube`, `ps2` | Nintendo 64, Dreamcast, GameCube, PlayStation 2 | Mupen64Plus-Next, Flycast, Dolphin, LRPS2 (3D: see [3D systems and the GPU](#3d-systems-and-the-gpu)) |
 
