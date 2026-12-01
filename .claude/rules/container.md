@@ -76,9 +76,14 @@ time) and the version: the tag's for a release, else the workspace's with the st
 (`0.1.0-bleeding.<stamp>`), the same stamp as its `bleeding-<stamp>` or `rc-<stamp>` tag. The
 smoke test fails a build whose labels are not this build's.
 
-The image is one platform, pushed as one manifest, so GHCR reads the labels; it needs no index
-annotations (Sovereign's are for its two-platform index). No provenance or SBOM attestations are
-attached: as in Sovereign, they would appear on GHCR as extra `unknown/unknown` platforms.
+**GHCR's package page reads the index's annotations, never the labels.** A tag made by
+`docker buildx imagetools create` points at an OCI index even for one platform, and an index
+without annotations shows no description. So every publish (the queue's `sha-<commit>`, main's
+`bleeding` tags, a release's) ends in `scripts/publish-image.sh`, which points the tags at an
+index annotated with the image's `org.opencontainers.image.*` labels, by digest, and fails
+unless the published index's description is the image's. Never push a published tag any other way. No
+provenance or SBOM attestations are attached: as in Sovereign, they would appear on GHCR as
+extra `unknown/unknown` platforms.
 
 ## The web client is a release
 
