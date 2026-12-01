@@ -31,6 +31,15 @@ by version and checksum in [scripts/cores.list](scripts/cores.list), and every c
 for loading during the build. libretro's stable releases have no Linux arm64 cores, so the image
 is x86_64 only; an arm64 machine (a Mac) builds and runs it under x86_64 emulation.
 
+CI publishes it to GHCR as
+[`ghcr.io/sovereign-media/sovemu`](https://github.com/orgs/sovereign-media/packages/container/package/sovemu):
+`bleeding` follows `main` (and `bleeding-<UTC yyyymmddHHMMSS>` names each build of it), a release
+candidate is `X.Y.Z-rc.N` (and `rc`, `rc-<stamp>`), a release `X.Y.Z`. There is no `latest`.
+`docker inspect` shows which build an image is: its OCI labels give the commit, its time, the
+version and the web client it carries (`media.sovereign.sovemu.web`). The
+[documentation](https://sovemu.com/docs/getting-started) runs that image; the compose file here
+builds one from the checkout:
+
 ```bash
 scripts/fetch-free-roms.sh            # free homebrew into sovemu-data/roms, or add your own
 scripts/fetch-web.sh bleeding         # the web client's latest build, which the image copies

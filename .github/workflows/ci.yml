@@ -321,10 +321,27 @@ jobs:
             echo "No \`sha-$GITHUB_SHA\` from the merge queue: building."
           fi
 
-      # The commit's time, written beside the server (the admin About page) with its SHA.
+      # The commit's time, written beside the server (the admin About page) with its SHA and the
+      # image's `created` label. The stamp (UTC yyyymmddHHMMSS) is the commit's time too, so the
+      # merge queue's image and main's tags for the same commit agree; a run by hand rebuilds a
+      # commit already published, and is stamped with the time it ran (Publish to GHCR). The
+      # version is the image's OCI version label: the tag's for a release, else the workspace's
+      # with the stamp, as `bleeding-<stamp>` names it (`0.1.0-bleeding.20261201165140`).
       - name: Build stamp
-        if: steps.queued.outputs.found != 'true'
-        run: echo "SOVEMU_BUILT=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)" >> "$GITHUB_ENV"
+        working-directory: .
+        env:
+          TAG_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          stamp=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            stamp=$(date -u +%Y%m%d%H%M%S)
+          fi
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' SovEmu.Backend/Cargo.toml | head -1)
+          {
+            echo "SOVEMU_BUILT=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
+            echo "SOVEMU_STAMP=$stamp"
+            echo "SOVEMU_VERSION=${TAG_VERSION:-$crate-bleeding.$stamp}"
+          } >> "$GITHUB_ENV"
 
       # The web client is a released bundle (sovereign-media/SovEmu.Web), never built here: fetched
       # into .web, which the Dockerfile copies, and named in the image (SOVEMU_WEB_RELEASE, the
@@ -381,6 +398,19 @@ jobs:
           # The image runs sovemu-server by default; name each binary to run it instead.
           docker run --rm sovemu:ci sovemu-server --version
           docker run --rm sovemu:ci sovemu-worker probe /opt/sovemu/cores > /dev/null
+          # The labels GHCR shows and `docker inspect` answers: this build's, not empty.
+          label() { docker inspect -f "{{ index .Config.Labels \"$1\" }}" sovemu:ci; }
+          for want in "org.opencontainers.image.revision=$GITHUB_SHA" \
+                      "org.opencontainers.image.version=$SOVEMU_VERSION" \
+                      "org.opencontainers.image.created=$SOVEMU_BUILT" \
+                      "media.sovereign.sovemu.web=$SOVEMU_WEB_RELEASE"; do
+            name="${want%%=*}"
+            if [ "$(label "$name")" != "${want#*=}" ]; then
+              echo "::error::the image's $name is '$(label "$name")', not '${want#*=}'"
+              exit 1
+            fi
+          done
+          docker inspect -f '{{ range $k, $v := .Config.Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' sovemu:ci
 
       # A release reports the version it is tagged with (the Release step checked the workspace's
       # version; this checks the binary), and carries the pinned web client.
@@ -411,10 +441,11 @@ jobs:
 
       # Every push to main that passed the tests and the smoke test is published, as the image
       # tested (no rebuild): `bleeding` moves with main, `bleeding-<UTC yyyymmddHHMMSS>` is fixed
-      # per build. The time is the commit's, not the build's, so a slow older build that finishes
-      # after a newer one cannot sort above it. A run by hand rebuilds a commit already published,
-      # with a newer web client: it is stamped with the time it ran, so it sorts above that
-      # commit's earlier image, and leaves `sha-<commit>` the queue's. Keel follows `glob:bleeding-*`, which compares tags
+      # per build (the Build stamp step's, which the version label carries too). The time is the
+      # commit's, not the build's, so a slow older build that finishes after a newer one cannot
+      # sort above it. A run by hand rebuilds a commit already published, with a newer web client:
+      # it is stamped with the time it ran, so it sorts above that commit's earlier image, and
+      # leaves `sha-<commit>` the queue's. Keel follows `glob:bleeding-*`, which compares tags
       # as strings: the fixed width is what makes that order chronological. The package is public,
       # as the repository is.
       - name: Publish to GHCR
@@ -423,10 +454,9 @@ jobs:
         env:
           QUEUED: ${{ steps.queued.outputs.found }}
         run: |
-          stamp=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+          stamp="$SOVEMU_STAMP"
           tags=(bleeding "bleeding-$stamp" "sha-$GITHUB_SHA")
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            stamp=$(date -u +%Y%m%d%H%M%S)
             tags=(bleeding "bleeding-$stamp")
           fi
           if [ "$QUEUED" = true ]; then
@@ -453,8 +483,7 @@ jobs:
         run: |
           tags=("$VERSION")
           if [ "$KIND" = rc ]; then
-            stamp=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
-            tags+=(rc "rc-$stamp")
+            tags+=(rc "rc-$SOVEMU_STAMP")
           fi
           for tag in "${tags[@]}"; do
             docker tag sovemu:ci "$IMAGE:$tag"

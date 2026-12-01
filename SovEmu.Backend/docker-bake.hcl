@@ -69,6 +69,12 @@ variable "SOVEMU_BUILT" {
   default = ""
 }
 
+# The version CI publishes the image as (`0.1.0-bleeding.<UTC stamp>`, `0.1.0-rc.1`, `0.1.0`): the
+# image's OCI version label. Empty in a local bake.
+variable "SOVEMU_VERSION" {
+  default = ""
+}
+
 # The web client's release in ./.web (`v0.1.0`, `bleeding@<commit>`), which scripts/fetch-web.sh
 # reports and ci.yml passes; empty in a local bake.
 variable "SOVEMU_WEB_RELEASE" {
@@ -76,23 +82,19 @@ variable "SOVEMU_WEB_RELEASE" {
 }
 
 # The shipped image (every core probed while building it), loaded for the smoke test and, on
-# main, published to GHCR as it is (ci.yml). The labels say which commit it is and link the
-# package to the repository.
+# main, published to GHCR as it is (ci.yml).
 target "image" {
   inherits   = ["_common"]
   target     = "runtime"
   tags       = ["sovemu:ci"]
-  labels = {
-    "org.opencontainers.image.source"   = "https://github.com/sovereign-media/SovEmu"
-    "org.opencontainers.image.revision" = GITHUB_SHA
-    "media.sovereign.sovemu.web"        = SOVEMU_WEB_RELEASE
-  }
   # The commit, its time and the web client's release, written beside sovemu-server for the admin
-  # About page. Only the runtime stage reads them, after the compile, which therefore stays the
-  # same as `test`'s.
+  # About page; with the version, they are also the image's OCI labels (the Dockerfile's LABEL,
+  # which holds the fixed ones too). Only the runtime stage reads them, after the compile, which
+  # therefore stays the same as `test`'s.
   args = {
     SOVEMU_REVISION    = GITHUB_SHA
     SOVEMU_BUILT       = SOVEMU_BUILT
+    SOVEMU_VERSION     = SOVEMU_VERSION
     SOVEMU_WEB_RELEASE = SOVEMU_WEB_RELEASE
   }
   secret = SCREENSCRAPER_SECRETS
