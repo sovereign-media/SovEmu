@@ -614,9 +614,14 @@ pub const SYSTEMS: &[System] = &[
         // Render on the thread that runs the core: SovEmu's GL context is current there only.
         // Memory cards (VMUs) per game in the player's save folder: by default Flycast writes
         // them into the BIOS folder, which is shared, and on a NAS read-only.
+        // Without threads, a run of the core lasts until the game draws (or 50 ms): a game
+        // drawing at 30 fps covers two of the console's frames a run, and paced at 59.94 runs a
+        // second played at twice its speed. Flycast then says when a game holds 30 or 20 fps,
+        // and the stream paces at that.
         options: &[
             ("reicast_threaded_rendering", "disabled"),
             ("reicast_per_content_vmus", "All VMUs"),
+            ("reicast_detect_vsync_swap_interval", "enabled"),
         ],
         // The console's own 640×480: at 2× a stream falls to 49 fps on the server alone.
         gpu_options: &[],

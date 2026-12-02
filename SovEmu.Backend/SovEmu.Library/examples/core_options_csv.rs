@@ -174,6 +174,13 @@ const NOTES: &[(&str, &str, &str)] = &[
     ),
     (
         "flycast",
+        "reicast_detect_vsync_swap_interval",
+        "SovEmu turns it on: without threaded rendering a game drawing at 30 or 20 fps otherwise \
+        plays at two or three times its speed. A game whose frame rate never settles still \
+        runs fast.",
+    ),
+    (
+        "flycast",
         "reicast_alpha_sorting",
         "Per-pixel is the most accurate transparency, and \
         heavier on the GPU.",
