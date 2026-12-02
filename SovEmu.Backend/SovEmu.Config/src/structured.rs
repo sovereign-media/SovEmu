@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Context, Result, bail};
+use crate::error::{Context, Error, Result, bail};
 
 use sovemu_identity::Role;
 
@@ -30,7 +30,7 @@ use sovemu_identity::Role;
 pub struct UserSpec {
     pub username: String,
     pub password: String,
-    pub(crate) role: Role,
+    pub role: Role,
 }
 
 /// What a system's session workers may use, where its settings say (0: no limit).
@@ -108,7 +108,7 @@ fn parse_bool(var: &str, value: &str) -> Result<bool> {
 }
 
 /// Users from `SovEmu__Users__<n>__…`, ordered by index.
-pub(crate) fn users(vars: &[(String, String)]) -> Result<Vec<UserSpec>> {
+pub fn users(vars: &[(String, String)]) -> Result<Vec<UserSpec>> {
     let mut indexed: Vec<(u32, BTreeMap<String, String>)> = Vec::new();
     for (key, fields) in group(vars, "SovEmu__Users__") {
         let n: u32 = key
@@ -134,7 +134,7 @@ pub(crate) fn users(vars: &[(String, String)]) -> Result<Vec<UserSpec>> {
             let role = f
                 .get("ROLE")
                 .filter(|r| !r.is_empty())
-                .map(|r| r.parse::<Role>().map_err(|e| anyhow::anyhow!("{}: {e}", var("Role"))))
+                .map(|r| r.parse::<Role>().map_err(|e| Error(format!("{}: {e}", var("Role")))))
                 .transpose()?
                 .unwrap_or(Role::Viewer);
             Ok(UserSpec { username: username.clone(), password, role })
@@ -143,7 +143,7 @@ pub(crate) fn users(vars: &[(String, String)]) -> Result<Vec<UserSpec>> {
 }
 
 /// System overrides from `SovEmu__Systems__<id>__…`, keyed by lower-case system id.
-pub(crate) fn systems(vars: &[(String, String)]) -> Result<BTreeMap<String, SystemSpec>> {
+pub fn systems(vars: &[(String, String)]) -> Result<BTreeMap<String, SystemSpec>> {
     let mut out: BTreeMap<String, SystemSpec> = BTreeMap::new();
     for (id, fields) in group(vars, "SovEmu__Systems__") {
         let id = id.to_ascii_lowercase();
@@ -264,16 +264,14 @@ fn parse_video_threads(var: &str, value: &str) -> Result<u32> {
 
 /// Default controller mappings from `SovEmu__Controllers__<n>__…`, ordered by index. A list
 /// rather than a map by ID, since IDs such as `pad:2dc8:6101` cannot be part of a variable name.
-pub(crate) fn controllers(
-    vars: &[(String, String)],
-) -> Result<Vec<crate::controllers::ControllerSpec>> {
-    let mut indexed: Vec<(u32, crate::controllers::ControllerSpec)> = Vec::new();
+pub fn controllers(vars: &[(String, String)]) -> Result<Vec<sovemu_controllers::ControllerSpec>> {
+    let mut indexed: Vec<(u32, sovemu_controllers::ControllerSpec)> = Vec::new();
     for (key, fields) in group(vars, "SovEmu__Controllers__") {
         let n: u32 = key
             .parse()
             .with_context(|| format!("SovEmu__Controllers__{key}: the index must be a number"))?;
         let var = |field: &str| format!("SovEmu__Controllers__{n}__{field}");
-        let mut spec = crate::controllers::ControllerSpec {
+        let mut spec = sovemu_controllers::ControllerSpec {
             controller: String::new(),
             system: String::new(),
             name: String::new(),
@@ -285,12 +283,12 @@ pub(crate) fn controllers(
                 "ID" => spec.controller = value.trim().to_owned(),
                 "NAME" => spec.name = value.trim().to_owned(),
                 "SYSTEM" => {
-                    spec.system = crate::controllers::system_key(Some(&value))
-                        .map_err(|e| anyhow::anyhow!("{}: {e}", var("System")))?;
+                    spec.system = sovemu_controllers::system_key(Some(&value))
+                        .map_err(|e| Error(format!("{}: {e}", var("System"))))?;
                 }
                 "BINDINGS" => {
-                    spec.bindings = crate::controllers::parse_bindings(&value)
-                        .map_err(|e| anyhow::anyhow!("{}: {e}", var("Bindings")))?;
+                    spec.bindings = sovemu_controllers::parse_bindings(&value)
+                        .map_err(|e| Error(format!("{}: {e}", var("Bindings"))))?;
                     has_bindings = true;
                 }
                 other => bail!(
@@ -302,8 +300,8 @@ pub(crate) fn controllers(
         if spec.controller.is_empty() || !has_bindings {
             bail!("SovEmu__Controllers__{n}: needs both __Id and __Bindings");
         }
-        crate::controllers::check(&spec.controller, &spec.name, &spec.bindings)
-            .map_err(|e| anyhow::anyhow!("SovEmu__Controllers__{n}: {e}"))?;
+        sovemu_controllers::check(&spec.controller, &spec.name, &spec.bindings)
+            .map_err(|e| Error(format!("SovEmu__Controllers__{n}: {e}")))?;
         if let Some((m, _)) =
             indexed.iter().find(|(_, s)| s.controller == spec.controller && s.system == spec.system)
         {
@@ -329,7 +327,7 @@ pub struct CollectionSpec {
 }
 
 /// Shared collections from `SovEmu__Collections__<n>__…`, ordered by index.
-pub(crate) fn collections(vars: &[(String, String)]) -> Result<Vec<CollectionSpec>> {
+pub fn collections(vars: &[(String, String)]) -> Result<Vec<CollectionSpec>> {
     let mut indexed: Vec<(u32, CollectionSpec)> = Vec::new();
     for (key, fields) in group(vars, "SovEmu__Collections__") {
         let n: u32 = key
@@ -540,7 +538,7 @@ mod tests {
 
     #[test]
     fn reads_controller_defaults() {
-        use crate::controllers::{Binding, PadButton};
+        use sovemu_controllers::{Binding, PadButton};
         let specs = controllers(&vars(&[
             ("SovEmu__Controllers__1__Id", "keyboard"),
             ("SovEmu__Controllers__1__Bindings", "KeyJ:B"),

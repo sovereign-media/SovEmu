@@ -1,9 +1,9 @@
 //! Background jobs: their schedule, history, and running one now.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
-/// A background job (`jobs.rs`).
+/// A background job (`sovemu_jobs`).
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JobName {
     /// Rescans the library.
@@ -23,9 +23,9 @@ pub(super) enum JobName {
     Downloads,
 }
 
-impl From<crate::jobs::Job> for JobName {
-    fn from(j: crate::jobs::Job) -> Self {
-        use crate::jobs::Job;
+impl From<sovemu_jobs::Job> for JobName {
+    fn from(j: sovemu_jobs::Job) -> Self {
+        use sovemu_jobs::Job;
         match j {
             Job::Scan => Self::Scan,
             Job::MirrorSync => Self::MirrorSync,
@@ -38,7 +38,7 @@ impl From<crate::jobs::Job> for JobName {
     }
 }
 
-impl From<JobName> for crate::jobs::Job {
+impl From<JobName> for sovemu_jobs::Job {
     fn from(j: JobName) -> Self {
         match j {
             JobName::Scan => Self::Scan,
@@ -62,9 +62,9 @@ pub(super) enum JobTrigger {
     Admin,
 }
 
-impl From<crate::jobs::Trigger> for JobTrigger {
-    fn from(t: crate::jobs::Trigger) -> Self {
-        use crate::jobs::Trigger;
+impl From<sovemu_jobs::Trigger> for JobTrigger {
+    fn from(t: sovemu_jobs::Trigger) -> Self {
+        use sovemu_jobs::Trigger;
         match t {
             Trigger::Startup => Self::Startup,
             Trigger::Schedule => Self::Schedule,
@@ -85,9 +85,9 @@ pub(super) enum JobOutcome {
     Interrupted,
 }
 
-impl From<crate::jobs::Outcome> for JobOutcome {
-    fn from(o: crate::jobs::Outcome) -> Self {
-        use crate::jobs::Outcome;
+impl From<sovemu_jobs::Outcome> for JobOutcome {
+    fn from(o: sovemu_jobs::Outcome) -> Self {
+        use sovemu_jobs::Outcome;
         match o {
             Outcome::Running => Self::Running,
             Outcome::Succeeded => Self::Succeeded,
@@ -114,8 +114,8 @@ pub(super) struct JobRun {
     pub(super) message: Option<String>,
 }
 
-impl From<crate::jobs::JobRun> for JobRun {
-    fn from(r: crate::jobs::JobRun) -> Self {
+impl From<sovemu_jobs::JobRun> for JobRun {
+    fn from(r: sovemu_jobs::JobRun) -> Self {
         Self {
             id: ID(r.id.to_string()),
             job: r.job.into(),
@@ -155,7 +155,7 @@ pub(super) async fn job_states(state: &AppState) -> Result<Vec<JobState>> {
     // Which are running first, then their runs: a run's end is recorded before its job stops
     // running, so read in this order a job never shows as stopped while its last run still
     // reads as running (read the other way round, a run ending in between did).
-    let info = state.jobs.info(state);
+    let info = sovemu_ops::schedule::info(&state.ops);
     let mut last = state.jobs.last_runs().await.map_err(|e| gql(e.into()))?;
     Ok(info
         .into_iter()
@@ -212,8 +212,8 @@ impl JobsMutation {
     async fn run_job(&self, ctx: &Context<'_>, job: JobName) -> Result<Vec<JobState>> {
         let me = admin(ctx).await?;
         let state = state(ctx);
-        let job: crate::jobs::Job = job.into();
-        crate::jobs::start_by_admin(state, job).map_err(|e| gql(e.into()))?;
+        let job: sovemu_jobs::Job = job.into();
+        sovemu_ops::schedule::start_by_admin(&state.ops, job).map_err(|e| gql(e.into()))?;
         record(ctx, &me, Entry::new(Kind::JobRun).about(job.label()));
         job_states(state).await
     }

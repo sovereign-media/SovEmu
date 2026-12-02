@@ -22,18 +22,18 @@ use tracing_subscriber::registry::LookupSpan;
 static INSTALLED: std::sync::OnceLock<std::sync::Arc<LogBuffer>> = std::sync::OnceLock::new();
 
 /// Makes the process's buffer, before logging starts: none when `kept` is 0.
-pub(crate) fn install(kept: usize) -> Option<std::sync::Arc<LogBuffer>> {
+pub fn install(kept: usize) -> Option<std::sync::Arc<LogBuffer>> {
     (kept > 0).then(|| INSTALLED.get_or_init(|| std::sync::Arc::new(LogBuffer::new(kept))).clone())
 }
 
 /// The buffer [`install`] made, if any.
-pub(crate) fn installed() -> Option<std::sync::Arc<LogBuffer>> {
+pub fn installed() -> Option<std::sync::Arc<LogBuffer>> {
     INSTALLED.get().cloned()
 }
 
 /// How much a line says, least first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Level {
+pub enum Level {
     Trace,
     Debug,
     Info,
@@ -66,29 +66,29 @@ impl Level {
 
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct LogLine {
+pub struct LogLine {
     /// Its place in the buffer: a page's cursor.
-    pub(crate) id: u64,
+    pub id: u64,
     /// When (Unix seconds).
-    pub(crate) at: f64,
-    pub(crate) level: Level,
+    pub at: f64,
+    pub level: Level,
     /// The module that logged it (`sovemu_server::jobs`), or `worker` for a worker's line.
-    pub(crate) target: String,
-    pub(crate) message: String,
+    pub target: String,
+    pub message: String,
     /// Its other fields, in order, addresses redacted.
-    pub(crate) fields: Vec<(String, String)>,
+    pub fields: Vec<(String, String)>,
     /// The game session it belongs to, if any.
-    pub(crate) session: Option<String>,
+    pub session: Option<String>,
 }
 
 /// Which lines a view asks for.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Filter {
+pub struct Filter {
     /// This level and above.
-    pub(crate) level: Option<Level>,
-    pub(crate) session: Option<String>,
+    pub level: Option<Level>,
+    pub session: Option<String>,
     /// Somewhere in the message, the target or a field (ignoring case).
-    pub(crate) text: Option<String>,
+    pub text: Option<String>,
 }
 
 impl Filter {
@@ -106,14 +106,14 @@ impl Filter {
 
 /// The last lines, oldest first.
 #[derive(Debug)]
-pub(crate) struct LogBuffer {
+pub struct LogBuffer {
     kept: usize,
     inner: Mutex<(VecDeque<LogLine>, u64)>,
 }
 
 impl LogBuffer {
     /// Keeps the last `kept` lines.
-    pub(crate) fn new(kept: usize) -> Self {
+    pub fn new(kept: usize) -> Self {
         Self { kept, inner: Mutex::new((VecDeque::with_capacity(kept.min(4096)), 0)) }
     }
 
@@ -129,7 +129,7 @@ impl LogBuffer {
 
     /// The newest `limit` lines `filter` keeps after line `after`, oldest first, and the cursor
     /// to read on from (the newest line there is, kept or not).
-    pub(crate) fn read(&self, filter: &Filter, after: u64, limit: usize) -> (Vec<LogLine>, u64) {
+    pub fn read(&self, filter: &Filter, after: u64, limit: usize) -> (Vec<LogLine>, u64) {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut lines: Vec<LogLine> = inner
             .0
@@ -189,7 +189,7 @@ impl Fields {
     fn add(&mut self, field: &Field, value: String) {
         let name = field.name();
         let value = if name.ends_with("url") || name.ends_with("endpoint") {
-            crate::redact::url(&value)
+            sovemu_config::redact::url(&value)
         } else {
             value
         };
@@ -216,7 +216,8 @@ impl Visit for Fields {
 struct SessionOf(String);
 
 /// Copies each event the filter lets through into the buffer.
-pub(crate) struct LogLayer(pub(crate) std::sync::Arc<LogBuffer>);
+#[derive(Debug)]
+pub struct LogLayer(pub std::sync::Arc<LogBuffer>);
 
 impl<S> Layer<S> for LogLayer
 where

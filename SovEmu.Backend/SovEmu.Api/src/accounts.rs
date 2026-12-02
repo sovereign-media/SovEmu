@@ -1,7 +1,7 @@
 //! Accounts and sign-in: who is signed in, where to sign in, the server's build, and the users an admin adds.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// What an account may do.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub(super) struct SignInNode {
     pub(super) device: Option<String>,
     /// What its device says it can decode and show, from its latest `sessionOffer`; null until
     /// it has started a stream with one, or if what is kept is of another version.
-    pub(super) capabilities: Option<crate::capabilities::ClientCapabilities>,
+    pub(super) capabilities: Option<sovemu_play::capabilities::ClientCapabilities>,
 }
 
 fn unix(t: std::time::SystemTime) -> f64 {
@@ -103,7 +103,7 @@ impl SignInNode {
             capabilities: s
                 .capabilities
                 .as_deref()
-                .and_then(crate::capabilities::ClientCapabilities::from_json),
+                .and_then(sovemu_play::capabilities::ClientCapabilities::from_json),
         }
     }
 }
@@ -250,8 +250,8 @@ impl AccountsQuery {
     /// Which build of the server this is, for anyone signed in (an app can show it).
     async fn build_info(&self, ctx: &Context<'_>) -> Result<BuildInfoNode> {
         user(ctx).await?;
-        let b = crate::about::BUILD;
-        let stamp = crate::about::stamp();
+        let b = sovemu_ops::about::BUILD;
+        let stamp = sovemu_ops::about::stamp();
         Ok(BuildInfoNode {
             version: stamp.version().to_owned(),
             revision: stamp.revision.clone(),
@@ -260,7 +260,7 @@ impl AccountsQuery {
             libretro_release: b.libretro_release.to_owned(),
             licence: b.licence.to_owned(),
             source: b.source.to_owned(),
-            started_at: unix(crate::about::started()),
+            started_at: unix(sovemu_ops::about::started()),
         })
     }
 
@@ -274,7 +274,7 @@ impl AccountsQuery {
     async fn client_config(&self, ctx: &Context<'_>) -> Result<ClientConfig> {
         let user = user(ctx).await?;
         let state = state(ctx);
-        let ice_servers = crate::relay::ice_servers(
+        let ice_servers = sovemu_play::relay::ice_servers(
             &state.config,
             state.relay.as_deref(),
             user.id,
@@ -302,7 +302,7 @@ impl AccountsQuery {
         admin(ctx).await?;
         let state = state(ctx);
         let sign_ins = state.identity.sign_ins(None).await.map_err(|e| gql(e.into()))?;
-        let names = crate::api::usernames(state).await.api()?;
+        let names = sovemu_play::usernames(&state.play).await.api()?;
         Ok(sign_ins
             .into_iter()
             .map(|s| {
@@ -457,7 +457,7 @@ impl AccountsMutation {
 /// One account's details, for `me` and the admin's `user`.
 async fn user_details(ctx: &Context<'_>, id: i64) -> Result<UserDetails> {
     let identity = &state(ctx).identity;
-    let d = crate::user_details::details(state(ctx), id).await.api()?;
+    let d = sovemu_ops::user_details::details(&state(ctx).ops, id).await.api()?;
     let name = d.user.username.clone();
     Ok(UserDetails {
         sign_ins: d

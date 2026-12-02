@@ -8,16 +8,17 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 /// The build: what is compiled in, and the stamp the image writes beside it ([`stamp`]).
-pub(crate) struct BuildInfo {
-    pub(crate) version: &'static str,
-    pub(crate) libretro_release: &'static str,
+#[derive(Debug)]
+pub struct BuildInfo {
+    pub version: &'static str,
+    pub libretro_release: &'static str,
     /// SovEmu's own licence (SPDX), and where its source is: the AGPL asks that everyone using
     /// the server over a network be offered the source of the version they use.
-    pub(crate) licence: &'static str,
-    pub(crate) source: &'static str,
+    pub licence: &'static str,
+    pub source: &'static str,
 }
 
-pub(crate) const BUILD: BuildInfo = BuildInfo {
+pub const BUILD: BuildInfo = BuildInfo {
     version: env!("CARGO_PKG_VERSION"),
     libretro_release: sovemu_library::cores::LIBRETRO_RELEASE,
     licence: env!("CARGO_PKG_LICENSE"),
@@ -28,17 +29,17 @@ pub(crate) const BUILD: BuildInfo = BuildInfo {
 /// the image's runtime stage writes beside the server binary. Never compiled in, so the release compile is the same for
 /// every commit and the test and image builds share it. A local build has none.
 #[derive(Debug, Default, Deserialize, PartialEq)]
-pub(crate) struct Stamp {
+pub struct Stamp {
     /// The version CI published the image as (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`,
     /// `0.1.0`), which names the channel too; the crate's own version stands in without one.
-    pub(crate) version: Option<String>,
+    pub version: Option<String>,
     /// The commit it was built from.
-    pub(crate) revision: Option<String>,
+    pub revision: Option<String>,
     /// The commit's time (ISO 8601).
-    pub(crate) built: Option<String>,
+    pub built: Option<String>,
     /// The web client's release the image serves, as `scripts/fetch-web.sh` named it: a tag
     /// (`v0.1.0`) or `bleeding@<commit>`, the words the bundle names itself by.
-    pub(crate) web: Option<String>,
+    pub web: Option<String>,
 }
 
 impl Stamp {
@@ -60,7 +61,7 @@ impl Stamp {
 }
 
 /// This build's stamp, read once.
-pub(crate) fn stamp() -> &'static Stamp {
+pub fn stamp() -> &'static Stamp {
     static STAMP: OnceLock<Stamp> = OnceLock::new();
     STAMP.get_or_init(|| {
         beside_exe("build.json")
@@ -71,39 +72,40 @@ pub(crate) fn stamp() -> &'static Stamp {
 
 impl Stamp {
     /// The version this build is known by: the published one, else the crate's.
-    pub(crate) fn version(&self) -> &str {
+    pub fn version(&self) -> &str {
         self.version.as_deref().unwrap_or(BUILD.version)
     }
 }
 
 /// When this process started, for the uptime the apps show. Read first by `main`, so it is the
 /// start of the process, not of the first request that asks.
-pub(crate) fn started() -> std::time::SystemTime {
+pub fn started() -> std::time::SystemTime {
     static STARTED: OnceLock<std::time::SystemTime> = OnceLock::new();
     *STARTED.get_or_init(std::time::SystemTime::now)
 }
 
 /// A file beside the server binary (`/opt/sovemu/bin` in the image), as the worker is found.
-pub(crate) fn beside_exe(name: &str) -> Option<PathBuf> {
+pub fn beside_exe(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join(name))
 }
 
 /// A service SovEmu looks games up in.
-pub(crate) struct Service {
-    pub(crate) name: &'static str,
+#[derive(Debug)]
+pub struct Service {
+    pub name: &'static str,
     /// What SovEmu takes from it.
-    pub(crate) provides: &'static str,
-    pub(crate) url: &'static str,
+    pub provides: &'static str,
+    pub url: &'static str,
     /// The data's licence, where the service states one.
-    pub(crate) licence: Option<&'static str>,
-    pub(crate) licence_url: Option<&'static str>,
+    pub licence: Option<&'static str>,
+    pub licence_url: Option<&'static str>,
     /// What its terms ask of an app, or that they state nothing.
-    pub(crate) terms: &'static str,
+    pub terms: &'static str,
 }
 
 /// The game-information services, as their own pages state their terms (checked 2026-11-22).
-pub(crate) const SERVICES: &[Service] = &[
+pub const SERVICES: &[Service] = &[
     Service {
         name: "ScreenScraper",
         provides: "Game information, box art and media, with your own developer account",
@@ -126,14 +128,15 @@ pub(crate) const SERVICES: &[Service] = &[
 ];
 
 /// A component the image ships besides the cores.
-pub(crate) struct Component {
-    pub(crate) name: &'static str,
-    pub(crate) what: &'static str,
+#[derive(Debug)]
+pub struct Component {
+    pub name: &'static str,
+    pub what: &'static str,
     /// SPDX, where there is one.
-    pub(crate) licence: &'static str,
-    pub(crate) url: &'static str,
+    pub licence: &'static str,
+    pub url: &'static str,
     /// The commit it is taken from, when pinned (`scripts/cores.list`).
-    pub(crate) commit: Option<&'static str>,
+    pub commit: Option<&'static str>,
 }
 
 /// Dolphin's `Data/Sys`, PCSX2's resources and OpenBIOS, at the commits `scripts/cores.list` pins.
@@ -141,7 +144,7 @@ const DOLPHIN_SYS_COMMIT: &str = "0863ee3700978e826b0d95b72d4742e537a7325b";
 const PCSX2_RESOURCES_COMMIT: &str = "9691a4f995862436c3d25ce686ac3bd02065ad62";
 const OPENBIOS_COMMIT: &str = "7210b4da5121e82feb2c3c3fee8ae190ff8cf8ee";
 
-pub(crate) const COMPONENTS: &[Component] = &[
+pub const COMPONENTS: &[Component] = &[
     Component {
         name: "Mesa",
         what: "OpenGL and EGL: software rendering, and AMD and Intel GPUs",

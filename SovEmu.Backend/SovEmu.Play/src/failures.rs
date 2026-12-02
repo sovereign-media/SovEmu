@@ -12,26 +12,26 @@ use sovemu_sessions::{EndReason, Ended, Observer};
 
 /// A session that failed.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Failure {
+pub struct Failure {
     /// When it ended (Unix seconds).
-    pub(crate) at: f64,
-    pub(crate) user_id: i64,
-    pub(crate) game_id: i64,
-    pub(crate) title: String,
-    pub(crate) system: String,
+    pub at: f64,
+    pub user_id: i64,
+    pub game_id: i64,
+    pub title: String,
+    pub system: String,
     /// The core's file name without its extension; none for a start refused before one was found.
-    pub(crate) core: Option<String>,
+    pub core: Option<String>,
     /// It had loaded: a failure while playing, else while starting.
-    pub(crate) loaded: bool,
+    pub loaded: bool,
     /// How its worker ended; none for a start the server refused before any worker ran.
-    pub(crate) reason: Option<EndReason>,
+    pub reason: Option<EndReason>,
     /// What went wrong, in words: why the server refused it, or why its start failed.
-    pub(crate) message: Option<String>,
-    pub(crate) code: Option<i32>,
-    pub(crate) signal: Option<i32>,
-    pub(crate) last_lines: Vec<String>,
+    pub message: Option<String>,
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+    pub last_lines: Vec<String>,
     /// How long it ran, seconds.
-    pub(crate) ran_s: f64,
+    pub ran_s: f64,
 }
 
 impl Failure {
@@ -55,12 +55,13 @@ impl Failure {
 }
 
 /// The game a refused start was for.
-pub(crate) struct Refused<'a> {
-    pub(crate) user_id: i64,
-    pub(crate) game_id: i64,
-    pub(crate) title: &'a str,
-    pub(crate) system: &'a str,
-    pub(crate) core: Option<&'a std::path::Path>,
+#[derive(Debug)]
+pub struct Refused<'a> {
+    pub user_id: i64,
+    pub game_id: i64,
+    pub title: &'a str,
+    pub system: &'a str,
+    pub core: Option<&'a std::path::Path>,
 }
 
 fn now() -> f64 {
@@ -69,18 +70,18 @@ fn now() -> f64 {
 
 /// The most recent failures, newest last.
 #[derive(Debug)]
-pub(crate) struct Failures {
+pub struct Failures {
     kept: usize,
     list: Mutex<VecDeque<Failure>>,
 }
 
 impl Failures {
     /// Keeps up to `kept` failures (0: none).
-    pub(crate) fn new(kept: usize) -> Self {
+    pub fn new(kept: usize) -> Self {
         Self { kept, list: Mutex::new(VecDeque::new()) }
     }
 
-    pub(crate) fn record(&self, failure: Failure) {
+    pub fn record(&self, failure: Failure) {
         if self.kept == 0 {
             return;
         }
@@ -92,7 +93,7 @@ impl Failures {
     }
 
     /// Records a start the server refused before any worker ran, `message` saying why.
-    pub(crate) fn refused(&self, start: Refused<'_>, message: &str) {
+    pub fn refused(&self, start: Refused<'_>, message: &str) {
         self.record(Failure {
             at: now(),
             user_id: start.user_id,
@@ -111,20 +112,20 @@ impl Failures {
     }
 
     /// The failures kept, newest first.
-    pub(crate) fn recent(&self) -> Vec<Failure> {
+    pub fn recent(&self) -> Vec<Failure> {
         self.list.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().cloned().collect()
     }
 }
 
 /// The failures kept, newest first, each with its player's name (none for a deleted account).
-pub(crate) async fn recent_with_players(
-    state: &crate::AppState,
-) -> crate::error::ApiResult<Vec<(Failure, Option<String>)>> {
+pub async fn recent_with_players(
+    state: &crate::Play,
+) -> crate::Result<Vec<(Failure, Option<String>)>> {
     let failures = state.failures.recent();
     if failures.is_empty() {
         return Ok(Vec::new());
     }
-    let names = crate::api::usernames(state).await?;
+    let names = crate::usernames(state).await?;
     Ok(failures
         .into_iter()
         .map(|f| {

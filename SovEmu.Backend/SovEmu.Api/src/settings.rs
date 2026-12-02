@@ -1,7 +1,7 @@
 //! Emulator settings: each system's core options and run-ahead.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// Where an emulator setting's value comes from.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
@@ -72,9 +72,9 @@ pub(super) struct EmulatorSettings {
     pub(super) run_ahead: RunAheadSetting,
 }
 
-impl From<crate::settings::Source> for SettingSource {
-    fn from(source: crate::settings::Source) -> Self {
-        use crate::settings::Source;
+impl From<sovemu_settings::emulator::Source> for SettingSource {
+    fn from(source: sovemu_settings::emulator::Source) -> Self {
+        use sovemu_settings::emulator::Source;
         match source {
             Source::Core => SettingSource::Core,
             Source::Sovemu => SettingSource::Sovemu,
@@ -84,8 +84,8 @@ impl From<crate::settings::Source> for SettingSource {
     }
 }
 
-impl From<crate::settings::SystemSettings> for EmulatorSettings {
-    fn from(s: crate::settings::SystemSettings) -> Self {
+impl From<sovemu_settings::emulator::SystemSettings> for EmulatorSettings {
+    fn from(s: sovemu_settings::emulator::SystemSettings) -> Self {
         Self {
             system: s.system,
             core: s.core,
@@ -137,7 +137,10 @@ impl SettingsQuery {
     /// Admins: a system's emulator settings.
     async fn emulator_settings(&self, ctx: &Context<'_>, system: ID) -> Result<EmulatorSettings> {
         admin(ctx).await?;
-        crate::settings::get_settings(state(ctx), &system).await.api().map(Into::into)
+        sovemu_settings::emulator::get_settings(&state(ctx).settings, &system)
+            .await
+            .api()
+            .map(Into::into)
     }
 }
 
@@ -157,7 +160,10 @@ impl SettingsMutation {
         let changes: BTreeMap<String, Option<String>> =
             changes.into_iter().map(|c| (c.key, c.value)).collect();
         let count = changes.len();
-        let settings = crate::settings::put_settings(state(ctx), &system, changes).await.api()?;
+        let settings =
+            sovemu_settings::emulator::put_settings(&state(ctx).settings, &system, changes)
+                .await
+                .api()?;
         let entry = Entry::new(Kind::SettingsChanged)
             .about(format!("Emulator settings for {}", system.as_str()))
             .detail(format!("{count} {}", if count == 1 { "option" } else { "options" }));
@@ -181,7 +187,10 @@ impl SettingsMutation {
             }
             f => f.map(|f| f as u32),
         };
-        let settings = crate::settings::set_run_ahead(state(ctx), &system, frames).await.api()?;
+        let settings =
+            sovemu_settings::emulator::set_run_ahead(&state(ctx).settings, &system, frames)
+                .await
+                .api()?;
         let entry = Entry::new(Kind::SettingsChanged)
             .about(format!("Run-ahead for {}", system.as_str()))
             .detail(frames.map_or_else(|| "default".to_owned(), |f| format!("{f} frames")));

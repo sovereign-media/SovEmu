@@ -69,8 +69,8 @@ pub(super) struct ExportResult {
     pub(super) failures: f64,
 }
 
-impl From<crate::telemetry::ExportStatus> for ExportResult {
-    fn from(s: crate::telemetry::ExportStatus) -> Self {
+impl From<sovemu_ops::telemetry::ExportStatus> for ExportResult {
+    fn from(s: sovemu_ops::telemetry::ExportStatus) -> Self {
         Self {
             last_at: s
                 .last_at
@@ -310,9 +310,9 @@ pub(super) struct ConfigSetting {
     pub(super) description: String,
 }
 
-impl From<crate::configuration::Setting> for ConfigSetting {
-    fn from(s: crate::configuration::Setting) -> Self {
-        use crate::configuration::{Group, Source};
+impl From<sovemu_config::configuration::Setting> for ConfigSetting {
+    fn from(s: sovemu_config::configuration::Setting) -> Self {
+        use sovemu_config::configuration::{Group, Source};
         Self {
             group: match s.group {
                 Group::Accounts => ConfigGroup::Accounts,
@@ -421,8 +421,8 @@ pub(super) struct Notice {
     pub(super) text: String,
 }
 
-impl From<&crate::notices::Notice> for Notice {
-    fn from(n: &crate::notices::Notice) -> Self {
+impl From<&sovemu_ops::notices::Notice> for Notice {
+    fn from(n: &sovemu_ops::notices::Notice) -> Self {
         Self {
             id: n.id.clone(),
             name: n.name.clone(),
@@ -460,7 +460,7 @@ impl ServerQuery {
         admin(ctx).await?;
         let own = |s: &str| s.to_owned();
         Ok(Attributions {
-            services: crate::about::SERVICES
+            services: sovemu_ops::about::SERVICES
                 .iter()
                 .map(|s| AttributedService {
                     name: own(s.name),
@@ -471,7 +471,7 @@ impl ServerQuery {
                     terms: own(s.terms),
                 })
                 .collect(),
-            components: crate::about::COMPONENTS
+            components: sovemu_ops::about::COMPONENTS
                 .iter()
                 .map(|c| BundledComponent {
                     name: own(c.name),
@@ -491,8 +491,8 @@ impl ServerQuery {
         admin(ctx).await?;
         let web_dir = state(ctx).config.web_dir.as_deref();
         Ok(ThirdPartyNotices {
-            server: crate::notices::server().iter().map(Notice::from).collect(),
-            web: crate::notices::web(web_dir).iter().map(Notice::from).collect(),
+            server: sovemu_ops::notices::server().iter().map(Notice::from).collect(),
+            web: sovemu_ops::notices::web(web_dir).iter().map(Notice::from).collect(),
         })
     }
 
@@ -504,22 +504,22 @@ impl ServerQuery {
         let env = |name: &str| {
             config.given.environment.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
         };
-        let (traces, metrics) = crate::telemetry::export_status();
+        let (traces, metrics) = sovemu_ops::telemetry::export_status();
         Ok(TelemetryReport {
             enabled: config.otel_endpoint.is_some(),
-            endpoint: config.otel_endpoint.as_deref().map(crate::redact::url),
+            endpoint: config.otel_endpoint.as_deref().map(sovemu_config::redact::url),
             log_format: config.log_format.as_arg().to_owned(),
             service_name: env("OTEL_SERVICE_NAME")
-                .unwrap_or_else(|| crate::telemetry::SERVICE.into()),
+                .unwrap_or_else(|| sovemu_ops::telemetry::SERVICE.into()),
             metric_interval_ms: env("OTEL_METRIC_EXPORT_INTERVAL")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(60_000.0),
             header_names: env("OTEL_EXPORTER_OTLP_HEADERS")
-                .map(|h| crate::redact::header_names(&h))
+                .map(|h| sovemu_config::redact::header_names(&h))
                 .unwrap_or_default(),
             traces: traces.into(),
             metrics: metrics.into(),
-            settings: crate::configuration::settings_where(config, |name| {
+            settings: sovemu_config::configuration::settings_where(config, |name| {
                 matches!(
                     name,
                     "SovEmu__Telemetry__Otlp__Endpoint" | "SovEmu__Logging__Format" | "RUST_LOG"
@@ -540,7 +540,7 @@ impl ServerQuery {
     ) -> Result<StorageReport> {
         admin(ctx).await?;
         let state = state(ctx);
-        let r = crate::storage::report(state, refresh).await.api()?;
+        let r = sovemu_ops::storage::report(&state.ops, refresh).await.api()?;
         Ok(StorageReport {
             measured_at: r.measured_at,
             data_dir: r.data_dir.display().to_string(),
@@ -566,7 +566,7 @@ impl ServerQuery {
                 .collect(),
             total_bytes: r.total_bytes.map(|b| b as f64),
             free_bytes: r.free_bytes.map(|b| b as f64),
-            cache_limit_bytes: (state.config.library_mode == crate::LibraryMode::Cache)
+            cache_limit_bytes: (state.config.library_mode == sovemu_config::LibraryMode::Cache)
                 .then(|| state.config.cache_gb.unwrap_or(20).saturating_mul(1 << 30) as f64),
         })
     }
@@ -583,7 +583,7 @@ impl ServerQuery {
         let bound = std::net::SocketAddr::new(config.udp_bind, config.udp_ports.0);
         let advertised = sovemu_ipc::net::advertised_addr(config.advertise_ip, bound).ip();
         // What a player is given (the relay's credentials are the admin's own, never shown).
-        let ice_servers = crate::relay::ice_servers(
+        let ice_servers = sovemu_play::relay::ice_servers(
             config,
             state.relay.as_deref(),
             0,
@@ -623,7 +623,7 @@ impl ServerQuery {
             secure_cookies: config.secure_cookies,
             ice_servers,
             port_mapping: PortMappingReport::new(state.port_mapping.as_deref()),
-            settings: crate::configuration::settings_where(config, |name| {
+            settings: sovemu_config::configuration::settings_where(config, |name| {
                 NETWORK_SETTINGS.contains(&name)
             })
             .into_iter()
@@ -636,14 +636,17 @@ impl ServerQuery {
     /// from, credentials masked (as the startup log prints it).
     async fn configuration(&self, ctx: &Context<'_>) -> Result<Vec<ConfigSetting>> {
         admin(ctx).await?;
-        Ok(crate::configuration::settings(&state(ctx).config).into_iter().map(Into::into).collect())
+        Ok(sovemu_config::configuration::settings(&state(ctx).config)
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// Admins: every shipped core, then any other in the cores folder: version, whether it
     /// loads, the systems it plays, and its licence.
     async fn cores(&self, ctx: &Context<'_>) -> Result<Vec<CoreReport>> {
         admin(ctx).await?;
-        Ok(crate::cores::report(state(ctx))
+        Ok(sovemu_settings::cores::report(&state(ctx).settings)
             .await
             .into_iter()
             .map(|c| CoreReport {

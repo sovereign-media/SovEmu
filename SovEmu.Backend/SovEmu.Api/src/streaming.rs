@@ -108,7 +108,10 @@ impl StreamingQuery {
     async fn streaming(&self, ctx: &Context<'_>) -> Result<StreamingReport> {
         admin(ctx).await?;
         Ok(StreamingReport {
-            settings: crate::streaming::settings(state(ctx)).into_iter().map(Into::into).collect(),
+            settings: sovemu_ops::streaming::settings(&state(ctx).ops)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             test_seconds: sovemu_sessions::connection_test::TEST_SECONDS as i32,
             encoder_test: state(ctx).encoders.as_ref().into(),
         })
@@ -126,6 +129,6 @@ impl StreamingMutation {
     /// the round trip and the path (direct, or through a relay) from its own end.
     async fn test_connection(&self, ctx: &Context<'_>, sdp: String) -> Result<String> {
         let user = admin(ctx).await?;
-        crate::streaming::test_connection(state(ctx), &user, sdp).await.api()
+        sovemu_ops::streaming::test_connection(&state(ctx).ops, &user, sdp).await.api()
     }
 }

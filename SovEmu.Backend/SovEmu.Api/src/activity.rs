@@ -1,7 +1,7 @@
 //! The activity log: who did what, and when (`activity`).
 
 use super::*;
-use crate::activity::{Category, Filter, Kind};
+use sovemu_ops::activity::{Category, Filter, Kind};
 
 /// What kind of thing happened, for the page's filter.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
@@ -145,14 +145,14 @@ impl ActivityQuery {
         };
         let limit = limit.clamp(1, MAX_PAGE);
         let filter = Filter { user_id, category: category.map(Into::into), before };
-        let rows = crate::activity::page(&state.db, filter, limit as u32)
+        let rows = sovemu_ops::activity::page(&state.db, filter, limit as u32)
             .await
             .map_err(ApiError::from)
             .api()?;
         let next = (rows.len() == limit as usize)
             .then(|| rows.last().map(|r| cursor(r.at, r.id)))
             .flatten();
-        let names = crate::api::usernames(state).await.api()?;
+        let names = sovemu_play::usernames(&state.play).await.api()?;
         let entries = rows
             .into_iter()
             .filter_map(|r| {

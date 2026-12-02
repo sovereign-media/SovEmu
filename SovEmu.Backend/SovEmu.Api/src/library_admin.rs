@@ -1,7 +1,7 @@
 //! The admin's library: scans, the mirror, game information, soft patches, decorations and the game cache.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// A soft patch in the library, as the admin sees it.
 #[derive(SimpleObject)]
@@ -26,7 +26,7 @@ pub(super) struct AdminPatch {
 }
 
 /// The decoration sets found, and the set each system's games are framed with.
-pub(super) struct DecorationsReportNode(pub(super) crate::admin::DecorationsReport);
+pub(super) struct DecorationsReportNode(pub(super) sovemu_catalog::admin::DecorationsReport);
 
 #[Object(name = "DecorationsReport")]
 impl DecorationsReportNode {
@@ -73,7 +73,7 @@ pub(super) struct DecorationSet {
 }
 
 /// A system and the decoration set its games are framed with.
-pub(super) struct SystemDecorationNode<'a>(pub(super) &'a crate::admin::SystemDecoration);
+pub(super) struct SystemDecorationNode<'a>(pub(super) &'a sovemu_catalog::admin::SystemDecoration);
 
 #[Object(name = "SystemDecoration")]
 impl SystemDecorationNode<'_> {
@@ -400,9 +400,9 @@ pub(super) struct ArtworkFailure {
     pub(super) count: i64,
 }
 
-impl From<crate::metadata::JobStatus> for MetadataStatus {
-    fn from(j: crate::metadata::JobStatus) -> Self {
-        use crate::metadata::Outcome;
+impl From<sovemu_catalog::metadata::JobStatus> for MetadataStatus {
+    fn from(j: sovemu_catalog::metadata::JobStatus) -> Self {
+        use sovemu_catalog::metadata::Outcome;
         use sovemu_library::info::Step;
         Self {
             running: j.running,
@@ -519,12 +519,12 @@ impl LibraryAdminQuery {
     /// sync. Its errors can name the share's paths.
     async fn library_status(&self, ctx: &Context<'_>) -> Result<LibraryStatus> {
         admin(ctx).await?;
-        let s = crate::admin::library_status(state(ctx)).await.api()?;
+        let s = sovemu_catalog::admin::library_status(&state(ctx).catalog).await.api()?;
         Ok(LibraryStatus {
             mode: match s.mode {
-                crate::LibraryMode::Direct => LibraryMode::Direct,
-                crate::LibraryMode::Cache => LibraryMode::Cache,
-                crate::LibraryMode::Mirror => LibraryMode::Mirror,
+                sovemu_config::LibraryMode::Direct => LibraryMode::Direct,
+                sovemu_config::LibraryMode::Cache => LibraryMode::Cache,
+                sovemu_config::LibraryMode::Mirror => LibraryMode::Mirror,
             },
             games: s.games,
             cache_bytes: s.cache_bytes.map(|b| b as f64),
@@ -545,13 +545,13 @@ impl LibraryAdminQuery {
     /// Admins: the game-information lookup's progress and its notes.
     async fn metadata_status(&self, ctx: &Context<'_>) -> Result<MetadataStatus> {
         admin(ctx).await?;
-        Ok(crate::admin::metadata_status(state(ctx)).into())
+        Ok(sovemu_catalog::admin::metadata_status(&state(ctx).catalog).into())
     }
 
     /// Admins: every soft patch in the library, with its game and how many players chose it.
     async fn patches(&self, ctx: &Context<'_>) -> Result<Vec<AdminPatch>> {
         admin(ctx).await?;
-        let all = crate::patches::all(state(ctx)).await.api()?;
+        let all = sovemu_catalog::patches::all(&state(ctx).catalog).await.api()?;
         Ok(all
             .into_iter()
             .map(|p| AdminPatch {
@@ -572,7 +572,10 @@ impl LibraryAdminQuery {
     /// Admins: the decoration sets found, and the set each system's games are framed with.
     async fn decorations(&self, ctx: &Context<'_>) -> Result<DecorationsReportNode> {
         admin(ctx).await?;
-        crate::admin::decorations_report(state(ctx)).await.api().map(DecorationsReportNode)
+        sovemu_catalog::admin::decorations_report(&state(ctx).catalog)
+            .await
+            .api()
+            .map(DecorationsReportNode)
     }
 }
 
@@ -584,16 +587,16 @@ impl LibraryAdminMutation {
     /// Admins: rescans the library.
     async fn scan_library(&self, ctx: &Context<'_>) -> Result<ScanReport> {
         let me = admin(ctx).await?;
-        let r = crate::api::scan(state(ctx)).await.api()?;
-        record(ctx, &me, Entry::new(Kind::JobRun).about(crate::jobs::Job::Scan.label()));
+        let r = sovemu_catalog::games::scan(&state(ctx).catalog).await.api()?;
+        record(ctx, &me, Entry::new(Kind::JobRun).about(sovemu_jobs::Job::Scan.label()));
         Ok(ScanReport { found: r.found as i64, added: r.added as i64, removed: r.removed as i64 })
     }
 
     /// Admins: starts a mirror sync in the background (`MIRROR` mode only).
     async fn sync_library(&self, ctx: &Context<'_>) -> Result<bool> {
         let me = admin(ctx).await?;
-        crate::admin::library_sync(state(ctx)).api()?;
-        record(ctx, &me, Entry::new(Kind::JobRun).about(crate::jobs::Job::MirrorSync.label()));
+        sovemu_catalog::admin::library_sync(&state(ctx).catalog).api()?;
+        record(ctx, &me, Entry::new(Kind::JobRun).about(sovemu_jobs::Job::MirrorSync.label()));
         Ok(true)
     }
 
@@ -603,7 +606,7 @@ impl LibraryAdminMutation {
     /// the bytes freed. Games are copied again as they are played.
     async fn clear_cache(&self, ctx: &Context<'_>) -> Result<f64> {
         let me = admin(ctx).await?;
-        let freed = crate::storage::clear_cache(state(ctx)).await.api()?;
+        let freed = sovemu_ops::storage::clear_cache(&state(ctx).ops).await.api()?;
         let entry =
             Entry::new(Kind::CacheCleared).detail(format!("{} MB freed", freed / 1_000_000));
         record(ctx, &me, entry);

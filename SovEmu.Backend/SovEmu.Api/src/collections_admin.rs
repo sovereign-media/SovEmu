@@ -4,8 +4,8 @@
 
 use super::library::CollectionNode;
 use super::*;
-use crate::activity::{Entry, Kind};
-use crate::collections::{self, Owner};
+use sovemu_catalog::collections::{self, Owner};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// An admin's change to a shared collection, for the activity log.
 fn changed(what: &str, name: impl Into<String>) -> Entry {
@@ -16,9 +16,7 @@ fn changed(what: &str, name: impl Into<String>) -> Entry {
 
 /// A shared collection's name, for the activity log.
 async fn name_of(ctx: &Context<'_>, id: i64) -> String {
-    sqlx::query_scalar("SELECT name FROM collections WHERE id = ? AND user_id IS NULL")
-        .bind(id)
-        .fetch_optional(&state(ctx).db)
+    sovemu_catalog::collections::shared_name(&state(ctx).catalog, id)
         .await
         .ok()
         .flatten()
@@ -37,7 +35,7 @@ impl CollectionsAdminMutation {
         name: String,
     ) -> Result<CollectionNode> {
         let me = admin(ctx).await?;
-        let made = collections::create(state(ctx), Owner::Server, &name).await.api()?;
+        let made = collections::create(&state(ctx).catalog, Owner::Server, &name).await.api()?;
         record(ctx, &me, changed("Made", made.name.clone()));
         Ok(CollectionNode(made, None))
     }
@@ -51,7 +49,7 @@ impl CollectionsAdminMutation {
     ) -> Result<bool> {
         let me = admin(ctx).await?;
         let was = name_of(ctx, id).await;
-        collections::rename(state(ctx), Owner::Server, id, &name).await.api()?;
+        collections::rename(&state(ctx).catalog, Owner::Server, id, &name).await.api()?;
         record(ctx, &me, changed("Renamed", format!("{was} to {}", name.trim())));
         Ok(true)
     }
@@ -60,7 +58,7 @@ impl CollectionsAdminMutation {
     async fn delete_shared_collection(&self, ctx: &Context<'_>, id: i64) -> Result<bool> {
         let me = admin(ctx).await?;
         let name = name_of(ctx, id).await;
-        collections::delete(state(ctx), Owner::Server, id).await.api()?;
+        collections::delete(&state(ctx).catalog, Owner::Server, id).await.api()?;
         record(ctx, &me, changed("Deleted", name));
         Ok(true)
     }
@@ -74,7 +72,7 @@ impl CollectionsAdminMutation {
         member: bool,
     ) -> Result<bool> {
         let me = admin(ctx).await?;
-        collections::set_member(state(ctx), Owner::Server, collection_id, game_id, member)
+        collections::set_member(&state(ctx).catalog, Owner::Server, collection_id, game_id, member)
             .await
             .api()?;
         let name = name_of(ctx, collection_id).await;

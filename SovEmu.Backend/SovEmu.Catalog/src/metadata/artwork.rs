@@ -1,5 +1,5 @@
 //! Pictures (box art, screenshots, logos) and gameplay videos, downloaded by their own job
-//! ([`Job::Downloads`](crate::jobs::Job::Downloads)) from the links lookups recorded.
+//! ([`Job::Downloads`](sovemu_jobs::Job::Downloads)) from the links lookups recorded.
 //!
 //! The queue is `game_media` (`state = 'queued'`), so a restart resumes it and an admin fills it
 //! ([`media::queue`](super::media::queue)): one system's, one kind's, or what failed. Each file is
@@ -22,10 +22,10 @@ use sovemu_library::info::{MediaError, MediaKind, MediaRef, MediaStream, Provide
 use tokio::sync::Semaphore;
 
 use super::{Metadata, file_stem, media, scopeguard};
-use crate::AppState;
+use crate::Catalog;
 
 /// Downloads of one link that may fail before it gives up.
-pub(crate) const MAX_ATTEMPTS: i64 = 3;
+pub const MAX_ATTEMPTS: i64 = 3;
 
 /// A failure reason's count is kept for at most this many distinct reasons a run.
 const MAX_REASONS: usize = 20;
@@ -147,7 +147,7 @@ fn update<T>(meta: &Metadata, f: impl FnOnce(&mut ArtworkStatus) -> T) -> T {
 }
 
 /// The queued downloads whose source is configured and asked now (`ready`).
-async fn wanted(state: &AppState, ready: &[&str]) -> Vec<Wanted> {
+async fn wanted(state: &Catalog, ready: &[&str]) -> Vec<Wanted> {
     let sources = serde_json::to_string(ready).unwrap_or_else(|_| "[]".into());
     sqlx::query_as::<_, Wanted>(
         "SELECT game_id, kind, ref AS reference, source FROM game_media
@@ -164,8 +164,8 @@ async fn wanted(state: &AppState, ready: &[&str]) -> Vec<Wanted> {
     .unwrap_or_default()
 }
 
-/// Works through the queue ([`Job::Downloads`](crate::jobs::Job::Downloads)'s work).
-pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
+/// Works through the queue ([`Job::Downloads`](sovemu_jobs::Job::Downloads)'s work).
+pub async fn run(state: Catalog) -> crate::Result<String> {
     let meta = state.metadata.clone();
     update(&meta, |s| *s = ArtworkStatus { running: true, ..ArtworkStatus::default() });
     // Clears `running` however the downloads end (a panic included).
@@ -261,7 +261,7 @@ pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
 
 /// Downloads one game's picture or video and records the file, or the failed attempt and why.
 async fn fetch(
-    state: &AppState,
+    state: &Catalog,
     provider: &dyn Provider,
     kind: MediaKind,
     item: &Wanted,
@@ -296,7 +296,7 @@ async fn fetch(
 
 /// The shape of a stored picture (width over height), read from its header off the runtime's
 /// threads; `None` when it cannot be read (the next library check tries again).
-pub(crate) async fn measure(path: std::path::PathBuf) -> Option<f64> {
+pub async fn measure(path: std::path::PathBuf) -> Option<f64> {
     tokio::task::spawn_blocking(move || sovemu_library::artwork::aspect(&path)).await.ok()?
 }
 

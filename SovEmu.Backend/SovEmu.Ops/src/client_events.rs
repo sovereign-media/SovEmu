@@ -15,16 +15,16 @@ use std::time::{Duration, Instant};
 use sqlx::SqlitePool;
 
 /// Events a user may send in a minute.
-pub(crate) const PER_MINUTE: u32 = 60;
+pub const PER_MINUTE: u32 = 60;
 /// Events in one call.
-pub(crate) const MAX_BATCH: usize = 20;
+pub const MAX_BATCH: usize = 20;
 /// Characters kept of a message, and of the client's name.
 const MAX_MESSAGE: usize = 500;
 const MAX_CLIENT: usize = 120;
 
 /// What kind of thing happened, as the clients name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// WebRTC could not connect.
     ConnectionFailed,
     /// A connected stream dropped.
@@ -49,7 +49,7 @@ impl Kind {
     ];
 
     /// As it is logged and stored.
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::ConnectionFailed => "connection_failed",
             Self::ConnectionLost => "connection_lost",
@@ -61,7 +61,7 @@ impl Kind {
     }
 
     /// From what [`Kind::as_str`] wrote; anything else is `Other`.
-    pub(crate) fn parse(text: &str) -> Self {
+    pub fn parse(text: &str) -> Self {
         Self::ALL.into_iter().find(|k| k.as_str() == text).unwrap_or(Self::Other)
     }
 
@@ -74,33 +74,34 @@ impl Kind {
     }
 }
 
-pub(crate) struct Event {
-    pub(crate) kind: Kind,
-    pub(crate) message: String,
-    pub(crate) session_id: Option<String>,
+#[derive(Debug)]
+pub struct Event {
+    pub kind: Kind,
+    pub message: String,
+    pub session_id: Option<String>,
     /// Seconds since the Unix epoch, on the client's clock.
-    pub(crate) at: Option<f64>,
+    pub at: Option<f64>,
 }
 
 /// An event the server took: within the user's allowance, its text cleaned as it is logged.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Accepted {
-    pub(crate) kind: Kind,
-    pub(crate) message: String,
-    pub(crate) session_id: Option<String>,
-    pub(crate) client_at: Option<f64>,
+pub struct Accepted {
+    pub kind: Kind,
+    pub message: String,
+    pub session_id: Option<String>,
+    pub client_at: Option<f64>,
 }
 
 /// Each user's count in the current minute.
-#[derive(Default)]
-pub(crate) struct ClientEvents {
+#[derive(Default, Debug)]
+pub struct ClientEvents {
     windows: Mutex<HashMap<i64, (Instant, u32)>>,
 }
 
 impl ClientEvents {
     /// Logs what `user_id`'s client (`client`: its name and version) sent, within the user's
     /// allowance, and returns what it took, to be stored ([`store`]).
-    pub(crate) fn report(
+    pub fn report(
         &self,
         user_id: i64,
         client: &str,
@@ -171,8 +172,8 @@ fn log(user_id: i64, client: &str, event: &Accepted) {
 
 /// What a signed-in user's client sent (`reportClientEvents`): logged and kept within the
 /// user's allowance, or dropped with `SovEmu__ClientErrors__Enabled` off. How many were taken.
-pub(crate) async fn receive(
-    state: &crate::AppState,
+pub async fn receive(
+    state: &crate::Ops,
     user_id: i64,
     client: &str,
     events: &[Event],
@@ -184,20 +185,13 @@ pub(crate) async fn receive(
     // The session's game, while it still runs: a session id alone says nothing once it ends.
     let game_of =
         |id: &str| state.workers.get(id).filter(|s| s.user_id == user_id).map(|s| s.info().game_id);
-    store(&state.db, user_id, client, &taken, now_unix(), game_of).await?;
+    store(&state.db, user_id, client, &taken, sovemu_db::now_unix(), game_of).await?;
     Ok(taken.len())
-}
-
-/// The time, in Unix seconds.
-pub(crate) fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Keeps what `user_id`'s client reported, at Unix time `at`. `game_of` names the game of a
 /// session that is still running, so the page can say what was being played.
-pub(crate) async fn store(
+pub async fn store(
     db: &SqlitePool,
     user_id: i64,
     client: &str,
@@ -231,7 +225,7 @@ pub(crate) async fn store(
 }
 
 /// Deletes events older than `days` (0: kept). How many.
-pub(crate) async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<u64> {
+pub async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<u64> {
     if days == 0 {
         return Ok(0);
     }
@@ -245,50 +239,50 @@ pub(crate) async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<
 
 /// The events since a time, by kind and client: how many, from how many users, and the latest.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Group {
-    pub(crate) kind: String,
-    pub(crate) client: String,
-    pub(crate) count: i64,
-    pub(crate) users: i64,
+pub struct Group {
+    pub kind: String,
+    pub client: String,
+    pub count: i64,
+    pub users: i64,
     /// The latest event's time and message.
-    pub(crate) last_at: i64,
-    pub(crate) last_message: String,
+    pub last_at: i64,
+    pub last_message: String,
 }
 
 /// Grouped by kind and client since `since`, the most frequent first. SQLite takes a bare
 /// column (`message`) from the row that `MAX(at)` chose: the latest event's.
-pub(crate) const GROUPS: &str = "SELECT kind, client, COUNT(*) AS count,
+pub const GROUPS: &str = "SELECT kind, client, COUNT(*) AS count,
        COUNT(DISTINCT user_id) AS users, MAX(at) AS last_at, message AS last_message
      FROM client_events WHERE at >= ?
      GROUP BY kind, client ORDER BY count DESC, last_at DESC";
 
-pub(crate) async fn groups(db: &SqlitePool, since: i64) -> sqlx::Result<Vec<Group>> {
+pub async fn groups(db: &SqlitePool, since: i64) -> sqlx::Result<Vec<Group>> {
     sqlx::query_as(GROUPS).bind(since).fetch_all(db).await
 }
 
 /// One stored event, with the title and system of its session's game where there was one.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Stored {
-    pub(crate) at: i64,
-    pub(crate) client_at: Option<f64>,
-    pub(crate) user_id: i64,
-    pub(crate) client: String,
-    pub(crate) kind: String,
-    pub(crate) message: String,
-    pub(crate) session_id: Option<String>,
-    pub(crate) game_id: Option<i64>,
-    pub(crate) title: Option<String>,
-    pub(crate) system: Option<String>,
+pub struct Stored {
+    pub at: i64,
+    pub client_at: Option<f64>,
+    pub user_id: i64,
+    pub client: String,
+    pub kind: String,
+    pub message: String,
+    pub session_id: Option<String>,
+    pub game_id: Option<i64>,
+    pub title: Option<String>,
+    pub system: Option<String>,
 }
 
 /// One group's events since `since`, newest first, at most `limit`.
-pub(crate) const EVENTS: &str = "SELECT e.at, e.client_at, e.user_id, e.client, e.kind,
+pub const EVENTS: &str = "SELECT e.at, e.client_at, e.user_id, e.client, e.kind,
        e.message, e.session_id, e.game_id, g.title, g.system
-     FROM client_events e LEFT JOIN games g ON g.id = e.game_id
+     FROM client_events e LEFT JOIN library_games g ON g.id = e.game_id
      WHERE e.at >= ? AND e.kind = ? AND e.client = ?
      ORDER BY e.at DESC LIMIT ?";
 
-pub(crate) async fn events(
+pub async fn events(
     db: &SqlitePool,
     kind: Kind,
     client: &str,
@@ -352,7 +346,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sovemu-client-events-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let db = crate::db::open(&dir.join("events.db")).await.unwrap();
+        let db = sovemu_db::open(&dir.join("events.db")).await.unwrap();
         let taken = ClientEvents::default().report(
             1,
             "android 1.4.0\n(Mi TV)",

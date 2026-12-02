@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
-use anyhow::Context as _;
 use serde::Serialize;
 use sovemu_library::scan::{PartKind, group_discs, walk};
 use sqlx::SqlitePool;
 
+use crate::Error;
+
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
-pub(crate) struct ScanReport {
+pub struct ScanReport {
     pub found: usize,
     pub added: usize,
     pub removed: usize,
@@ -22,14 +23,14 @@ pub(crate) struct ScanReport {
 /// choices for it, so a library that cannot be read is an error, never an empty library. And
 /// one that reads as empty while games are known is refused: an unmounted share is an empty
 /// folder.
-pub(crate) async fn scan(pool: &SqlitePool, root: &Path) -> anyhow::Result<ScanReport> {
+pub async fn scan(pool: &SqlitePool, root: &Path) -> crate::Result<ScanReport> {
     let dir = root.to_owned();
     let walked = tokio::task::spawn_blocking(move || walk(&dir))
         .await
-        .context("the library walk stopped")?
-        .with_context(|| format!("reading the library at {}", root.display()))?;
+        .map_err(|e| Error::failed(format!("the library walk stopped: {e}")))?
+        .map_err(|e| Error::failed(format!("reading the library at {}: {e}", root.display())))?;
     let found = group_discs(walked.found);
-    let mut tx = crate::db::write_tx(pool).await?;
+    let mut tx = sovemu_db::write_tx(pool).await?;
     // What the walk could not place, for the admin: this scan's, replacing the last one's.
     sqlx::query("DELETE FROM scan_skipped").execute(&mut *tx).await?;
     for s in &walked.skipped {
@@ -42,11 +43,11 @@ pub(crate) async fn scan(pool: &SqlitePool, root: &Path) -> anyhow::Result<ScanR
     }
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM games").fetch_one(&mut *tx).await?;
     if found.is_empty() && before > 0 {
-        anyhow::bail!(
+        return Err(Error::failed(format!(
             "the library at {} has no games, but {before} are known: not removing them all \
              (is the share mounted?)",
             root.display()
-        );
+        )));
     }
     sqlx::query("CREATE TEMP TABLE IF NOT EXISTS seen (path TEXT PRIMARY KEY)")
         .execute(&mut *tx)
@@ -134,20 +135,18 @@ pub(crate) async fn scan(pool: &SqlitePool, root: &Path) -> anyhow::Result<ScanR
 /// ([`median_aspect`](sovemu_library::systems::median_aspect)), worked out at startup and again
 /// when pictures are measured (the library check) or downloaded. A system with too few
 /// measured boxes is not in it: its table shape ([`System::box_aspect`](sovemu_library::systems::System::box_aspect)) stands.
-#[derive(Default)]
-pub(crate) struct BoxShapes(
-    std::sync::RwLock<std::sync::Arc<std::collections::BTreeMap<String, f64>>>,
-);
+#[derive(Debug, Default)]
+pub struct BoxShapes(std::sync::RwLock<std::sync::Arc<std::collections::BTreeMap<String, f64>>>);
 
 impl BoxShapes {
-    pub(crate) async fn load(pool: &SqlitePool) -> sqlx::Result<Self> {
+    pub async fn load(pool: &SqlitePool) -> sqlx::Result<Self> {
         let shapes = Self::default();
         shapes.refresh(pool).await?;
         Ok(shapes)
     }
 
     /// Works them out again.
-    pub(crate) async fn refresh(&self, pool: &SqlitePool) -> sqlx::Result<()> {
+    pub async fn refresh(&self, pool: &SqlitePool) -> sqlx::Result<()> {
         let rows: Vec<(String, f64)> = sqlx::query_as(
             "SELECT g.system, m.box_art_aspect FROM games g JOIN game_metadata m ON m.game_id = g.id
              WHERE m.box_art IS NOT NULL AND m.box_art_aspect IS NOT NULL",
@@ -169,7 +168,7 @@ impl BoxShapes {
     }
 
     /// A system's box shape: its library's, else its table's.
-    pub(crate) fn of(&self, system: &sovemu_library::systems::System) -> f64 {
+    pub fn of(&self, system: &sovemu_library::systems::System) -> f64 {
         let shapes = self.0.read().unwrap_or_else(|e| e.into_inner());
         shapes.get(system.id).copied().unwrap_or_else(|| system.box_aspect())
     }
@@ -178,19 +177,17 @@ impl BoxShapes {
 /// Games per system, counted when the library changes (after each scan, and at startup), not on
 /// each request that lists the systems.
 #[derive(Debug, Default)]
-pub(crate) struct GameCounts(
-    std::sync::RwLock<std::sync::Arc<std::collections::BTreeMap<String, i64>>>,
-);
+pub struct GameCounts(std::sync::RwLock<std::sync::Arc<std::collections::BTreeMap<String, i64>>>);
 
 impl GameCounts {
-    pub(crate) async fn load(pool: &SqlitePool) -> sqlx::Result<Self> {
+    pub async fn load(pool: &SqlitePool) -> sqlx::Result<Self> {
         let counts = Self::default();
         counts.refresh(pool).await?;
         Ok(counts)
     }
 
     /// Counts again.
-    pub(crate) async fn refresh(&self, pool: &SqlitePool) -> sqlx::Result<()> {
+    pub async fn refresh(&self, pool: &SqlitePool) -> sqlx::Result<()> {
         let rows: Vec<(String, i64)> =
             sqlx::query_as("SELECT system, COUNT(*) FROM games GROUP BY system")
                 .fetch_all(pool)
@@ -201,7 +198,7 @@ impl GameCounts {
     }
 
     /// Each system's games, as last counted.
-    pub(crate) fn get(&self) -> std::sync::Arc<std::collections::BTreeMap<String, i64>> {
+    pub fn get(&self) -> std::sync::Arc<std::collections::BTreeMap<String, i64>> {
         self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }

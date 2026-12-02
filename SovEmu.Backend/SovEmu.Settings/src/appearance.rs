@@ -19,13 +19,13 @@ use sqlx::SqlitePool;
 
 use sovemu_library::layout::ArtworkDir;
 
-use crate::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::Error;
+use crate::Settings;
 
 /// Each visit gets one of the backgrounds, at random.
-pub(crate) const RANDOM: &str = "random";
+pub const RANDOM: &str = "random";
 /// No background: the surface colour alone.
-pub(crate) const NONE: &str = "none";
+pub const NONE: &str = "none";
 
 /// The built-in backgrounds: transparent WebP, 1920×1080, laid over the surface colour.
 const BUILTIN_BACKGROUNDS: &[(&str, &str, &[u8])] = &[
@@ -74,7 +74,7 @@ const EXTENSIONS: &[&str] = &["webp", "png", "jpg", "jpeg"];
 
 /// Where an image comes from.
 #[derive(Debug, Clone)]
-pub(crate) enum Source {
+pub enum Source {
     /// A built-in image as compiled in (the built-in folder does not hold it).
     Builtin(&'static [u8]),
     /// A built-in image's file in the built-in artwork folder.
@@ -83,21 +83,21 @@ pub(crate) enum Source {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Image {
+pub struct Image {
     /// Its name in URLs and settings: the file's name without its extension.
-    pub(crate) id: String,
+    pub id: String,
     /// Its name as shown: "Lattice", "Sunset beach" from `sunset-beach.png`.
-    pub(crate) name: String,
-    pub(crate) source: Source,
+    pub name: String,
+    pub source: Source,
 }
 
 impl Image {
-    pub(crate) fn builtin(&self) -> bool {
+    pub fn builtin(&self) -> bool {
         matches!(self.source, Source::Builtin(_) | Source::BuiltinFile(_))
     }
 
     /// Its content type, from its extension (the built-in ones are WebP).
-    pub(crate) fn content_type(&self) -> &'static str {
+    pub fn content_type(&self) -> &'static str {
         match &self.source {
             Source::Builtin(_) => "image/webp",
             Source::File(path) | Source::BuiltinFile(path) => match extension(path).as_deref() {
@@ -109,7 +109,7 @@ impl Image {
     }
 
     /// Its bytes: compiled in, or read from its file.
-    pub(crate) async fn bytes(&self) -> std::io::Result<Cow<'static, [u8]>> {
+    pub async fn bytes(&self) -> std::io::Result<Cow<'static, [u8]>> {
         match &self.source {
             Source::Builtin(bytes) => Ok(Cow::Borrowed(bytes)),
             Source::File(path) | Source::BuiltinFile(path) => {
@@ -124,14 +124,14 @@ fn extension(path: &Path) -> Option<String> {
 }
 
 /// An id is a plain name: it goes into URLs and settings.
-pub(crate) fn plain_id(id: &str) -> bool {
+pub fn plain_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// "sunset-beach" → "Sunset beach".
-pub(crate) fn display_name(id: &str) -> String {
+pub fn display_name(id: &str) -> String {
     let words = id.replace(['-', '_'], " ");
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
@@ -156,22 +156,22 @@ fn list_images(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// The backgrounds and system photos there are.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Appearance {
+pub struct Appearance {
     /// The built-in ones first, then the folders' (a folder's image of the same id replaces the
     /// built-in one, in its place).
-    pub(crate) backgrounds: Vec<Image>,
-    pub(crate) photos: BTreeMap<String, Image>,
+    pub backgrounds: Vec<Image>,
+    pub photos: BTreeMap<String, Image>,
     /// The menus' music (`music`): the built-in tracks, then the data folder's.
-    pub(crate) music: Vec<crate::music::Track>,
+    pub music: Vec<crate::music::Track>,
     /// The ESRB ratings with an icon in the artwork folders: a game's `esrbBadgeUrl` asks this,
     /// not the disk, so a list of games makes no file check per game.
-    pub(crate) esrb_badges: Vec<sovemu_library::info::Esrb>,
+    pub esrb_badges: Vec<sovemu_library::info::Esrb>,
 }
 
 impl Appearance {
     /// Lists the folders: `background_dirs` (first wins), the built-in ones in `builtin`,
     /// `photo_dir` (`<system id>.webp`) and the music in `builtin` and `data`.
-    pub(crate) fn load(
+    pub fn load(
         background_dirs: &[PathBuf],
         builtin: &ArtworkDir,
         photo_dir: &Path,
@@ -227,18 +227,18 @@ impl Appearance {
         Self { backgrounds, photos, music: crate::music::load(builtin, data), esrb_badges }
     }
 
-    pub(crate) fn background(&self, id: &str) -> Option<&Image> {
+    pub fn background(&self, id: &str) -> Option<&Image> {
         self.backgrounds.iter().find(|b| b.id == id)
     }
 
-    pub(crate) fn photo(&self, system: &str) -> Option<&Image> {
+    pub fn photo(&self, system: &str) -> Option<&Image> {
         self.photos.get(system)
     }
 }
 
 /// Writes the built-in backgrounds and system photos into `dir`'s `backgrounds/` and
 /// `systems/`, as `<id>.webp`.
-pub(crate) fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
+pub fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.backgrounds())?;
     for (id, _, bytes) in BUILTIN_BACKGROUNDS {
         std::fs::write(dir.backgrounds().join(format!("{id}.webp")), bytes)?;
@@ -252,7 +252,7 @@ pub(crate) fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
 
 /// The background setting: the environment's, else the admin's, else [`RANDOM`]; and whether
 /// the environment set it (then the admin page shows it locked).
-pub(crate) async fn chosen(state: &AppState) -> ApiResult<(String, bool)> {
+pub async fn chosen(state: &Settings) -> crate::Result<(String, bool)> {
     if let Some(id) = state.config.background.as_deref().filter(|id| !id.is_empty()) {
         return Ok((id.to_owned(), true));
     }
@@ -265,7 +265,7 @@ pub(crate) async fn chosen(state: &AppState) -> ApiResult<(String, bool)> {
 
 /// The background to show now: the one chosen, one at random, or none. A chosen one that is not
 /// there (its file was removed) shows as random.
-pub(crate) async fn current(state: &AppState) -> ApiResult<Option<Image>> {
+pub async fn current(state: &Settings) -> crate::Result<Option<Image>> {
     let (id, _) = chosen(state).await?;
     let appearance = state.appearance();
     if id == NONE {
@@ -295,17 +295,17 @@ fn random_index(len: usize) -> usize {
 
 /// The admin's choice: a background's id, [`RANDOM`] or [`NONE`]. Refused while the environment
 /// sets it.
-pub(crate) async fn choose(state: &AppState, id: &str) -> ApiResult<()> {
+pub async fn choose(state: &Settings, id: &str) -> crate::Result<()> {
     if state.config.background.as_deref().is_some_and(|v| !v.is_empty()) {
-        return Err(ApiError::conflict("the background is set by SovEmu__Appearance__Background"));
+        return Err(Error::conflict("the background is set by SovEmu__Appearance__Background"));
     }
     if id != RANDOM && id != NONE && state.appearance().background(id).is_none() {
-        return Err(ApiError::not_found("background"));
+        return Err(Error::not_found("background"));
     }
     set_setting(&state.db, "background", id).await
 }
 
-async fn set_setting(db: &SqlitePool, key: &str, value: &str) -> ApiResult<()> {
+async fn set_setting(db: &SqlitePool, key: &str, value: &str) -> crate::Result<()> {
     sqlx::query(
         "INSERT INTO server_settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -315,36 +315,6 @@ async fn set_setting(db: &SqlitePool, key: &str, value: &str) -> ApiResult<()> {
     .execute(db)
     .await?;
     Ok(())
-}
-
-/// `/media/backgrounds/{id}` and `/media/systems/{id}`: an image, for a signed URL.
-pub(crate) async fn serve(image: Option<Image>, what: &str) -> ApiResult<axum::response::Response> {
-    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-    use axum::response::IntoResponse;
-    let image = image.ok_or_else(|| ApiError::not_found(what))?;
-    let bytes = image.bytes().await.map_err(|_| ApiError::not_found(what))?;
-    // They change only when the admin's folders do; let clients keep them a day.
-    Ok((
-        [(CONTENT_TYPE, image.content_type()), (CACHE_CONTROL, "private, max-age=86400")],
-        bytes.into_owned(),
-    )
-        .into_response())
-}
-
-pub(crate) async fn background_file(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    _user: crate::assets::SignedUser,
-    axum::extract::Path(id): axum::extract::Path<String>,
-) -> ApiResult<axum::response::Response> {
-    serve(state.appearance().background(&id).cloned(), "background").await
-}
-
-pub(crate) async fn photo_file(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    _user: crate::assets::SignedUser,
-    axum::extract::Path(id): axum::extract::Path<String>,
-) -> ApiResult<axum::response::Response> {
-    serve(state.appearance().photo(&id).cloned(), "photo").await
 }
 
 #[cfg(test)]

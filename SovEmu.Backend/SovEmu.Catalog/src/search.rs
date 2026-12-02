@@ -14,18 +14,17 @@ use std::collections::HashMap;
 use sovemu_library::text::fold;
 use sqlx::FromRow;
 
-use crate::AppState;
-use crate::api::Game;
-use crate::auth::User;
-use crate::error::ApiResult;
+use crate::Catalog;
+use crate::games::Game;
 use crate::home;
+use sovemu_identity::User;
 
 /// Results when the caller does not say; and the most it may ask for.
-pub(crate) const DEFAULT_LIMIT: u32 = 48;
-pub(crate) const MAX_LIMIT: u32 = 200;
+pub const DEFAULT_LIMIT: u32 = 48;
+pub const MAX_LIMIT: u32 = 200;
 /// Games per system in `search_by_system` when the caller does not say; and the most it may ask.
-pub(crate) const DEFAULT_PER_SYSTEM: u32 = 20;
-pub(crate) const MAX_PER_SYSTEM: u32 = 50;
+pub const DEFAULT_PER_SYSTEM: u32 = 20;
+pub const MAX_PER_SYSTEM: u32 = 50;
 /// Words past this many are ignored (a pasted paragraph is not a search).
 const MAX_WORDS: usize = 8;
 
@@ -44,12 +43,12 @@ struct Candidate {
 type Hit = (u8, String, i64, String);
 
 /// The games matching every word of `text`, best first; nothing for a blank query.
-pub(crate) async fn search(
-    state: &AppState,
+pub async fn search(
+    state: &Catalog,
     user: &User,
     text: &str,
     limit: u32,
-) -> ApiResult<Vec<Game>> {
+) -> crate::Result<Vec<Game>> {
     let mut hits = ranked(state, text).await?;
     hits.truncate(limit.clamp(1, MAX_LIMIT) as usize);
     let ids: Vec<i64> = hits.iter().map(|h| h.2).collect();
@@ -58,12 +57,12 @@ pub(crate) async fn search(
 
 /// The games matching every word of `text`, a group per system: each its best `per_system`,
 /// best first, and the groups in the order of their best match. Nothing for a blank query.
-pub(crate) async fn search_by_system(
-    state: &AppState,
+pub async fn search_by_system(
+    state: &Catalog,
     user: &User,
     text: &str,
     per_system: u32,
-) -> ApiResult<Vec<(String, Vec<Game>)>> {
+) -> crate::Result<Vec<(String, Vec<Game>)>> {
     let groups = group(ranked(state, text).await?, per_system.clamp(1, MAX_PER_SYSTEM) as usize);
     let ids: Vec<i64> = groups.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
     let mut by_id: HashMap<i64, Game> =
@@ -76,7 +75,7 @@ pub(crate) async fn search_by_system(
 }
 
 /// Every matching game, best first (then by title); none for a blank query.
-async fn ranked(state: &AppState, text: &str) -> ApiResult<Vec<Hit>> {
+async fn ranked(state: &Catalog, text: &str) -> crate::Result<Vec<Hit>> {
     let folded = fold(text);
     let words: Vec<&str> = folded.split_whitespace().take(MAX_WORDS).collect();
     if words.is_empty() {
@@ -118,7 +117,7 @@ fn group(hits: Vec<Hit>, per_system: usize) -> Vec<(String, Vec<i64>)> {
 }
 
 /// The games with `ids`, as the API shows them to `user`, in `ids`' order.
-async fn games(state: &AppState, user: &User, ids: &[i64]) -> ApiResult<Vec<Game>> {
+async fn games(state: &Catalog, user: &User, ids: &[i64]) -> crate::Result<Vec<Game>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }

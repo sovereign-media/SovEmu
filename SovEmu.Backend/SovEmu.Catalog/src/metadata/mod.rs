@@ -19,9 +19,9 @@
 //! for the game is kept (`provider_ids`), so a later lookup asks for that game rather than
 //! matching the file again.
 
-pub(crate) mod artwork;
-pub(crate) mod media;
-pub(crate) mod reconcile;
+pub mod artwork;
+pub mod media;
+pub mod reconcile;
 
 use sovemu_library::info::{
     Account, Found, GameInfo, LookupInput, MediaKind, MetaError, Provider, Quota, SourceState,
@@ -33,10 +33,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::AppState;
+use crate::Catalog;
 
 /// A configured provider, shared by the lookup and download jobs.
-pub(crate) type SharedProvider = Arc<dyn Provider>;
+pub type SharedProvider = Arc<dyn Provider>;
 
 /// The games a status lists as just looked up.
 const RECENT: usize = 20;
@@ -165,7 +165,7 @@ pub struct Metadata {
     /// Whether gameplay videos are downloaded (`SovEmu__Metadata__Videos`).
     pub videos: bool,
     /// Downloads were queued while a run was going: it looks at the queue again before it ends.
-    pub(crate) downloads_again: std::sync::atomic::AtomicBool,
+    pub downloads_again: std::sync::atomic::AtomicBool,
     /// When the running lookup started, for its ETA.
     started: Mutex<Option<Instant>>,
 }
@@ -178,7 +178,7 @@ impl std::fmt::Debug for Metadata {
 
 impl Metadata {
     pub fn new(
-        paths: &crate::paths::DataPaths,
+        paths: &sovemu_config::paths::DataPaths,
         providers: Vec<Arc<dyn Provider>>,
         setup_notes: Vec<String>,
         artwork_downloads: usize,
@@ -208,7 +208,7 @@ impl Metadata {
 
     /// Checks each source's account (who it signs in as, and its limits), so the admin pages
     /// show them before the first lookup. A source that cannot be used says why.
-    pub(crate) async fn check_accounts(&self) {
+    pub async fn check_accounts(&self) {
         let mut notes = Vec::new();
         for p in &self.providers {
             match p.prepare().await {
@@ -272,7 +272,7 @@ fn now_unix() -> f64 {
 
 /// Which games a lookup asks about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Which {
+pub enum Which {
     /// Those missing what is asked for: information never found (by the sources asked so far), a
     /// kind of media no source was asked for, a lookup that failed; and, given a number of days,
     /// those last looked up longer ago.
@@ -283,18 +283,18 @@ pub(crate) enum Which {
 
 /// Which games a lookup covers, and what it asks for.
 #[derive(Debug, Clone)]
-pub(crate) struct Scope {
+pub struct Scope {
     /// One system's, or every system's.
-    pub(crate) system: Option<String>,
+    pub system: Option<String>,
     /// Only these games (empty: every game).
-    pub(crate) games: Vec<i64>,
-    pub(crate) which: Which,
+    pub games: Vec<i64>,
+    pub which: Which,
     /// The information (title, description, …).
-    pub(crate) information: bool,
+    pub information: bool,
     /// Where these kinds of media are.
-    pub(crate) media: Vec<MediaKind>,
+    pub media: Vec<MediaKind>,
     /// Only these sources are asked (empty: every configured one).
-    pub(crate) providers: Vec<String>,
+    pub providers: Vec<String>,
 }
 
 impl Default for Scope {
@@ -313,7 +313,7 @@ impl Default for Scope {
 impl Scope {
     /// The lookup that follows a scan: everything missing, and what is older than
     /// `SovEmu__Metadata__RefreshDays` (when set).
-    pub(crate) fn automatic(config: &crate::Config) -> Self {
+    pub fn automatic(config: &sovemu_config::Config) -> Self {
         Self {
             which: Which::Missing {
                 stale_after_days: (config.metadata_refresh_days > 0)
@@ -376,24 +376,24 @@ fn missing(game: &Pending, scope: &Scope, available: &[Arc<dyn Provider>]) -> bo
 
 /// What a game has stored, read before a lookup so the lookup merges into it.
 #[derive(Debug, Clone, Default, PartialEq, sqlx::FromRow)]
-pub(crate) struct Row {
-    pub(crate) status: Option<String>,
-    pub(crate) title: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) release_date: Option<String>,
-    pub(crate) developer: Option<String>,
-    pub(crate) publisher: Option<String>,
-    pub(crate) genre: Option<String>,
-    pub(crate) players: Option<String>,
-    pub(crate) rating: Option<f64>,
-    pub(crate) esrb: Option<String>,
-    pub(crate) modes: Option<String>,
-    pub(crate) series: Option<String>,
-    pub(crate) themes: Option<String>,
+pub struct Row {
+    pub status: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub release_date: Option<String>,
+    pub developer: Option<String>,
+    pub publisher: Option<String>,
+    pub genre: Option<String>,
+    pub players: Option<String>,
+    pub rating: Option<f64>,
+    pub esrb: Option<String>,
+    pub modes: Option<String>,
+    pub series: Option<String>,
+    pub themes: Option<String>,
     /// JSON: field key → provider id.
-    pub(crate) field_sources: String,
+    pub field_sources: String,
     /// JSON: provider id → its id for the game.
-    pub(crate) provider_ids: String,
+    pub provider_ids: String,
 }
 
 impl Row {
@@ -430,11 +430,11 @@ const INFO_FIELDS: [&str; 12] = [
 /// What one lookup found: the fields, the provider that filled each, the providers' ids and
 /// which providers found the game.
 #[derive(Debug, Default)]
-pub(crate) struct Lookup {
-    pub(crate) info: GameInfo,
-    pub(crate) field_sources: BTreeMap<&'static str, &'static str>,
-    pub(crate) ids: BTreeMap<&'static str, String>,
-    pub(crate) found_by: Vec<&'static str>,
+pub struct Lookup {
+    pub info: GameInfo,
+    pub field_sources: BTreeMap<&'static str, &'static str>,
+    pub ids: BTreeMap<&'static str, String>,
+    pub found_by: Vec<&'static str>,
 }
 
 impl Lookup {
@@ -477,7 +477,7 @@ impl Lookup {
 /// `old` with what `new` found merged in: with `information`, each information field `new` has
 /// replaces the old one, so a lookup never clears what a game had. The providers' ids are added
 /// to the old ones either way.
-pub(crate) fn merge_row(old: &Row, new: &Lookup, information: bool) -> Row {
+pub fn merge_row(old: &Row, new: &Lookup, information: bool) -> Row {
     let mut sources = old.sources();
     let mut row = old.clone();
     macro_rules! take {
@@ -513,7 +513,7 @@ pub(crate) fn merge_row(old: &Row, new: &Lookup, information: bool) -> Row {
 
 /// Looks up the games `scope` covers, asking the configured providers in order, and records
 /// what they found; the downloads follow. Returns at once if a lookup is already running.
-pub(crate) async fn run_job(state: AppState, scope: Scope) {
+pub async fn run_job(state: Catalog, scope: Scope) {
     let meta = state.metadata.clone();
     {
         let mut s = meta.status.lock().unwrap_or_else(|e| e.into_inner());
@@ -648,7 +648,7 @@ pub(crate) async fn run_job(state: AppState, scope: Scope) {
 
 /// Looks one game up: asks the providers in order while one could add what is asked for,
 /// stores what they found merged into what it had, and counts the result.
-async fn look_up(state: &AppState, providers: &[Arc<dyn Provider>], scope: &Scope, game: Pending) {
+async fn look_up(state: &Catalog, providers: &[Arc<dyn Provider>], scope: &Scope, game: Pending) {
     let meta = &state.metadata;
     let old: Row = sqlx::query_as(
         "SELECT status, title, description, release_date, developer, publisher, genre, players,
@@ -815,7 +815,7 @@ async fn look_up(state: &AppState, providers: &[Arc<dyn Provider>], scope: &Scop
 /// found nothing stores nothing but its failure ([`media::record_lookup`]).
 #[allow(clippy::too_many_arguments)]
 async fn store(
-    state: &AppState,
+    state: &Catalog,
     game: &Pending,
     old: &Row,
     found: &Lookup,
@@ -914,7 +914,7 @@ async fn store(
 
 /// Whether `name` is one of SovEmu's downloads in a game's folder: `video.mp4`, or a picture,
 /// `<box|shot|marquee>.<webp|png|jpg>`. Nothing else in the folder is ever touched.
-pub(crate) fn is_game_file(name: &str) -> bool {
+pub fn is_game_file(name: &str) -> bool {
     if name == "video.mp4" {
         return true;
     }
@@ -927,7 +927,7 @@ pub(crate) fn is_game_file(name: &str) -> bool {
 
 /// A kind of media's file name in the game's folder, without its extension: `box`, `shot`,
 /// `marquee`, `video`.
-pub(crate) fn file_stem(kind: MediaKind) -> &'static str {
+pub fn file_stem(kind: MediaKind) -> &'static str {
     match kind {
         MediaKind::BoxArt => "box",
         MediaKind::Screenshot => "shot",
@@ -937,7 +937,7 @@ pub(crate) fn file_stem(kind: MediaKind) -> &'static str {
 }
 
 /// Runs `f(value)` when dropped: on return, `?`, or a panic unwinding.
-pub(crate) fn scopeguard<T, F: FnOnce(&T)>(value: T, f: F) -> impl Drop {
+pub fn scopeguard<T, F: FnOnce(&T)>(value: T, f: F) -> impl Drop {
     struct Guard<T, F: FnOnce(&T)>(T, Option<F>);
     impl<T, F: FnOnce(&T)> Drop for Guard<T, F> {
         fn drop(&mut self) {

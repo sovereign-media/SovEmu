@@ -1,0 +1,29 @@
+[package]
+name = "sovemu-catalog"
+description = "SovEmu's library as players see it: games and systems, scanning, game information and artwork, search, patches, favourites, collections and Home"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sovemu-config = { path = "../SovEmu.Config" }
+sovemu-db = { path = "../SovEmu.Db" }
+sovemu-identity = { path = "../SovEmu.Identity" }
+sovemu-jobs = { path = "../SovEmu.Jobs" }
+sovemu-library = { path = "../SovEmu.Library" }
+sovemu-sessions = { path = "../SovEmu.Sessions" }
+sovemu-settings = { path = "../SovEmu.Settings" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

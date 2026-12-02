@@ -1,5 +1,5 @@
 //! Button mappings per controller model, shared by every client. The IDs and input names are
-//! in docs/CONTROLLERS.md; this module only stores mappings and checks their shape.
+//! in docs/CONTROLLERS.md (`sovemu_controllers`); this module only stores mappings.
 //!
 //! A user's mapping for a model is, in order: their own (saved from any client), else the
 //! default from the environment (`SovEmu__Controllers__<n>__Id` / `__NAME` / `__BINDINGS`), else
@@ -9,74 +9,18 @@
 
 use std::collections::BTreeMap;
 
-use axum::http::StatusCode;
+use sovemu_controllers::{Binding, ControllerSpec, bindings_line, check, system_key};
 
-use serde::{Deserialize, Serialize};
+use crate::Error;
+use crate::Play;
+use sovemu_identity::User;
 
-use crate::AppState;
-use crate::auth::User;
-use crate::error::{ApiError, ApiResult};
-
-/// The inputs a controller (anything but the keyboard) can bind, named by position.
-pub(crate) const PAD_INPUTS: [&str; 16] = [
-    "south", "east", "west", "north", "l1", "r1", "l2", "r2", "select", "start", "l3", "r3", "up",
-    "down", "left", "right",
-];
-/// A controller's stick directions (a stick pushed past half-way), bindable like buttons.
-pub(crate) const STICK_INPUTS: [&str; 8] =
-    ["ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right"];
-/// The keyboard's fast-forward and rewind keys, which cannot be bound.
-const RESERVED_KEYS: [&str; 2] = ["Tab", "Backspace"];
-const MAX_ID: usize = 64;
-const MAX_NAME: usize = 128;
-const MAX_KEY: usize = 32;
-const MAX_BINDINGS: usize = 64;
 /// Mappings a user may keep, across controller models and systems.
 const MAX_MAPPINGS: i64 = 256;
 
-/// A RetroPad button (libretro's RETRO_DEVICE_ID_JOYPAD_*).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, async_graphql::Enum)]
-#[serde(rename_all = "UPPERCASE")]
-#[graphql(rename_items = "UPPERCASE")]
-pub enum PadButton {
-    B,
-    Y,
-    Select,
-    Start,
-    Up,
-    Down,
-    Left,
-    Right,
-    A,
-    X,
-    L,
-    R,
-    L2,
-    R2,
-    L3,
-    R3,
-}
-
-/// One input driving one button.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    async_graphql::SimpleObject,
-    async_graphql::InputObject,
-)]
-#[graphql(input_name = "BindingInput")]
-pub struct Binding {
-    /// A controller input (`south`, `l1`, `up` …) or a keyboard's `KeyboardEvent.code`.
-    pub input: String,
-    pub button: PadButton,
-}
-
 /// Where a mapping comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, async_graphql::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::Enum))]
 pub enum MappingSource {
     /// The user's own.
     User,
@@ -87,8 +31,9 @@ pub enum MappingSource {
 }
 
 /// A mapping for one controller model, on one system or on every system.
-#[derive(Debug, Clone, async_graphql::SimpleObject)]
-pub(crate) struct ControllerMapping {
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject))]
+pub struct ControllerMapping {
     /// `keyboard`, a known model (`xbox`, `dualsense` …) or `pad:<vendor>:<product>`.
     pub controller: String,
     /// The system it is for, or null for every system.
@@ -97,16 +42,6 @@ pub(crate) struct ControllerMapping {
     pub name: String,
     pub bindings: Vec<Binding>,
     pub source: MappingSource,
-}
-
-/// A default mapping declared in the environment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ControllerSpec {
-    pub controller: String,
-    /// A system id, or empty for every system.
-    pub system: String,
-    pub name: String,
-    pub bindings: Vec<Binding>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -136,124 +71,34 @@ impl Row {
     }
 }
 
-impl ControllerSpec {
-    fn mapping(&self) -> ControllerMapping {
-        ControllerMapping {
-            controller: self.controller.clone(),
-            system: scope(&self.system),
-            name: self.name.clone(),
-            bindings: self.bindings.clone(),
-            source: MappingSource::Environment,
-        }
+/// A default from the environment, as a mapping.
+fn env_mapping(spec: &ControllerSpec) -> ControllerMapping {
+    ControllerMapping {
+        controller: spec.controller.clone(),
+        system: scope(&spec.system),
+        name: spec.name.clone(),
+        bindings: spec.bindings.clone(),
+        source: MappingSource::Environment,
     }
-}
-
-/// Checks an optional system id and gives the tables' form of it.
-pub(crate) fn system_key(system: Option<&str>) -> Result<String, String> {
-    match system.map(str::trim).filter(|s| !s.is_empty()) {
-        None => Ok(String::new()),
-        Some(id) => sovemu_library::systems::by_id(id)
-            .map(|s| s.id.to_owned())
-            .ok_or_else(|| format!("{id:?} is not a system")),
-    }
-}
-
-/// A button by its libretro name (`B`, `SELECT`, `L2` …), as the API and the environment write it.
-pub(crate) fn parse_button(name: &str) -> Option<PadButton> {
-    serde_json::from_value(serde_json::Value::String(name.trim().to_ascii_uppercase())).ok()
-}
-
-/// `south:B,east:A`, the environment's form of a binding list.
-pub(crate) fn bindings_line(bindings: &[Binding]) -> String {
-    let pairs: Vec<String> = bindings
-        .iter()
-        .map(|b| {
-            let button = serde_json::to_value(b.button).ok();
-            format!("{}:{}", b.input, button.as_ref().and_then(|v| v.as_str()).unwrap_or(""))
-        })
-        .collect();
-    pairs.join(",")
-}
-
-/// Parses `south:B, east:A` (the environment's `__BINDINGS`).
-pub(crate) fn parse_bindings(line: &str) -> Result<Vec<Binding>, String> {
-    line.split(',')
-        .map(str::trim)
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (input, button) =
-                pair.split_once(':').ok_or_else(|| format!("{pair:?} is not input:BUTTON"))?;
-            let button = parse_button(button).ok_or_else(|| {
-                format!("{button:?} is not a RetroPad button (B, A, SELECT, L2 …)")
-            })?;
-            Ok(Binding { input: input.trim().to_owned(), button })
-        })
-        .collect()
-}
-
-/// Whether `id` is a controller ID's shape: lowercase ASCII letters, digits, `-` and `:`.
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= MAX_ID
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':')
-}
-
-/// Checks a mapping against docs/CONTROLLERS.md: known input names for a controller, plain
-/// `KeyboardEvent.code` values (not the hotkeys) for the keyboard, each input at most once.
-pub(crate) fn check(controller: &str, name: &str, bindings: &[Binding]) -> Result<(), String> {
-    if !valid_id(controller) {
-        return Err("a controller ID is up to 64 lowercase letters, digits, '-' and ':'".into());
-    }
-    if name.chars().count() > MAX_NAME {
-        return Err("a controller name is up to 128 characters".into());
-    }
-    if bindings.len() > MAX_BINDINGS {
-        return Err("a mapping has up to 64 bindings".into());
-    }
-    let keyboard = controller == "keyboard";
-    let mut seen = std::collections::HashSet::new();
-    for b in bindings {
-        let ok = if keyboard {
-            !b.input.is_empty()
-                && b.input.len() <= MAX_KEY
-                && b.input.bytes().all(|c| c.is_ascii_alphanumeric())
-                && !RESERVED_KEYS.contains(&b.input.as_str())
-        } else {
-            PAD_INPUTS.contains(&b.input.as_str()) || STICK_INPUTS.contains(&b.input.as_str())
-        };
-        if !ok {
-            return Err(format!(
-                "'{}' is not an input a {} can bind",
-                b.input,
-                if keyboard { "keyboard" } else { "controller" }
-            ));
-        }
-        if !seen.insert(b.input.as_str()) {
-            return Err(format!("'{}' is bound twice", b.input));
-        }
-    }
-    Ok(())
 }
 
 type Key = (String, String);
 
 /// Every default, for every system and for single systems: the environment's, then an admin's
 /// where the environment leaves a controller and system alone.
-pub(crate) async fn defaults(state: &AppState) -> ApiResult<Vec<ControllerMapping>> {
+pub async fn defaults(state: &Play) -> crate::Result<Vec<ControllerMapping>> {
     let mut out: BTreeMap<Key, ControllerMapping> = admin_defaults(state)
         .await?
         .into_iter()
         .map(|m| ((m.controller.clone(), m.system.clone().unwrap_or_default()), m))
         .collect();
     for spec in &state.config.controllers {
-        out.insert((spec.controller.clone(), spec.system.clone()), spec.mapping());
+        out.insert((spec.controller.clone(), spec.system.clone()), env_mapping(spec));
     }
     Ok(out.into_values().collect())
 }
 
-async fn admin_defaults(state: &AppState) -> ApiResult<Vec<ControllerMapping>> {
+async fn admin_defaults(state: &Play) -> crate::Result<Vec<ControllerMapping>> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT controller, system, name, bindings FROM controller_defaults
          ORDER BY controller, system",
@@ -267,12 +112,12 @@ async fn admin_defaults(state: &AppState) -> ApiResult<Vec<ControllerMapping>> {
 /// none, on every system). For each model, the first of: their own for the system, their own
 /// for every system, the default for the system, the default for every system. A model missing
 /// here uses the clients' built-in defaults.
-pub(crate) async fn list(
-    state: &AppState,
+pub async fn list(
+    state: &Play,
     user: &User,
     system: Option<&str>,
-) -> ApiResult<Vec<ControllerMapping>> {
-    let system = system_key(system).map_err(ApiError::bad_request)?;
+) -> crate::Result<Vec<ControllerMapping>> {
+    let system = system_key(system).map_err(Error::bad_request)?;
     let rows = sqlx::query_as::<_, Row>(
         "SELECT controller, system, name, bindings FROM controller_mappings WHERE user_id = ?",
     )
@@ -302,7 +147,7 @@ pub(crate) async fn list(
 
 /// The admin's defaults as environment lines, numbered after the ones already there, to make
 /// them part of the configuration.
-pub(crate) async fn environment_lines(state: &AppState) -> ApiResult<Vec<String>> {
+pub async fn environment_lines(state: &Play) -> crate::Result<Vec<String>> {
     let configured = &state.config.controllers;
     let mut lines = Vec::new();
     let mut n = configured.len();
@@ -326,23 +171,22 @@ pub(crate) async fn environment_lines(state: &AppState) -> ApiResult<Vec<String>
 
 /// Saves (replaces) the default for a controller model on a system (or every system), for
 /// every user without their own.
-pub(crate) async fn save_default(
-    state: &AppState,
+pub async fn save_default(
+    state: &Play,
     controller: &str,
     system: Option<&str>,
     name: &str,
     bindings: Vec<Binding>,
-) -> ApiResult<ControllerMapping> {
+) -> crate::Result<ControllerMapping> {
     let name = name.trim();
-    check(controller, name, &bindings).map_err(ApiError::bad_request)?;
-    let system = system_key(system).map_err(ApiError::bad_request)?;
+    check(controller, name, &bindings).map_err(Error::bad_request)?;
+    let system = system_key(system).map_err(Error::bad_request)?;
     if state.config.controllers.iter().any(|c| c.controller == controller && c.system == system) {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            format!("{controller}'s default is set in the environment (SovEmu__Controllers)"),
-        ));
+        return Err(Error::conflict(format!(
+            "{controller}'s default is set in the environment (SovEmu__Controllers)"
+        )));
     }
-    let json = serde_json::to_string(&bindings).map_err(ApiError::internal)?;
+    let json = serde_json::to_string(&bindings).map_err(Error::internal)?;
     sqlx::query(
         "INSERT INTO controller_defaults (controller, system, name, bindings) VALUES (?, ?, ?, ?)
          ON CONFLICT(controller, system) DO UPDATE SET name = excluded.name,
@@ -365,12 +209,12 @@ pub(crate) async fn save_default(
 
 /// Forgets an admin's default for a controller model on a system (or every system). Returns
 /// whether there was one.
-pub(crate) async fn reset_default(
-    state: &AppState,
+pub async fn reset_default(
+    state: &Play,
     controller: &str,
     system: Option<&str>,
-) -> ApiResult<bool> {
-    let system = system_key(system).map_err(ApiError::bad_request)?;
+) -> crate::Result<bool> {
+    let system = system_key(system).map_err(Error::bad_request)?;
     let removed =
         sqlx::query("DELETE FROM controller_defaults WHERE controller = ? AND system = ?")
             .bind(controller)
@@ -382,19 +226,19 @@ pub(crate) async fn reset_default(
 }
 
 /// Saves (replaces) the user's mapping for a controller model on a system (or every system).
-pub(crate) async fn save(
-    state: &AppState,
+pub async fn save(
+    state: &Play,
     user: &User,
     controller: &str,
     system: Option<&str>,
     name: &str,
     bindings: Vec<Binding>,
-) -> ApiResult<ControllerMapping> {
+) -> crate::Result<ControllerMapping> {
     let name = name.trim();
-    check(controller, name, &bindings).map_err(ApiError::bad_request)?;
-    let system = system_key(system).map_err(ApiError::bad_request)?;
-    let json = serde_json::to_string(&bindings).map_err(ApiError::internal)?;
-    let mut tx = crate::db::write_tx(&state.db).await?;
+    check(controller, name, &bindings).map_err(Error::bad_request)?;
+    let system = system_key(system).map_err(Error::bad_request)?;
+    let json = serde_json::to_string(&bindings).map_err(Error::internal)?;
+    let mut tx = sovemu_db::write_tx(&state.db).await?;
     let (count, exists): (i64, bool) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(MAX(controller = ? AND system = ?), 0)
          FROM controller_mappings WHERE user_id = ?",
@@ -405,7 +249,7 @@ pub(crate) async fn save(
     .fetch_one(&mut *tx)
     .await?;
     if !exists && count >= MAX_MAPPINGS {
-        return Err(ApiError::bad_request("too many controller mappings: reset one first"));
+        return Err(Error::bad_request("too many controller mappings: reset one first"));
     }
     sqlx::query(
         "INSERT INTO controller_mappings (user_id, controller, system, name, bindings)
@@ -432,13 +276,13 @@ pub(crate) async fn save(
 
 /// Forgets the user's mapping for a controller model on a system (or every system), so the
 /// next layer applies (docs/CONTROLLERS.md). Returns whether there was one.
-pub(crate) async fn reset(
-    state: &AppState,
+pub async fn reset(
+    state: &Play,
     user: &User,
     controller: &str,
     system: Option<&str>,
-) -> ApiResult<bool> {
-    let system = system_key(system).map_err(ApiError::bad_request)?;
+) -> crate::Result<bool> {
+    let system = system_key(system).map_err(Error::bad_request)?;
     let removed = sqlx::query(
         "DELETE FROM controller_mappings WHERE user_id = ? AND controller = ? AND system = ?",
     )
@@ -449,56 +293,4 @@ pub(crate) async fn reset(
     .await?
     .rows_affected();
     Ok(removed > 0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn b(input: &str, button: PadButton) -> Binding {
-        Binding { input: input.to_owned(), button }
-    }
-
-    #[test]
-    fn checks_ids_and_inputs() {
-        assert!(check("xbox", "Xbox Wireless Controller", &[b("south", PadButton::A)]).is_ok());
-        assert!(check("xbox", "", &[b("ls_left", PadButton::L), b("rs_up", PadButton::X)]).is_ok());
-        assert!(check("xbox", "", &[b("ls_diagonal", PadButton::L)]).is_err());
-        assert!(check("pad:2dc8:6101", "", &[b("start", PadButton::Start)]).is_ok());
-        assert!(
-            check("keyboard", "", &[b("KeyZ", PadButton::B), b("ArrowUp", PadButton::Up)]).is_ok()
-        );
-        assert!(check("Xbox", "", &[]).is_err(), "IDs are lowercase");
-        assert!(check("", "", &[]).is_err());
-        assert!(check("xbox", "", &[b("KeyZ", PadButton::B)]).is_err(), "a key on a pad");
-        assert!(
-            check("keyboard", "", &[b("south", PadButton::B)]).is_ok(),
-            "a plain word is a key"
-        );
-        assert!(check("keyboard", "", &[b("Tab", PadButton::B)]).is_err(), "the hotkeys");
-        assert!(check("keyboard", "", &[b("Key Z", PadButton::B)]).is_err());
-        assert!(check("xbox", "", &[b("south", PadButton::A), b("south", PadButton::B)]).is_err());
-    }
-
-    #[test]
-    fn reads_and_writes_the_environment_form() {
-        let parsed = parse_bindings(" south:a, east:B ,,l2:L2").unwrap();
-        assert_eq!(
-            parsed,
-            vec![b("south", PadButton::A), b("east", PadButton::B), b("l2", PadButton::L2)]
-        );
-        assert_eq!(bindings_line(&parsed), "south:A,east:B,l2:L2");
-        assert!(parse_bindings("south").is_err());
-        assert!(parse_bindings("south:Z").is_err());
-        assert_eq!(parse_bindings("").unwrap(), vec![]);
-    }
-
-    #[test]
-    fn buttons_use_libretro_names() {
-        let json = serde_json::to_string(&b("l2", PadButton::L2)).unwrap();
-        assert_eq!(json, r#"{"input":"l2","button":"L2"}"#);
-        let back: Binding =
-            serde_json::from_str(r#"{"input":"select","button":"SELECT"}"#).unwrap();
-        assert_eq!(back.button, PadButton::Select);
-    }
 }

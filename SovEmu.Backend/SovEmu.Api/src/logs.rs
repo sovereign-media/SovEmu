@@ -1,7 +1,7 @@
 //! The server's recent log (`logs`): its own lines and its game sessions'.
 
 use super::*;
-use crate::logs::{Filter, Level};
+use sovemu_ops::logs::{Filter, Level};
 
 /// How much a line says.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]

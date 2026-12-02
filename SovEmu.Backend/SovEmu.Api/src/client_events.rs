@@ -2,7 +2,7 @@
 //! and admins read it back grouped by kind and client (the Client errors page).
 
 use super::*;
-use crate::client_events::Kind;
+use sovemu_ops::client_events::Kind;
 
 /// What went wrong on a client.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub(super) struct ClientEventInput {
     pub(super) at: Option<f64>,
 }
 
-impl From<ClientEventInput> for crate::client_events::Event {
+impl From<ClientEventInput> for sovemu_ops::client_events::Event {
     fn from(e: ClientEventInput) -> Self {
         Self {
             kind: e.kind.into(),
@@ -114,7 +114,7 @@ fn since(days: i32) -> Result<i64> {
     if !(1..=MAX_DAYS).contains(&days) {
         return Err(gql(ApiError::bad_request(format!("days: 1 to {MAX_DAYS}"))));
     }
-    Ok(crate::client_events::now_unix() - i64::from(days) * 86_400)
+    Ok(sovemu_db::now_unix() - i64::from(days) * 86_400)
 }
 
 #[derive(Default)]
@@ -130,7 +130,7 @@ impl ClientEventsQuery {
         #[graphql(default = 7)] days: i32,
     ) -> Result<Vec<ClientEventGroup>> {
         admin(ctx).await?;
-        let groups = crate::client_events::groups(&state(ctx).db, since(days)?)
+        let groups = sovemu_ops::client_events::groups(&state(ctx).db, since(days)?)
             .await
             .map_err(ApiError::from)
             .api()?;
@@ -161,11 +161,11 @@ impl ClientEventsQuery {
         let state = state(ctx);
         let limit = limit.clamp(1, MAX_EVENTS) as u32;
         let rows =
-            crate::client_events::events(&state.db, kind.into(), &client, since(days)?, limit)
+            sovemu_ops::client_events::events(&state.db, kind.into(), &client, since(days)?, limit)
                 .await
                 .map_err(ApiError::from)
                 .api()?;
-        let names = crate::api::usernames(state).await.api()?;
+        let names = sovemu_play::usernames(&state.play).await.api()?;
         Ok(rows
             .into_iter()
             .map(|r| ClientEvent {
@@ -201,8 +201,9 @@ impl ClientEventsMutation {
         events: Vec<ClientEventInput>,
     ) -> Result<i32> {
         let user = user(ctx).await?;
-        let events: Vec<crate::client_events::Event> = events.into_iter().map(Into::into).collect();
-        let taken = crate::client_events::receive(state(ctx), user.id, &client, &events)
+        let events: Vec<sovemu_ops::client_events::Event> =
+            events.into_iter().map(Into::into).collect();
+        let taken = sovemu_ops::client_events::receive(&state(ctx).ops, user.id, &client, &events)
             .await
             .map_err(ApiError::from)
             .api()?;

@@ -10,7 +10,7 @@ pub struct ApiError {
     pub message: String,
 }
 
-pub(crate) type ApiResult<T> = Result<T, ApiError>;
+pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
@@ -61,8 +61,47 @@ impl From<sovemu_sessions::Error> for ApiError {
     }
 }
 
-impl From<anyhow::Error> for ApiError {
-    fn from(err: anyhow::Error) -> Self {
-        Self::internal(format!("{err:#}"))
+impl From<sovemu_jobs::JobError> for ApiError {
+    fn from(e: sovemu_jobs::JobError) -> Self {
+        use sovemu_jobs::JobError;
+        match e {
+            JobError::Running => ApiError::conflict(e.to_string()),
+            JobError::Unavailable => ApiError::bad_request(e.to_string()),
+            // Only admins start jobs, and the Jobs page shows them the same message: the button
+            // that ran it says why it failed too ("is the share mounted?"). The run is recorded
+            // and logged where it failed.
+            JobError::Cancelled | JobError::Failed(_) => {
+                ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.to_string())
+            }
+        }
     }
 }
+
+/// An area's error (`sovemu_settings::Error` and the others: the same kinds in each) as an API
+/// error with the matching status.
+macro_rules! from_area {
+    ($($area:ident),*) => {$(
+        impl From<$area::Error> for ApiError {
+            fn from(err: $area::Error) -> Self {
+                use $area::Error as E;
+                let status = match &err {
+                    E::BadRequest(_) => StatusCode::BAD_REQUEST,
+                    E::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+                    E::Forbidden(_) => StatusCode::FORBIDDEN,
+                    E::NotFound(_) => StatusCode::NOT_FOUND,
+                    E::Conflict(_) => StatusCode::CONFLICT,
+                    E::Gone(_) => StatusCode::GONE,
+                    E::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+                    E::BadGateway(_) => StatusCode::BAD_GATEWAY,
+                    E::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+                    E::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                Self::new(status, err.message())
+            }
+        }
+    )*};
+}
+
+from_area!(sovemu_settings);
+
+from_area!(sovemu_catalog, sovemu_play, sovemu_ops);

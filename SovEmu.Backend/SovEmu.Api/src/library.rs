@@ -1,7 +1,7 @@
 //! The library as a player sees it: systems, games, Home, search, collections, favourites, patches, cheats and saves.
 
 use super::*;
-use crate::collections::Owner;
+use sovemu_catalog::collections::Owner;
 
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rendering {
@@ -21,7 +21,7 @@ impl From<sovemu_sessions::gpu::Mode> for Rendering {
 }
 
 /// A console (or arcade platform) SovEmu plays.
-pub(super) struct SystemNode(pub(super) crate::api::SystemSummary);
+pub(super) struct SystemNode(pub(super) sovemu_catalog::games::SystemSummary);
 
 #[Object(name = "System")]
 impl SystemNode {
@@ -29,8 +29,8 @@ impl SystemNode {
         ID::from(self.0.system.id)
     }
     /// What the system calls its buttons, and a diagram of its pad (docs/CONTROLLERS.md).
-    async fn controls(&self) -> crate::controls::SystemControls {
-        crate::controls::system_controls(&self.0.system)
+    async fn controls(&self) -> sovemu_controllers::controls::SystemControls {
+        sovemu_controllers::controls::system_controls(&self.0.system)
     }
     async fn name(&self) -> &str {
         self.0.system.name
@@ -55,6 +55,7 @@ impl SystemNode {
         let user = user(ctx).await?;
         let id = self.0.system.id;
         Ok(state(ctx)
+            .settings
             .appearance()
             .photo(id)
             .map(|_| state(ctx).assets.sign(user.id, &format!("/media/systems/{id}"))))
@@ -101,7 +102,9 @@ impl SystemNode {
     /// Its games, by title.
     async fn games(&self, ctx: &Context<'_>) -> Result<Vec<GameNode>> {
         let user = user(ctx).await?;
-        let games = crate::api::list_games(state(ctx), &user, self.0.system.id).await.api()?;
+        let games = sovemu_catalog::games::list_games(&state(ctx).catalog, &user, self.0.system.id)
+            .await
+            .api()?;
         Ok(games.into_iter().map(GameNode).collect())
     }
 }
@@ -112,7 +115,7 @@ pub(super) fn bios_places(
     state: &AppState,
     system: sovemu_library::systems::System,
 ) -> (std::path::PathBuf, impl Fn() -> Vec<std::path::PathBuf> + Send + 'static) {
-    let roms = (state.config.library_mode != crate::LibraryMode::Cache)
+    let roms = (state.config.library_mode != sovemu_config::LibraryMode::Cache)
         .then(|| state.config.roms_dir.clone());
     let games = move || {
         roms.as_deref().map(|r| sovemu_library::bios::game_dirs(r, &system)).unwrap_or_default()
@@ -315,7 +318,7 @@ impl MediaKind {
 }
 
 /// A game in the library, with this user's play history and saves.
-pub(super) struct GameNode(pub(super) crate::api::Game);
+pub(super) struct GameNode(pub(super) sovemu_catalog::games::Game);
 
 #[Object(name = "Game")]
 impl GameNode {
@@ -377,7 +380,7 @@ impl GameNode {
     /// The soft patches found with it (IPS, UPS or BPS, beside it with its name or in a folder
     /// named as it), the default first. Choose one with `setPatch`.
     async fn patches(&self, ctx: &Context<'_>) -> Result<Vec<PatchNode>> {
-        Ok(crate::patches::list(state(ctx), self.0.id)
+        Ok(sovemu_catalog::patches::list(&state(ctx).catalog, self.0.id)
             .await
             .api()?
             .into_iter()
@@ -394,7 +397,7 @@ impl GameNode {
             return None;
         }
         let stem = std::path::Path::new(&self.0.path).file_stem()?.to_string_lossy().into_owned();
-        state.decorations().for_game(set, &self.0.system, &stem).map(DecorationNode)
+        state.catalog.decorations().for_game(set, &self.0.system, &stem).map(DecorationNode)
     }
     /// One of this user's favourites.
     async fn favourite(&self) -> bool {
@@ -403,12 +406,16 @@ impl GameNode {
     /// The ids of this user's collections that hold it.
     async fn collection_ids(&self, ctx: &Context<'_>) -> Result<Vec<i64>> {
         let user = user(ctx).await?;
-        crate::collections::of_game(state(ctx), Owner::User(user.id), self.0.id).await.api()
+        sovemu_catalog::collections::of_game(&state(ctx).catalog, Owner::User(user.id), self.0.id)
+            .await
+            .api()
     }
     /// The ids of the shared collections that hold it.
     async fn shared_collection_ids(&self, ctx: &Context<'_>) -> Result<Vec<i64>> {
         user(ctx).await?;
-        crate::collections::of_game(state(ctx), Owner::Server, self.0.id).await.api()
+        sovemu_catalog::collections::of_game(&state(ctx).catalog, Owner::Server, self.0.id)
+            .await
+            .api()
     }
     /// How many discs (1 for most games): a multi-disc game is one entry, its discs changed in play.
     async fn discs(&self) -> i32 {
@@ -491,7 +498,7 @@ impl GameNode {
         };
         let state = state(ctx);
         // Which ratings have an icon is listed with the artwork after each scan.
-        if !state.appearance().esrb_badges.contains(&rating) {
+        if !state.settings.appearance().esrb_badges.contains(&rating) {
             return Ok(None);
         }
         let user = user(ctx).await?;
@@ -519,9 +526,11 @@ impl GameNode {
         let user = user(ctx).await?;
         let (state, game) = (state(ctx).clone(), self.0.clone());
         // File checks, off the async workers.
-        let slots = tokio::task::spawn_blocking(move || crate::api::slots(&state, user.id, &game))
-            .await
-            .map_err(|e| gql(ApiError::internal(e)))?;
+        let slots = tokio::task::spawn_blocking(move || {
+            sovemu_play::sessions::slots(&state.play, user.id, &game)
+        })
+        .await
+        .map_err(|e| gql(ApiError::internal(e)))?;
         Ok(slots.into_iter().map(|s| SaveSlotNode { game_id: self.0.id, slot: s }).collect())
     }
     /// The auto save, if there is one: where this user left off.
@@ -529,22 +538,24 @@ impl GameNode {
     async fn auto_save(&self, ctx: &Context<'_>) -> Result<Option<SaveSlotNode>> {
         let user = user(ctx).await?;
         let (state, game) = (state(ctx).clone(), self.0.clone());
-        let slot = tokio::task::spawn_blocking(move || crate::api::slot(&state, user.id, &game, 0))
-            .await
-            .map_err(|e| gql(ApiError::internal(e)))?;
+        let slot = tokio::task::spawn_blocking(move || {
+            sovemu_play::sessions::slot(&state.play, user.id, &game, 0)
+        })
+        .await
+        .map_err(|e| gql(ApiError::internal(e)))?;
         Ok(slot.map(|s| SaveSlotNode { game_id: self.0.id, slot: s }))
     }
     /// This user's cheats for it.
-    async fn cheats(&self, ctx: &Context<'_>) -> Result<Vec<crate::cheats::Cheat>> {
+    async fn cheats(&self, ctx: &Context<'_>) -> Result<Vec<sovemu_play::cheats::Cheat>> {
         let user = user(ctx).await?;
-        crate::cheats::list(state(ctx), &user, self.0.id).await.api()
+        sovemu_play::cheats::list(&state(ctx).play, &user, self.0.id).await.api()
     }
 }
 
 /// A save state.
 pub(super) struct SaveSlotNode {
     pub(super) game_id: i64,
-    pub(super) slot: crate::api::SaveSlot,
+    pub(super) slot: sovemu_play::sessions::SaveSlot,
 }
 
 #[Object(name = "SaveSlot")]
@@ -605,8 +616,8 @@ pub(super) struct Home {
 /// A named list of this user's games, with its games when they were read with the list
 /// ([`collections`]), else read on their own.
 pub(super) struct CollectionNode(
-    pub(super) crate::collections::Collection,
-    pub(super) Option<Vec<crate::api::Game>>,
+    pub(super) sovemu_catalog::collections::Collection,
+    pub(super) Option<Vec<sovemu_catalog::games::Game>>,
 );
 
 /// What a multi-part game's files are.
@@ -625,7 +636,7 @@ pub(super) enum PartKind {
 }
 
 /// A soft patch for a game.
-pub(super) struct PatchNode(pub(super) crate::patches::Patch);
+pub(super) struct PatchNode(pub(super) sovemu_catalog::patches::Patch);
 
 #[Object(name = "Patch")]
 impl PatchNode {
@@ -705,7 +716,7 @@ impl CollectionNode {
             return Ok(games.iter().cloned().map(GameNode).collect());
         }
         let user = user(ctx).await?;
-        Ok(crate::collections::games(state(ctx), &user, self.0.id)
+        Ok(sovemu_catalog::collections::games(&state(ctx).catalog, &user, self.0.id)
             .await
             .api()?
             .into_iter()
@@ -715,16 +726,17 @@ impl CollectionNode {
 }
 
 /// One owner's collections, as nodes. When the request asks for their games, every
-/// collection's are read here at once ([`crate::collections::games_of`]): a list of ten
+/// collection's are read here at once ([`sovemu_catalog::collections::games_of`]): a list of ten
 /// collections costs the same few queries as a list of one.
 pub(super) async fn collections(ctx: &Context<'_>, owner: Owner) -> Result<Vec<CollectionNode>> {
-    let list = crate::collections::list(state(ctx), owner).await.api()?;
+    let list = sovemu_catalog::collections::list(&state(ctx).catalog, owner).await.api()?;
     if !ctx.look_ahead().field("games").exists() || list.is_empty() {
         return Ok(list.into_iter().map(|c| CollectionNode(c, None)).collect());
     }
     let user = user(ctx).await?;
     let ids: Vec<i64> = list.iter().map(|c| c.id).collect();
-    let mut games = crate::collections::games_of(state(ctx), &user, &ids).await.api()?;
+    let mut games =
+        sovemu_catalog::collections::games_of(&state(ctx).catalog, &user, &ids).await.api()?;
     Ok(list
         .into_iter()
         .map(|c| {
@@ -742,7 +754,7 @@ impl LibraryQuery {
     /// The home screen's feed.
     async fn home(&self, ctx: &Context<'_>) -> Result<Home> {
         let user = user(ctx).await?;
-        let home = crate::home::home(state(ctx), &user).await.api()?;
+        let home = sovemu_catalog::home::home(&state(ctx).catalog, &user).await.api()?;
         Ok(Home {
             featured: home.featured.into_iter().map(GameNode).collect(),
             recent: home.recent.into_iter().map(GameNode).collect(),
@@ -762,8 +774,8 @@ impl LibraryQuery {
         limit: Option<i32>,
     ) -> Result<Vec<GameNode>> {
         let user = user(ctx).await?;
-        let limit = limit.map_or(crate::search::DEFAULT_LIMIT, |n| n.max(1) as u32);
-        Ok(crate::search::search(state(ctx), &user, &text, limit)
+        let limit = limit.map_or(sovemu_catalog::search::DEFAULT_LIMIT, |n| n.max(1) as u32);
+        Ok(sovemu_catalog::search::search(&state(ctx).catalog, &user, &text, limit)
             .await
             .api()?
             .into_iter()
@@ -780,8 +792,9 @@ impl LibraryQuery {
         per_system: Option<i32>,
     ) -> Result<Vec<SearchGroup>> {
         let user = user(ctx).await?;
-        let per_system = per_system.map_or(crate::search::DEFAULT_PER_SYSTEM, |n| n.max(1) as u32);
-        Ok(crate::search::search_by_system(state(ctx), &user, &text, per_system)
+        let per_system =
+            per_system.map_or(sovemu_catalog::search::DEFAULT_PER_SYSTEM, |n| n.max(1) as u32);
+        Ok(sovemu_catalog::search::search_by_system(&state(ctx).catalog, &user, &text, per_system)
             .await
             .api()?
             .into_iter()
@@ -807,19 +820,19 @@ impl LibraryQuery {
     /// The systems with games (hidden ones and those with none left out), in SovEmu's order.
     async fn systems(&self, ctx: &Context<'_>) -> Result<Vec<SystemNode>> {
         user(ctx).await?;
-        let systems = crate::api::systems_with_games(state(ctx)).await.api()?;
+        let systems = sovemu_catalog::games::systems_with_games(&state(ctx).catalog).await.api()?;
         Ok(systems.into_iter().map(SystemNode).collect())
     }
 
     async fn system(&self, ctx: &Context<'_>, id: ID) -> Result<Option<SystemNode>> {
         user(ctx).await?;
-        let all = crate::api::list_systems(state(ctx)).await.api()?;
+        let all = sovemu_catalog::games::list_systems(&state(ctx).catalog).await.api()?;
         Ok(all.into_iter().find(|s| s.system.id == id.as_str()).map(SystemNode))
     }
 
     async fn game(&self, ctx: &Context<'_>, id: i64) -> Result<GameNode> {
         let user = user(ctx).await?;
-        crate::api::get_game(state(ctx), &user, id).await.api().map(GameNode)
+        sovemu_catalog::games::get_game(&state(ctx).catalog, &user, id).await.api().map(GameNode)
     }
 }
 
@@ -836,7 +849,9 @@ impl LibraryMutation {
         favourite: bool,
     ) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::collections::set_favourite(state(ctx), &user, game_id, favourite).await.api()?;
+        sovemu_catalog::collections::set_favourite(&state(ctx).catalog, &user, game_id, favourite)
+            .await
+            .api()?;
         Ok(favourite)
     }
 
@@ -847,14 +862,16 @@ impl LibraryMutation {
         patch_id: Option<i64>,
     ) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::patches::choose(state(ctx), &user, game_id, patch_id).await.api()?;
+        sovemu_catalog::patches::choose(&state(ctx).catalog, &user, game_id, patch_id)
+            .await
+            .api()?;
         Ok(true)
     }
 
     /// Creates a collection (CONFLICT if this user already has one by that name).
     async fn create_collection(&self, ctx: &Context<'_>, name: String) -> Result<CollectionNode> {
         let user = user(ctx).await?;
-        crate::collections::create(state(ctx), Owner::User(user.id), &name)
+        sovemu_catalog::collections::create(&state(ctx).catalog, Owner::User(user.id), &name)
             .await
             .api()
             .map(|c| CollectionNode(c, None))
@@ -862,13 +879,17 @@ impl LibraryMutation {
 
     async fn rename_collection(&self, ctx: &Context<'_>, id: i64, name: String) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::collections::rename(state(ctx), Owner::User(user.id), id, &name).await.api()?;
+        sovemu_catalog::collections::rename(&state(ctx).catalog, Owner::User(user.id), id, &name)
+            .await
+            .api()?;
         Ok(true)
     }
 
     async fn delete_collection(&self, ctx: &Context<'_>, id: i64) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::collections::delete(state(ctx), Owner::User(user.id), id).await.api()?;
+        sovemu_catalog::collections::delete(&state(ctx).catalog, Owner::User(user.id), id)
+            .await
+            .api()?;
         Ok(true)
     }
 
@@ -881,8 +902,8 @@ impl LibraryMutation {
         member: bool,
     ) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::collections::set_member(
-            state(ctx),
+        sovemu_catalog::collections::set_member(
+            &state(ctx).catalog,
             Owner::User(user.id),
             collection_id,
             game_id,
@@ -896,7 +917,7 @@ impl LibraryMutation {
     /// Deletes a save state (and its screenshot).
     async fn delete_save(&self, ctx: &Context<'_>, game_id: i64, slot: u32) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::api::delete_state(state(ctx), &user, game_id, slot).await.api()?;
+        sovemu_play::sessions::delete_state(&state(ctx).play, &user, game_id, slot).await.api()?;
         Ok(true)
     }
 
@@ -907,9 +928,9 @@ impl LibraryMutation {
         game_id: i64,
         code: String,
         #[graphql(default)] description: String,
-    ) -> Result<Vec<crate::cheats::Cheat>> {
+    ) -> Result<Vec<sovemu_play::cheats::Cheat>> {
         let user = user(ctx).await?;
-        crate::cheats::add(state(ctx), &user, game_id, &code, &description).await.api()
+        sovemu_play::cheats::add(&state(ctx).play, &user, game_id, &code, &description).await.api()
     }
 
     /// Turns a cheat on or off; returns the game's cheats.
@@ -919,14 +940,16 @@ impl LibraryMutation {
         game_id: i64,
         cheat_id: i64,
         enabled: bool,
-    ) -> Result<Vec<crate::cheats::Cheat>> {
+    ) -> Result<Vec<sovemu_play::cheats::Cheat>> {
         let user = user(ctx).await?;
-        crate::cheats::set_enabled(state(ctx), &user, game_id, cheat_id, enabled).await.api()
+        sovemu_play::cheats::set_enabled(&state(ctx).play, &user, game_id, cheat_id, enabled)
+            .await
+            .api()
     }
 
     async fn delete_cheat(&self, ctx: &Context<'_>, game_id: i64, cheat_id: i64) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::cheats::remove(state(ctx), &user, game_id, cheat_id).await.api()?;
+        sovemu_play::cheats::remove(&state(ctx).play, &user, game_id, cheat_id).await.api()?;
         Ok(true)
     }
 }

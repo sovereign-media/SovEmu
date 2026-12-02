@@ -18,6 +18,22 @@ use tower::ServiceExt;
 
 use crate::{AppState, Config, build_state, router};
 
+/// Runs the server with `config` from now on: the state's and every area's (each holds its
+/// own), as a restart with it would. Production never changes its configuration while running.
+fn reconfigure(state: &mut AppState, config: Config) {
+    let config = std::sync::Arc::new(config);
+    state.config = config.clone();
+    state.settings.config = config.clone();
+    state.catalog.config = config.clone();
+    state.catalog.settings = state.settings.clone();
+    state.play.config = config.clone();
+    state.play.settings = state.settings.clone();
+    state.play.catalog = state.catalog.clone();
+    state.ops.config = config;
+    state.ops.catalog = state.catalog.clone();
+    state.ops.play = state.play.clone();
+}
+
 /// Builds the worker and the test core once; returns (worker binary, test core library).
 fn binaries() -> &'static (PathBuf, PathBuf) {
     static BINS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
@@ -111,8 +127,8 @@ impl Harness {
         args.extend(["--artwork-builtin".into(), dir.join("no-builtin").display().to_string()]);
         args.extend(extra);
         let state = build_state(Config::parse_from(args.clone())).await.unwrap();
-        crate::library::scan(&state.db, &state.config.roms_dir).await.unwrap();
-        state.game_counts.refresh(&state.db).await.unwrap();
+        sovemu_catalog::library::scan(&state.db, &state.config.roms_dir).await.unwrap();
+        state.catalog.game_counts.refresh(&state.db).await.unwrap();
         Self { state, dir, cookie: None, token: None, args }
     }
 
@@ -289,7 +305,7 @@ impl Harness {
         .execute(&self.state.db)
         .await
         .unwrap();
-        let file = self.state.metadata.media_dir.join(name);
+        let file = self.state.catalog.metadata.media_dir.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, bytes).unwrap();
         file
@@ -708,16 +724,17 @@ async fn runs_a_game_session_in_a_worker() {
         .fetch_one(&h.state.db)
         .await
         .unwrap();
-    crate::decode_times::keep(&h.state.db, &family, "h264", 23.0, 20).await.unwrap();
-    crate::decode_times::keep(&h.state.db, &family, "h264", 21.5, 40).await.unwrap();
-    crate::decode_times::keep(&h.state.db, &family, "vp8", 7.0, 20).await.unwrap();
-    crate::decode_times::keep(&h.state.db, "a sign-in that has ended", "vp8", 9.0, 20)
+    sovemu_play::decode_times::keep(&h.state.db, &family, "h264", 23.0, 20).await.unwrap();
+    sovemu_play::decode_times::keep(&h.state.db, &family, "h264", 21.5, 40).await.unwrap();
+    sovemu_play::decode_times::keep(&h.state.db, &family, "vp8", 7.0, 20).await.unwrap();
+    sovemu_play::decode_times::keep(&h.state.db, "a sign-in that has ended", "vp8", 9.0, 20)
         .await
         .unwrap();
-    let mut measured = crate::decode_times::of(&h.state.db, &family).await.unwrap();
+    let mut measured = sovemu_play::decode_times::of(&h.state.db, &family).await.unwrap();
     measured.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(measured, [("h264".to_owned(), 21.5), ("vp8".to_owned(), 7.0)]);
-    let gone = crate::decode_times::of(&h.state.db, "a sign-in that has ended").await.unwrap();
+    let gone =
+        sovemu_play::decode_times::of(&h.state.db, "a sign-in that has ended").await.unwrap();
     assert!(gone.is_empty(), "an ended sign-in's times are forgotten: {gone:?}");
 
     // Save states: save slot 2, see it listed, load it; an empty slot cannot be loaded.
@@ -1261,8 +1278,8 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
     let builtin = h.dir.join("no-builtin/ratings/esrb");
     std::fs::create_dir_all(&builtin).unwrap();
     std::fs::write(builtin.join("t.png"), b"\x89PNG built in").unwrap();
-    h.state.reload_decorations();
-    h.state.reload_appearance();
+    h.state.catalog.reload_decorations();
+    h.state.settings.reload_appearance();
     let signed = url(h.ok(badge, json!({})).await).as_str().unwrap().to_owned();
     assert!(signed.starts_with("/media/ratings/esrb/t.png?Sov-UserId="), "{signed}");
     assert_eq!(h.fetch(&signed).await.2, b"\x89PNG built in");
@@ -1270,8 +1287,8 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
     let own = h.dir.join("artwork/ratings/esrb");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("t.png"), b"\x89PNG mine").unwrap();
-    h.state.reload_decorations();
-    h.state.reload_appearance();
+    h.state.catalog.reload_decorations();
+    h.state.settings.reload_appearance();
     assert_eq!(h.fetch(&signed).await.2, b"\x89PNG mine", "an admin's icon replaces it");
     let unsigned = "/media/ratings/esrb/t.png";
     assert_ne!(h.fetch(unsigned).await.0, StatusCode::OK, "signed URLs only");
@@ -1437,7 +1454,7 @@ async fn artwork_at_a_width_is_a_kept_webp_copy() {
     assert_eq!((status, body.as_slice()), (StatusCode::OK, &b"not a picture"[..]));
 
     // Clearing the cache clears the copies; they are made again when asked for.
-    crate::storage::clear_cache(&h.state).await.unwrap();
+    sovemu_ops::storage::clear_cache(&h.state.ops).await.unwrap();
     assert!(!copy.exists());
     std::fs::write(&thumb, include_bytes!("../../SovEmu.Library/tests/fixtures/box.png")).unwrap();
     assert_eq!(webp_width(&h.fetch(small).await.2), 160);
@@ -1457,12 +1474,15 @@ async fn pictures_and_save_screenshots_carry_their_shape() {
     assert_eq!(game["thumb"], Value::Null, "not measured yet");
 
     // The library check measures a picture stored before shapes were kept.
-    let report = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
+    let report = sovemu_catalog::metadata::reconcile::reconcile(&h.state.catalog).await.unwrap();
     assert_eq!(report.measured, 1);
     let game = h.ok(shapes, json!({"id": nes})).await["game"].clone();
     assert_eq!((game["thumb"].as_f64(), game["image"].clone()), (Some(0.75), Value::Null));
     assert_eq!(game["video"], Value::Null);
-    assert_eq!(crate::metadata::reconcile::reconcile(&h.state).await.unwrap().measured, 0);
+    assert_eq!(
+        sovemu_catalog::metadata::reconcile::reconcile(&h.state.catalog).await.unwrap().measured,
+        0
+    );
 
     // One box is too few to tell a system's shape by: the table's stands.
     let systems = h.ok("{ systems { id boxAspect } }", json!({})).await["systems"].clone();
@@ -1499,7 +1519,7 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
     // A game about to leave the library, with information, artwork and a copy at a width.
     let rom = h.dir.join("roms/nes/Gone (USA).nes");
     std::fs::write(&rom, [0u8; 16]).unwrap();
-    crate::library::scan(&h.state.db, &h.state.config.roms_dir).await.unwrap();
+    sovemu_catalog::library::scan(&h.state.db, &h.state.config.roms_dir).await.unwrap();
     let gone: i64 = sqlx::query_scalar("SELECT id FROM games WHERE path = 'nes/Gone (USA).nes'")
         .fetch_one(&h.state.db)
         .await
@@ -1541,11 +1561,11 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
     }
 
     std::fs::remove_file(&rom).unwrap();
-    crate::library::scan(&h.state.db, &h.state.config.roms_dir).await.unwrap();
-    let report = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
+    sovemu_catalog::library::scan(&h.state.db, &h.state.config.roms_dir).await.unwrap();
+    let report = sovemu_catalog::metadata::reconcile::reconcile(&h.state.catalog).await.unwrap();
     assert_eq!(
         report,
-        crate::metadata::reconcile::Report {
+        sovemu_catalog::metadata::reconcile::Report {
             rows: 0,
             files: 2,
             copies: 1,
@@ -1575,7 +1595,7 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
         (None, "queued"),
         "the missing screenshot is downloaded again"
     );
-    let again = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
+    let again = sovemu_catalog::metadata::reconcile::reconcile(&h.state.catalog).await.unwrap();
     assert_eq!((again.files, again.copies, again.missing), (0, 0, 0), "nothing more to do");
 
     // An admin can run it: recorded as a job, with what it did.
@@ -1647,7 +1667,7 @@ async fn mirror_mode_copies_the_library_and_plays_from_it() {
     let status = h.ok(LIBRARY, json!({})).await["libraryStatus"].clone();
     assert_eq!((status["mode"].clone(), status["games"].clone()), (json!("MIRROR"), json!(0)));
 
-    crate::admin::sync_then_scan(h.state.clone()).await.unwrap();
+    sovemu_catalog::admin::sync_then_scan(h.state.catalog.clone()).await.unwrap();
     assert!(!h.dir.join("library/nes/images").exists(), "artwork folders are not mirrored");
     let status = h.ok(LIBRARY, json!({})).await["libraryStatus"].clone();
     assert_eq!(status["games"], 2);
@@ -1727,7 +1747,7 @@ async fn admins_see_the_servers_resources() {
     assert!(r["host"]["usableCpus"].as_i64() >= Some(1));
     assert_eq!(r["sampleSeconds"], 5);
     let started = r["startedAt"].as_f64().unwrap();
-    let now = crate::client_events::now_unix() as f64;
+    let now = sovemu_db::now_unix() as f64;
     assert!(started <= now && now - started < 300.0, "started a moment ago: {started} at {now}");
     // The harness starts no sampler.
     assert_eq!((r["usage"].clone(), r["usageNote"].clone()), (Value::Null, json!("Not read yet.")));
@@ -1882,9 +1902,9 @@ async fn admins_manage_accounts_but_keep_an_admin_and_leave_declared_ones_alone(
     config.users = vec![crate::structured::UserSpec {
         username: "Kid".into(),
         password: "a-new-password".into(),
-        role: crate::auth::Role::Viewer,
+        role: sovemu_identity::Role::Viewer,
     }];
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     let listed = h.ok(USERS, json!({})).await["users"].clone();
     assert!(
         listed
@@ -1910,7 +1930,7 @@ async fn admins_manage_accounts_but_keep_an_admin_and_leave_declared_ones_alone(
     // Not declared any more: removed, with everything of theirs.
     let mut config = (*h.state.config).clone();
     config.users.clear();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     assert_eq!(h.ok(REMOVE, json!({"u": kid})).await["removeUser"], true);
     let names: Vec<String> = h.ok(USERS, json!({})).await["users"]
         .as_array()
@@ -2087,7 +2107,7 @@ async fn admins_read_and_follow_the_log() {
     let off = h.ok(LOGS, json!({})).await["logs"].clone();
     assert_eq!((off["enabled"].clone(), off["lines"].clone()), (json!(false), json!([])));
 
-    let buffer = std::sync::Arc::new(crate::logs::LogBuffer::new(100));
+    let buffer = std::sync::Arc::new(sovemu_ops::logs::LogBuffer::new(100));
     h.state.logs = Some(buffer.clone());
     buffer.worker_line("s1", "2026-11-22T12:00:00+00:00  INFO sovemu_worker: the game loaded");
     buffer.worker_line("s2", "2026-11-22T12:00:01+00:00 ERROR sovemu_worker: the core crashed");
@@ -2138,7 +2158,7 @@ async fn declared_users_are_reconciled_and_pruned() {
     let user = |name: &str, pw: &str, admin: bool| crate::structured::UserSpec {
         username: name.into(),
         password: pw.into(),
-        role: if admin { crate::auth::Role::Admin } else { crate::auth::Role::Viewer },
+        role: if admin { sovemu_identity::Role::Admin } else { sovemu_identity::Role::Viewer },
     };
     // Declared users are created; the hand-made admin stays without pruning.
     let config =
@@ -2182,7 +2202,7 @@ async fn system_overrides_hide_systems_and_choose_cores() {
         ("SovEmu__Systems__nes__Core".to_owned(), "nestopia".to_owned()),
     ])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     let systems = h.systems().await;
     let ids: Vec<&str> =
         systems.as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
@@ -2252,7 +2272,7 @@ async fn admins_change_emulator_settings() {
         "solid".to_owned(),
     )])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     let body = h.ok(get, json!({"s": "nes"})).await["emulatorSettings"].clone();
     assert_eq!(setting(&body, "sovemu_test_pattern")["source"], "ENVIRONMENT");
     assert_eq!(h.err(change, to(json!("gradient"))).await.0, "CONFLICT");
@@ -2300,7 +2320,7 @@ async fn run_ahead_is_off_by_default_admins_change_it_and_the_environment_locks_
         "3".to_owned(),
     )])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     let body = h.ok(get, json!({"s": "nes"})).await["emulatorSettings"].clone();
     assert_eq!(body["runAhead"]["frames"], 3);
     assert_eq!(body["runAhead"]["source"], "ENVIRONMENT");
@@ -2342,7 +2362,7 @@ async fn client_events_are_kept_for_signed_in_users_within_their_allowance() {
     // Off, they are accepted and dropped: clients need no special case.
     let mut config = (*h.state.config).clone();
     config.client_events = false;
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
     assert_eq!(h.ok(REPORT, json!({"c": "web", "e": one})).await["reportClientEvents"], 0);
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM client_events")
         .fetch_one(&h.state.db)
@@ -2434,7 +2454,7 @@ async fn controller_defaults_come_from_the_environment_then_the_admin() {
         ("SovEmu__Controllers__0__Bindings".to_owned(), "south:A,east:B".to_owned()),
     ])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
 
     // The admin sets a default; the environment's cannot be changed.
     let swapped = json!([{"input": "south", "button": "A"}]);
@@ -2709,7 +2729,7 @@ async fn players_get_relay_credentials_of_their_own() {
     // What `clientConfig` gives a player who reached the server at games.example.com.
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(header::HOST, "games.example.com:8080".parse().unwrap());
-    let servers = crate::relay::ice_servers(
+    let servers = sovemu_play::relay::ice_servers(
         &h.state.config,
         Some(relay),
         7,
@@ -2731,7 +2751,7 @@ async fn players_get_relay_credentials_of_their_own() {
     // `<expiry>:<user id>`, a day ahead (rounded up to the hour).
     let username = servers[0]["username"].as_str().unwrap();
     let (expiry, user) = username.split_once(':').unwrap();
-    let ahead = expiry.parse::<f64>().unwrap() - crate::client_events::now_unix() as f64;
+    let ahead = expiry.parse::<f64>().unwrap() - sovemu_db::now_unix() as f64;
     assert!((24.0 * 3600.0..25.0 * 3600.0).contains(&ahead), "{username}");
     assert_eq!(user, "7", "{username}");
     assert!(!servers[0]["credential"].as_str().unwrap().is_empty());
@@ -2987,7 +3007,7 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
     // None until the built-in artwork folder holds one (the harness's starts empty).
     assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
     // The built-in tracks, from the built-in artwork folder, as the image writes them.
-    crate::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
+    sovemu_settings::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
     assert_eq!(tracks.as_array().unwrap().len(), 6);
@@ -3170,7 +3190,7 @@ async fn decorations_come_from_the_chosen_set_and_are_served() {
         std::fs::create_dir_all(set.join(path).parent().unwrap()).unwrap();
         std::fs::write(set.join(path), bytes).unwrap();
     }
-    h.state.reload_decorations();
+    h.state.catalog.reload_decorations();
 
     let q = "query($id: Int!) { game(id: $id) { decoration { url set width height left right top bottom } } }";
     let id = h.games("nes").await[0]["id"].as_i64().unwrap();
@@ -3186,7 +3206,7 @@ async fn decorations_come_from_the_chosen_set_and_are_served() {
     // No .info of its own: the image's largest centred 4:3 window.
     assert_eq!((decoration["width"].clone(), decoration["left"].clone()), (json!(1280), json!(0)));
     assert_eq!(h.call("GET", decoration["url"].as_str().unwrap(), None).await.0, StatusCode::OK);
-    let system = h.state.decorations().for_game("arcade", "nes", "Other").unwrap();
+    let system = h.state.catalog.decorations().for_game("arcade", "nes", "Other").unwrap();
     assert_eq!(system.path, "systems/nes.png", "an unreadable image is passed over");
     assert_eq!(system.window.left, 300, "from its .info");
     let escape = h.signed(1, "/media/decorations/arcade/..%2F..%2Fsovemu.db");
@@ -3313,26 +3333,26 @@ async fn viewers_and_strangers_are_refused_every_admin_resolver() {
     }
     // Every admin resolver is in the list: a new one must be added to it.
     let in_source: usize = [
-        include_str!("graphql/mod.rs"),
-        include_str!("graphql/accounts.rs"),
-        include_str!("graphql/appearance.rs"),
-        include_str!("graphql/library.rs"),
-        include_str!("graphql/sessions.rs"),
-        include_str!("graphql/library_admin.rs"),
-        include_str!("graphql/server.rs"),
-        include_str!("graphql/jobs.rs"),
-        include_str!("graphql/resources.rs"),
-        include_str!("graphql/settings.rs"),
-        include_str!("graphql/controllers.rs"),
-        include_str!("graphql/streaming.rs"),
-        include_str!("graphql/client_events.rs"),
-        include_str!("graphql/activity.rs"),
-        include_str!("graphql/statistics.rs"),
-        include_str!("graphql/logs.rs"),
-        include_str!("graphql/attention.rs"),
-        include_str!("graphql/information.rs"),
-        include_str!("graphql/backups.rs"),
-        include_str!("graphql/collections_admin.rs"),
+        include_str!("../../SovEmu.Api/src/lib.rs"),
+        include_str!("../../SovEmu.Api/src/accounts.rs"),
+        include_str!("../../SovEmu.Api/src/appearance.rs"),
+        include_str!("../../SovEmu.Api/src/library.rs"),
+        include_str!("../../SovEmu.Api/src/sessions.rs"),
+        include_str!("../../SovEmu.Api/src/library_admin.rs"),
+        include_str!("../../SovEmu.Api/src/server.rs"),
+        include_str!("../../SovEmu.Api/src/jobs.rs"),
+        include_str!("../../SovEmu.Api/src/resources.rs"),
+        include_str!("../../SovEmu.Api/src/settings.rs"),
+        include_str!("../../SovEmu.Api/src/controllers.rs"),
+        include_str!("../../SovEmu.Api/src/streaming.rs"),
+        include_str!("../../SovEmu.Api/src/client_events.rs"),
+        include_str!("../../SovEmu.Api/src/activity.rs"),
+        include_str!("../../SovEmu.Api/src/statistics.rs"),
+        include_str!("../../SovEmu.Api/src/logs.rs"),
+        include_str!("../../SovEmu.Api/src/attention.rs"),
+        include_str!("../../SovEmu.Api/src/information.rs"),
+        include_str!("../../SovEmu.Api/src/backups.rs"),
+        include_str!("../../SovEmu.Api/src/collections_admin.rs"),
     ]
     .iter()
     .map(|source| source.matches("admin(ctx).await?").count())
@@ -3437,7 +3457,7 @@ async fn admins_see_the_games_that_failed_with_their_last_lines() {
     );
     // As the workers' observer records it (sovemu-sessions reports how each worker ended).
     use sovemu_sessions::Observer;
-    let events = h.state.failures.clone();
+    let events = h.state.play.failures.clone();
     let lines = vec!["[pcsx2] missing BIOS".to_owned(), "failed to boot".to_owned()];
     let ended = |reason| sovemu_sessions::Ended {
         user_id: 1,
@@ -3583,7 +3603,7 @@ async fn a_hidden_systems_games_cannot_be_reached_by_id() {
         "false".to_owned(),
     )])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
 
     assert_eq!(
         h.err("query($g: Int!) { game(id: $g) { id } }", json!({"g": gba})).await.0,
@@ -4100,7 +4120,7 @@ async fn every_page_path_gets_the_web_client_and_its_assets_are_files() {
     std::fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
     let mut config = (*h.state.config).clone();
     config.web_dir = Some(web);
-    h.state.config = std::sync::Arc::new(config);
+    reconfigure(&mut h.state, config);
 
     let get = |path: &str| Request::builder().uri(path).body(Body::empty()).unwrap();
     for path in
@@ -4254,8 +4274,9 @@ async fn admins_keep_shared_collections_that_everyone_sees_but_only_admins_chang
         ("SovEmu__Collections__1__Name".to_owned(), "Racing".to_owned()),
     ])
     .unwrap();
-    h.state.config = std::sync::Arc::new(config.clone());
-    let declared = crate::collections::declare(&h.state.db, &config.collections).await.unwrap();
+    reconfigure(&mut h.state, config.clone());
+    let declared =
+        sovemu_catalog::collections::declare(&h.state.db, &config.collections).await.unwrap();
     assert_eq!(declared.missing, ["nes/Not Here.nes"]);
     let list = "{ sharedCollections { id name declared games { path } } }";
     let data = h.ok(list, json!({})).await["sharedCollections"].clone();
@@ -4271,7 +4292,7 @@ async fn admins_keep_shared_collections_that_everyone_sees_but_only_admins_chang
     assert_eq!(h.err(rename, json!({"c": id})).await.0, "CONFLICT");
     assert_eq!(h.err(set, json!({"c": id, "g": game})).await.0, "CONFLICT");
 
-    crate::collections::declare(&h.state.db, &config.collections[..1]).await.unwrap();
+    sovemu_catalog::collections::declare(&h.state.db, &config.collections[..1]).await.unwrap();
     let names = h.ok(list, json!({})).await["sharedCollections"].clone();
     assert_eq!(names.as_array().unwrap().len(), 1, "Racing is no longer declared: {names}");
 }

@@ -9,27 +9,27 @@
 const FEATURES: &[&str] = &["sse4_1", "sse4_2", "avx", "avx2", "avx512f"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct HostInfo {
+pub struct HostInfo {
     /// `AMD Ryzen 7 5800U with Radeon Graphics`.
-    pub(crate) cpu_model: Option<String>,
+    pub cpu_model: Option<String>,
     /// `x86_64`, `aarch64`.
-    pub(crate) arch: &'static str,
+    pub arch: &'static str,
     /// Logical CPUs on the host.
-    pub(crate) host_cpus: Option<usize>,
+    pub host_cpus: Option<usize>,
     /// Logical CPUs this process may run on (its affinity mask; a quota is the cgroup's).
-    pub(crate) usable_cpus: usize,
+    pub usable_cpus: usize,
     /// The CPU's highest clock, MHz.
-    pub(crate) max_mhz: Option<u32>,
+    pub max_mhz: Option<u32>,
     /// Which of [`FEATURES`] the CPU has (x86 only).
-    pub(crate) features: Vec<&'static str>,
+    pub features: Vec<&'static str>,
     /// The host's memory, bytes.
-    pub(crate) memory_bytes: Option<u64>,
+    pub memory_bytes: Option<u64>,
     /// The kernel's release (`6.12.48+deb13-amd64`; `24.1.0` for Darwin).
-    pub(crate) kernel: Option<String>,
+    pub kernel: Option<String>,
 }
 
 /// The facts from the real files (or `sysctl`).
-pub(crate) fn read_system() -> HostInfo {
+pub fn read_system() -> HostInfo {
     let usable = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     if cfg!(target_os = "macos") {
         return from_sysctl(
@@ -44,7 +44,7 @@ pub(crate) fn read_system() -> HostInfo {
 }
 
 /// Linux: `/proc/cpuinfo`, `/proc/meminfo`, the kernel's release, cpufreq.
-pub(crate) fn from_files(read: &dyn Fn(&str) -> Option<String>, usable: usize) -> HostInfo {
+pub fn from_files(read: &dyn Fn(&str) -> Option<String>, usable: usize) -> HostInfo {
     let cpuinfo = read("/proc/cpuinfo").unwrap_or_default();
     let field = |name: &str| {
         cpuinfo.lines().find_map(|l| {
@@ -76,7 +76,7 @@ pub(crate) fn from_files(read: &dyn Fn(&str) -> Option<String>, usable: usize) -
 }
 
 /// macOS: `sysctl` names, for development.
-pub(crate) fn from_sysctl(sysctl: &dyn Fn(&str) -> Option<String>, usable: usize) -> HostInfo {
+pub fn from_sysctl(sysctl: &dyn Fn(&str) -> Option<String>, usable: usize) -> HostInfo {
     let number = |name: &str| sysctl(name).and_then(|v| v.parse::<u64>().ok());
     let features = sysctl("machdep.cpu.features")
         .map(|f| {

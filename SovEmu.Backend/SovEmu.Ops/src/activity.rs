@@ -13,7 +13,7 @@ use sqlx::SqlitePool;
 
 /// What happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     SignedIn,
     SignInFailed,
     /// Refused without checking: too many failures already.
@@ -35,7 +35,7 @@ pub(crate) enum Kind {
 
 /// The page's filter: what kind of thing happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Category {
+pub enum Category {
     SignIn,
     Play,
     Admin,
@@ -43,7 +43,7 @@ pub(crate) enum Category {
 
 impl Category {
     /// As it is stored.
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SignIn => "sign_in",
             Self::Play => "play",
@@ -72,7 +72,7 @@ impl Kind {
     ];
 
     /// As it is stored.
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SignedIn => "signed_in",
             Self::SignInFailed => "sign_in_failed",
@@ -93,11 +93,11 @@ impl Kind {
     }
 
     /// From what [`Kind::as_str`] wrote; none for a kind this build does not know.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.as_str() == text)
     }
 
-    pub(crate) fn category(self) -> Category {
+    pub fn category(self) -> Category {
         match self {
             Self::SignedIn | Self::SignInFailed | Self::SignInLockedOut => Category::SignIn,
             Self::GameStarted | Self::GameEnded => Category::Play,
@@ -113,42 +113,42 @@ impl Kind {
 
 /// One thing that happened, as recorded.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Entry {
-    pub(crate) kind: Option<Kind>,
+pub struct Entry {
+    pub kind: Option<Kind>,
     /// The account that did it; none for a refused sign-in, or the server itself.
-    pub(crate) user_id: Option<i64>,
+    pub user_id: Option<i64>,
     /// The name as it was given: kept for an account since deleted, and for a refused sign-in
     /// the name that was tried.
-    pub(crate) username: Option<String>,
+    pub username: Option<String>,
     /// What it was about: a game, an account, a job, a system's settings.
-    pub(crate) subject: Option<String>,
+    pub subject: Option<String>,
     /// More: a new role, how a game ended.
-    pub(crate) detail: Option<String>,
-    pub(crate) address: Option<IpAddr>,
+    pub detail: Option<String>,
+    pub address: Option<IpAddr>,
 }
 
 impl Entry {
-    pub(crate) fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind) -> Self {
         Self { kind: Some(kind), ..Self::default() }
     }
 
-    pub(crate) fn by(mut self, user: &crate::auth::User) -> Self {
+    pub fn by(mut self, user: &sovemu_identity::User) -> Self {
         self.user_id = Some(user.id);
         self.username = Some(user.username.clone());
         self
     }
 
-    pub(crate) fn about(mut self, subject: impl Into<String>) -> Self {
+    pub fn about(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
         self
     }
 
-    pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
     }
 
-    pub(crate) fn from(mut self, address: Option<IpAddr>) -> Self {
+    pub fn from(mut self, address: Option<IpAddr>) -> Self {
         self.address = address;
         self
     }
@@ -159,13 +159,13 @@ impl Entry {
 /// each, started at once, could land either way round, and within a second the log orders by
 /// insertion).
 #[derive(Debug, Clone)]
-pub(crate) struct Activity {
+pub struct Activity {
     queue: tokio::sync::mpsc::UnboundedSender<(Entry, i64)>,
 }
 
 impl Activity {
     /// Starts the writer; call inside the runtime.
-    pub(crate) fn new(db: SqlitePool) -> Self {
+    pub fn new(db: SqlitePool) -> Self {
         let (queue, mut entries) = tokio::sync::mpsc::unbounded_channel::<(Entry, i64)>();
         tokio::spawn(async move {
             while let Some((entry, at)) = entries.recv().await {
@@ -178,9 +178,9 @@ impl Activity {
     }
 
     /// Records `entry` now, without waiting for the write.
-    pub(crate) fn record(&self, entry: Entry) {
+    pub fn record(&self, entry: Entry) {
         // The writer goes only with the runtime, as the server stops: nothing to keep then.
-        let _ = self.queue.send((entry, crate::client_events::now_unix()));
+        let _ = self.queue.send((entry, sovemu_db::now_unix()));
     }
 }
 
@@ -218,7 +218,7 @@ impl sovemu_identity::Observer for Activity {
 
 impl sovemu_sessions::Observer for Activity {
     fn session_ended(&self, ended: &sovemu_sessions::Ended<'_>) {
-        // A start that never loaded is a failure (`failures.rs`), not a game played.
+        // A start that never loaded is a failure (`sovemu_play::failures`), not a game played.
         if !ended.loaded {
             return;
         }
@@ -233,7 +233,7 @@ impl sovemu_sessions::Observer for Activity {
 }
 
 /// Deletes entries older than `days` (0: kept). How many.
-pub(crate) async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<u64> {
+pub async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<u64> {
     if days == 0 {
         return Ok(0);
     }
@@ -244,36 +244,36 @@ pub(crate) async fn prune(db: &SqlitePool, days: u32, now: i64) -> sqlx::Result<
 
 /// One stored entry.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Stored {
-    pub(crate) id: i64,
-    pub(crate) at: i64,
-    pub(crate) user_id: Option<i64>,
-    pub(crate) username: Option<String>,
-    pub(crate) kind: String,
-    pub(crate) subject: Option<String>,
-    pub(crate) detail: Option<String>,
-    pub(crate) address: Option<String>,
+pub struct Stored {
+    pub id: i64,
+    pub at: i64,
+    pub user_id: Option<i64>,
+    pub username: Option<String>,
+    pub kind: String,
+    pub subject: Option<String>,
+    pub detail: Option<String>,
+    pub address: Option<String>,
 }
 
 /// Which entries a page asks for.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Filter {
-    pub(crate) user_id: Option<i64>,
-    pub(crate) category: Option<Category>,
+pub struct Filter {
+    pub user_id: Option<i64>,
+    pub category: Option<Category>,
     /// Only entries before this one (its time and id): the next page after it.
-    pub(crate) before: Option<(i64, i64)>,
+    pub before: Option<(i64, i64)>,
 }
 
 /// The newest entries the filter matches, newest first, at most `limit`. Paged by (time, id), so
 /// a page never repeats or skips an entry written meanwhile.
-pub(crate) const PAGE: &str = "SELECT id, at, user_id, username, kind, subject, detail, address
+pub const PAGE: &str = "SELECT id, at, user_id, username, kind, subject, detail, address
      FROM activity
      WHERE (?1 IS NULL OR user_id = ?1)
        AND (?2 IS NULL OR category = ?2)
        AND (?3 IS NULL OR at < ?3 OR (at = ?3 AND id < ?4))
      ORDER BY at DESC, id DESC LIMIT ?5";
 
-pub(crate) async fn page(db: &SqlitePool, filter: Filter, limit: u32) -> sqlx::Result<Vec<Stored>> {
+pub async fn page(db: &SqlitePool, filter: Filter, limit: u32) -> sqlx::Result<Vec<Stored>> {
     let (before_at, before_id) = filter.before.unzip();
     sqlx::query_as(PAGE)
         .bind(filter.user_id)
@@ -293,7 +293,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sovemu-activity-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        crate::db::open(&dir.join("activity.db")).await.unwrap()
+        sovemu_db::open(&dir.join("activity.db")).await.unwrap()
     }
 
     #[test]
@@ -310,10 +310,10 @@ mod tests {
     #[tokio::test]
     async fn pages_filter_by_user_and_category_and_follow_on() {
         let db = db().await;
-        let user = |id| crate::auth::User {
+        let user = |id| sovemu_identity::User {
             id,
             username: format!("user{id}"),
-            role: crate::auth::Role::Viewer,
+            role: sovemu_identity::Role::Viewer,
         };
         let entries = [
             (1, Entry::new(Kind::SignedIn).by(&user(1))),

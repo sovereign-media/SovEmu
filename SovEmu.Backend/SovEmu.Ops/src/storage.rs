@@ -10,52 +10,52 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::Error;
+use crate::Ops;
 
 /// How long a measurement is shown before the page measures again by itself.
 const FRESH_FOR: Duration = Duration::from_secs(300);
 
 /// A part of the data folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Area {
+pub struct Area {
     /// `database`, `saves`, `cache`, … (the page names them).
-    pub(crate) id: &'static str,
-    pub(crate) path: PathBuf,
-    pub(crate) bytes: u64,
-    pub(crate) files: u64,
+    pub id: &'static str,
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub files: u64,
 }
 
 /// One user's saves (a folder named by user id; a deleted user's are left behind).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UserSaves {
-    pub(crate) user_id: i64,
+pub struct UserSaves {
+    pub user_id: i64,
     /// None for a user that no longer exists.
-    pub(crate) username: Option<String>,
-    pub(crate) bytes: u64,
-    pub(crate) files: u64,
+    pub username: Option<String>,
+    pub bytes: u64,
+    pub files: u64,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct StorageReport {
+pub struct StorageReport {
     /// When it was measured (Unix seconds).
-    pub(crate) measured_at: f64,
-    pub(crate) data_dir: PathBuf,
+    pub measured_at: f64,
+    pub data_dir: PathBuf,
     /// The areas, largest first; `other` is everything in the data folder no area claims.
-    pub(crate) areas: Vec<Area>,
-    pub(crate) saves: Vec<UserSaves>,
+    pub areas: Vec<Area>,
+    pub saves: Vec<UserSaves>,
     /// The filesystem the data folder is on.
-    pub(crate) total_bytes: Option<u64>,
-    pub(crate) free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
 }
 
 /// The last measurement, kept between requests.
 #[derive(Debug, Default)]
-pub(crate) struct StorageCache(Mutex<Option<(Instant, StorageReport)>>);
+pub struct StorageCache(Mutex<Option<(Instant, StorageReport)>>);
 
 /// The areas to measure, those inside the data folder only (`roms/` and `bios/` may be
 /// elsewhere, on a share).
-fn areas(state: &AppState) -> Vec<(&'static str, PathBuf)> {
+fn areas(state: &Ops) -> Vec<(&'static str, PathBuf)> {
     let config = &state.config;
     let paths = config.paths();
     let mut areas = vec![
@@ -138,7 +138,7 @@ fn measure(
 
 /// One user's saves on disk, every system's: bytes and files. Walks only that folder, so a page
 /// about one user need not measure the whole data folder.
-pub(crate) async fn user_saves(state: &AppState, user_id: i64) -> ApiResult<(u64, u64)> {
+pub async fn user_saves(state: &Ops, user_id: i64) -> crate::Result<(u64, u64)> {
     let dir = state.config.paths().user_saves(user_id);
     tokio::task::spawn_blocking(move || {
         let mut tally = (0, 0);
@@ -157,7 +157,7 @@ pub(crate) async fn user_saves(state: &AppState, user_id: i64) -> ApiResult<(u64
         tally
     })
     .await
-    .map_err(|e| ApiError::internal(format!("measuring saves: {e}")))
+    .map_err(|e| Error::internal(format!("measuring saves: {e}")))
 }
 
 /// The data folder's filesystem: total and free (to unprivileged users) bytes.
@@ -173,7 +173,7 @@ fn filesystem(path: &Path) -> (Option<u64>, Option<u64>) {
 
 /// The data folder's use: measured now when `refresh` is asked or the last one is stale,
 /// else the last measurement.
-pub(crate) async fn report(state: &AppState, refresh: bool) -> ApiResult<StorageReport> {
+pub async fn report(state: &Ops, refresh: bool) -> crate::Result<StorageReport> {
     if !refresh
         && let Some((at, report)) = &*state.storage.0.lock().unwrap_or_else(|e| e.into_inner())
         && at.elapsed() < FRESH_FOR
@@ -188,9 +188,9 @@ pub(crate) async fn report(state: &AppState, refresh: bool) -> ApiResult<Storage
         let (root, areas) = (root.clone(), areas.clone());
         tokio::task::spawn_blocking(move || measure(&root, &areas, &saves_dir))
             .await
-            .map_err(|e| ApiError::internal(format!("measuring the data folder: {e}")))?
+            .map_err(|e| Error::internal(format!("measuring the data folder: {e}")))?
     };
-    let names = crate::api::usernames(state).await?;
+    let names = sovemu_play::usernames(&state.play).await?;
     let mut out: Vec<Area> = areas
         .iter()
         .map(|(id, path)| {
@@ -230,19 +230,10 @@ pub(crate) async fn report(state: &AppState, refresh: bool) -> ApiResult<Storage
 
 /// Deletes the game cache's copies, but those being played or copied; the bytes freed. The
 /// next measurement is taken afresh.
-pub(crate) async fn clear_cache(state: &AppState) -> ApiResult<u64> {
+pub async fn clear_cache(state: &Ops) -> crate::Result<u64> {
     let playing: Vec<i64> = state.workers.all().iter().map(|s| s.info().game_id).collect();
-    // The games being played, in one query: their copies stay.
-    let mut keep: Vec<String> = Vec::new();
-    if !playing.is_empty() {
-        let sql =
-            format!("SELECT path FROM games WHERE id IN ({})", vec!["?"; playing.len()].join(", "));
-        let mut query = sqlx::query_scalar(&sql);
-        for id in &playing {
-            query = query.bind(id);
-        }
-        keep = query.fetch_all(&state.db).await?;
-    }
+    // The games being played: their copies stay.
+    let keep = sovemu_catalog::games::paths(&state.catalog, &playing).await?;
     let cache = state.cache.clone();
     let widths = state.config.paths().artwork_widths();
     let freed = tokio::task::spawn_blocking(move || {
@@ -253,7 +244,7 @@ pub(crate) async fn clear_cache(state: &AppState) -> ApiResult<u64> {
         cache.clear(&keep) + copies
     })
     .await
-    .map_err(|e| ApiError::internal(format!("clearing the cache: {e}")))?;
+    .map_err(|e| Error::internal(format!("clearing the cache: {e}")))?;
     *state.storage.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     tracing::info!(bytes = freed, "cache cleared");
     Ok(freed)

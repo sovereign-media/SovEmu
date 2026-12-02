@@ -18,15 +18,14 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use crate::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::Error;
+use crate::Settings;
 use sovemu_library::systems::System;
 
-pub(crate) use sovemu_ipc::{CoreCategory, CoreOption};
+pub use sovemu_ipc::{CoreCategory, CoreOption};
 
 /// What the probe says about a core.
 #[derive(Debug, Clone, Deserialize)]
@@ -80,15 +79,12 @@ impl CoreInfoCache {
     }
 
     /// What `core` declares, probing it in a worker the first time.
-    pub async fn get(&self, worker: &Path, core: &Path) -> ApiResult<Arc<CoreInfo>> {
+    pub async fn get(&self, worker: &Path, core: &Path) -> crate::Result<Arc<CoreInfo>> {
         let known = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(core).cloned();
         if let Some(info) = known {
             return match &info.error {
                 // The image's probe could not load it.
-                Some(e) => Err(ApiError::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    format!("the core did not load: {e}"),
-                )),
+                Some(e) => Err(Error::unavailable(format!("the core did not load: {e}"))),
                 None => Ok(info),
             };
         }
@@ -102,7 +98,7 @@ impl CoreInfoCache {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        let unavailable = |e: String| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e);
+        let unavailable = |e: String| Error::unavailable(e);
         let output = tokio::time::timeout(Duration::from_secs(60), command.output())
             .await
             .map_err(|_| unavailable("reading the core's settings timed out".into()))?
@@ -125,7 +121,7 @@ fn core_name(core: &Path) -> String {
 
 /// Keeps the options a core declared in a game session, for cores the probe cannot see them
 /// in. Failing to keep them only costs the Settings page, so it is logged, not returned.
-pub(crate) async fn remember(
+pub async fn remember(
     db: &SqlitePool,
     core: &Path,
     (options, categories): &sovemu_sessions::workers::Declared,
@@ -177,7 +173,7 @@ fn offered(
 /// Where an option's value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Source {
+pub enum Source {
     Core,
     Sovemu,
     Admin,
@@ -185,10 +181,7 @@ pub(crate) enum Source {
 }
 
 /// The admin's choices for a system.
-pub(crate) async fn admin_values(
-    db: &SqlitePool,
-    system: &str,
-) -> sqlx::Result<BTreeMap<String, String>> {
+pub async fn admin_values(db: &SqlitePool, system: &str) -> sqlx::Result<BTreeMap<String, String>> {
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT key, value FROM system_settings WHERE system = ?")
             .bind(system)
@@ -200,7 +193,7 @@ pub(crate) async fn admin_values(
 /// The options a game of `system` starts with, beyond the core's own defaults, and where each
 /// comes from. SovEmu's own include its GPU enhancements (`System::gpu_options`) when
 /// `hardware`: games render on a hardware GPU here.
-pub(crate) fn layered(
+pub fn layered(
     system: &System,
     hardware: bool,
     admin: &BTreeMap<String, String>,
@@ -223,10 +216,7 @@ pub(crate) fn layered(
 }
 
 /// The options to start a game of `system` with.
-pub(crate) async fn for_launch(
-    state: &AppState,
-    system: &System,
-) -> ApiResult<Vec<(String, String)>> {
+pub async fn for_launch(state: &Settings, system: &System) -> crate::Result<Vec<(String, String)>> {
     let admin = admin_values(&state.db, system.id).await?;
     Ok(layered(system, state.gpu.renders_on_hardware(), &admin, &environment(state, system))
         .into_iter()
@@ -234,55 +224,55 @@ pub(crate) async fn for_launch(
         .collect())
 }
 
-fn environment(state: &AppState, system: &System) -> BTreeMap<String, String> {
+fn environment(state: &Settings, system: &System) -> BTreeMap<String, String> {
     state.config.systems.get(system.id).map(|s| s.options.clone()).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct Setting {
-    pub(crate) key: String,
-    pub(crate) description: String,
+pub struct Setting {
+    pub key: String,
+    pub description: String,
     /// What it does, in the core's words (empty where the core does not say).
-    pub(crate) info: String,
+    pub info: String,
     /// The key of the core's category for it; the web client groups the rest itself.
-    pub(crate) category: Option<String>,
-    pub(crate) choices: Vec<String>,
+    pub category: Option<String>,
+    pub choices: Vec<String>,
     /// A display label per choice.
-    pub(crate) labels: Vec<String>,
+    pub labels: Vec<String>,
     /// The core's own default.
-    pub(crate) default: String,
-    pub(crate) value: String,
-    pub(crate) source: Source,
+    pub default: String,
+    pub value: String,
+    pub source: Source,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct SystemSettings {
-    pub(crate) system: String,
-    pub(crate) core: String,
-    pub(crate) settings: Vec<Setting>,
+pub struct SystemSettings {
+    pub system: String,
+    pub core: String,
+    pub settings: Vec<Setting>,
     /// The core's own option categories, in its order.
-    pub(crate) categories: Vec<CoreCategory>,
+    pub categories: Vec<CoreCategory>,
     /// The core lists its settings only with a game loaded, and none has run yet.
-    pub(crate) needs_game: bool,
+    pub needs_game: bool,
     /// The admin's choices as environment lines, to make them part of the configuration.
-    pub(crate) environment: Vec<String>,
-    pub(crate) run_ahead: RunAhead,
+    pub environment: Vec<String>,
+    pub run_ahead: RunAhead,
 }
 
 /// How many frames a system's pictures run ahead of its games, hiding their own input lag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct RunAhead {
+pub struct RunAhead {
     /// 0: off.
-    pub(crate) frames: u32,
+    pub frames: u32,
     /// `Sovemu` when nothing sets it (the default), else the admin or the environment (locked).
-    pub(crate) source: Source,
+    pub source: Source,
     /// Whether the system can run ahead at all (the 2D systems).
-    pub(crate) supported: bool,
+    pub supported: bool,
 }
 
 /// The run-ahead a game of `system` starts with: the environment's, else the admin's, else
 /// SovEmu's default (`System::default_run_ahead`: off).
-pub(crate) fn layered_run_ahead(
+pub fn layered_run_ahead(
     system: &System,
     admin: Option<u32>,
     environment: Option<u32>,
@@ -305,37 +295,37 @@ async fn admin_run_ahead(db: &SqlitePool, system: &str) -> sqlx::Result<Option<u
     Ok(frames.map(|f| f.clamp(0, i64::from(sovemu_ipc::MAX_RUN_AHEAD)) as u32))
 }
 
-fn environment_run_ahead(state: &AppState, system: &System) -> Option<u32> {
+fn environment_run_ahead(state: &Settings, system: &System) -> Option<u32> {
     state.config.systems.get(system.id).and_then(|s| s.run_ahead)
 }
 
 /// The frames a game of `system` runs ahead (0: off).
-pub(crate) async fn run_ahead_for_launch(state: &AppState, system: &System) -> ApiResult<u32> {
+pub async fn run_ahead_for_launch(state: &Settings, system: &System) -> crate::Result<u32> {
     let admin = admin_run_ahead(&state.db, system.id).await?;
     Ok(layered_run_ahead(system, admin, environment_run_ahead(state, system)).frames)
 }
 
 /// Sets how many frames `id`'s games run ahead, or with `None` goes back to off.
-pub(crate) async fn set_run_ahead(
-    state: &AppState,
+pub async fn set_run_ahead(
+    state: &Settings,
     id: &str,
     frames: Option<u32>,
-) -> ApiResult<SystemSettings> {
+) -> crate::Result<SystemSettings> {
     let system = system(id)?;
     if environment_run_ahead(state, system).is_some() {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            format!("run-ahead is set by SovEmu__Systems__{}__RunAhead", system.id),
-        ));
+        return Err(Error::conflict(format!(
+            "run-ahead is set by SovEmu__Systems__{}__RunAhead",
+            system.id
+        )));
     }
     match frames {
         Some(frames) => {
             let max = sovemu_ipc::MAX_RUN_AHEAD;
             if frames > max {
-                return Err(ApiError::bad_request(format!("run-ahead: at most {max} frames")));
+                return Err(Error::bad_request(format!("run-ahead: at most {max} frames")));
             }
             if frames > 0 && !system.run_ahead() {
-                return Err(ApiError::bad_request(format!(
+                return Err(Error::bad_request(format!(
                     "{} is too costly to run ahead",
                     system.name
                 )));
@@ -360,13 +350,9 @@ pub(crate) async fn set_run_ahead(
     describe(state, system).await
 }
 
-async fn describe(state: &AppState, system: &'static System) -> ApiResult<SystemSettings> {
-    let core = crate::api::find_core(state, system).ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("no core installed for {}", system.name),
-        )
-    })?;
+async fn describe(state: &Settings, system: &'static System) -> crate::Result<SystemSettings> {
+    let core = crate::find_core(&state.config, system)
+        .ok_or_else(|| Error::unavailable(format!("no core installed for {}", system.name)))?;
     let worker = state.workers.worker_bin();
     let info = state.core_info.get(&worker, &core).await?;
     let (options, categories, needs_game) = offered(&info, remembered(&state.db, &core).await?);
@@ -434,44 +420,40 @@ async fn describe(state: &AppState, system: &'static System) -> ApiResult<System
     })
 }
 
-fn system(id: &str) -> ApiResult<&'static System> {
-    sovemu_library::systems::by_id(id).ok_or_else(|| ApiError::not_found("system"))
+fn system(id: &str) -> crate::Result<&'static System> {
+    sovemu_library::systems::by_id(id).ok_or_else(|| Error::not_found("system"))
 }
 
-pub(crate) async fn get_settings(state: &AppState, id: &str) -> ApiResult<SystemSettings> {
+pub async fn get_settings(state: &Settings, id: &str) -> crate::Result<SystemSettings> {
     describe(state, system(id)?).await
 }
 
 /// Sets options (`key` → `Some(value)`), or with `None` goes back to the default.
-pub(crate) async fn put_settings(
-    state: &AppState,
+pub async fn put_settings(
+    state: &Settings,
     id: &str,
     changes: BTreeMap<String, Option<String>>,
-) -> ApiResult<SystemSettings> {
+) -> crate::Result<SystemSettings> {
     let system = system(id)?;
-    let core = crate::api::find_core(state, system).ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("no core installed for {}", system.name),
-        )
-    })?;
+    let core = crate::find_core(&state.config, system)
+        .ok_or_else(|| Error::unavailable(format!("no core installed for {}", system.name)))?;
     let info = state.core_info.get(&state.workers.worker_bin(), &core).await?;
     let (options, _, _) = offered(&info, remembered(&state.db, &core).await?);
     let locked = environment(state, system);
     for (key, value) in &changes {
         if locked.contains_key(key) {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                format!("{key} is set by SovEmu__Systems__{}__Options__{key}", system.id),
-            ));
+            return Err(Error::conflict(format!(
+                "{key} is set by SovEmu__Systems__{}__Options__{key}",
+                system.id
+            )));
         }
         let option = options.iter().find(|o| &o.key == key);
         match (option, value) {
             (None, Some(_)) => {
-                return Err(ApiError::bad_request(format!("{} has no option {key}", system.name)));
+                return Err(Error::bad_request(format!("{} has no option {key}", system.name)));
             }
             (Some(o), Some(v)) if !o.choices.is_empty() && !o.choices.contains(v) => {
-                return Err(ApiError::bad_request(format!(
+                return Err(Error::bad_request(format!(
                     "{key}: {v:?} is not one of {}",
                     o.choices.join(", ")
                 )));
@@ -479,7 +461,7 @@ pub(crate) async fn put_settings(
             _ => {}
         }
     }
-    let mut tx = crate::db::write_tx(&state.db).await?;
+    let mut tx = sovemu_db::write_tx(&state.db).await?;
     for (key, value) in &changes {
         match value {
             Some(v) => {
@@ -532,7 +514,7 @@ mod tests {
         let good = cache.get(worker, &dir.join("good_libretro.so")).await.unwrap();
         assert_eq!((good.name.as_deref(), good.version.as_deref()), (Some("Good"), Some("1.0")));
         let bad = cache.get(worker, &dir.join("bad_libretro.so")).await.unwrap_err();
-        assert!(bad.message.contains("missing libGL"), "{}", bad.message);
+        assert!(bad.message().contains("missing libGL"), "{}", bad.message());
         assert!(
             CoreInfoCache::from_manifest(Path::new("/nonexistent")).0.lock().unwrap().is_empty()
         );

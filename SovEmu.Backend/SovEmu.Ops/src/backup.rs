@@ -25,11 +25,12 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use crate::Result;
+use crate::error::{Context, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use crate::paths::DataPaths;
+use sovemu_config::paths::DataPaths;
 
 /// The format `backup.json` describes; a restore refuses a newer one.
 const FORMAT: u32 = 1;
@@ -51,22 +52,22 @@ struct Manifest {
 
 /// A backup in the folder.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BackupFile {
-    pub(crate) name: String,
-    pub(crate) bytes: u64,
+pub struct BackupFile {
+    pub name: String,
+    pub bytes: u64,
     /// When it was made (Unix seconds), from its file.
-    pub(crate) created: f64,
+    pub created: f64,
 }
 
 /// What [`create`] did.
 #[derive(Debug)]
-pub(crate) struct Made {
-    pub(crate) file: BackupFile,
+pub struct Made {
+    pub file: BackupFile,
     /// Older backups deleted to keep `SovEmu__Backups__Keep`.
-    pub(crate) pruned: usize,
+    pub pruned: usize,
 }
 
-impl crate::jobs::Summary for Made {
+impl sovemu_jobs::Summary for Made {
     fn summary(&self) -> Option<String> {
         let mut s = format!("{} ({})", self.file.name, size_text(self.file.bytes));
         if self.pruned > 0 {
@@ -86,12 +87,7 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// Makes a backup in `dir`, then deletes all but the newest `keep` (0: keeps every one).
-pub(crate) async fn create(
-    db: &SqlitePool,
-    paths: &DataPaths,
-    dir: &Path,
-    keep: u32,
-) -> Result<Made> {
+pub async fn create(db: &SqlitePool, paths: &DataPaths, dir: &Path, keep: u32) -> Result<Made> {
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let now = SystemTime::now();
     let name = format!("{PREFIX}{}.zip", stamp(now));
@@ -189,7 +185,7 @@ fn files_under(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// The backups in `dir`, newest first (none if it does not exist).
-pub(crate) fn list(dir: &Path) -> Result<Vec<BackupFile>> {
+pub fn list(dir: &Path) -> Result<Vec<BackupFile>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -210,12 +206,12 @@ pub(crate) fn list(dir: &Path) -> Result<Vec<BackupFile>> {
 
 /// The path of the backup `name` in `dir`, if there is one: a name the folder lists, never a
 /// path that could leave it.
-pub(crate) fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+pub fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     is_backup_name(name).then(|| dir.join(name)).filter(|p| p.is_file())
 }
 
 /// Deletes the backup `name`; false if there is none.
-pub(crate) fn delete(dir: &Path, name: &str) -> Result<bool> {
+pub fn delete(dir: &Path, name: &str) -> Result<bool> {
     let Some(path) = find(dir, name) else { return Ok(false) };
     fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
     Ok(true)
@@ -256,7 +252,7 @@ fn prune(dir: &Path, keep: u32) -> Result<usize> {
 
 /// What [`restore`] did.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Restored {
+pub enum Restored {
     /// Restored; what was there before is in this folder.
     Done { aside: PathBuf },
     /// This backup was restored already (the setting is still in place): nothing done.
@@ -282,7 +278,7 @@ impl Marker {
 }
 
 /// Restores `backup` into the data folder, before the database opens (see the module's notes).
-pub(crate) fn restore(paths: &DataPaths, backup: &Path) -> Result<Restored> {
+pub fn restore(paths: &DataPaths, backup: &Path) -> Result<Restored> {
     let mut zip = zip::ZipArchive::new(io::BufReader::new(
         File::open(backup).with_context(|| format!("opening {}", backup.display()))?,
     ))
@@ -387,6 +383,20 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// Makes a backup ([`Job::Backup`](sovemu_jobs::Job::Backup)'s work) in the backup folder,
+/// keeping the newest.
+pub async fn back_up(state: crate::Ops) -> crate::Result<Made> {
+    let dir = state.config.backup_dir();
+    let made = create(&state.db, &state.config.paths(), &dir, state.config.backup_keep).await?;
+    tracing::info!(
+        backup = %made.file.name,
+        bytes = made.file.bytes,
+        pruned = made.pruned,
+        "backup made"
+    );
+    Ok(made)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -422,7 +432,7 @@ mod tests {
         let root = dir("round-trip");
         let paths = DataPaths::new(root.join("data"));
         fs::create_dir_all(paths.root()).unwrap();
-        let db = crate::db::open(&paths.database()).await.unwrap();
+        let db = sovemu_db::open(&paths.database()).await.unwrap();
         sqlx::query("INSERT INTO users (username, password_hash) VALUES ('kid', 'x')")
             .execute(&db)
             .await
@@ -454,7 +464,7 @@ mod tests {
         assert_eq!(fs::read(paths.root().join(KEYS)).unwrap(), b"{\"keys\":1}");
         assert_eq!(fs::read(aside.join("saves/1/nes/Game.srm")).unwrap(), b"newer progress");
         assert!(aside.join("sovemu.db").is_file());
-        let db = crate::db::open(&paths.database()).await.unwrap();
+        let db = sovemu_db::open(&paths.database()).await.unwrap();
         let users: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&db).await.unwrap();
         assert_eq!(users, 1, "the backup's account is back");

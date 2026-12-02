@@ -2,7 +2,7 @@
 //! scan could not place. What games lack in information and media is `gameInformation`'s.
 
 use super::*;
-use crate::attention::Kind;
+use sovemu_catalog::attention::Kind;
 
 /// A kind of problem the library has.
 #[derive(Enum, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +77,7 @@ impl AttentionQuery {
     ) -> Result<Vec<AttentionItem>> {
         admin(ctx).await?;
         let limit = limit.clamp(1, MAX_ITEMS) as u32;
-        let items = crate::attention::items(
+        let items = sovemu_catalog::attention::items(
             &state(ctx).db,
             kind.into(),
             system.as_ref().map(|s| s.as_str()),
@@ -101,8 +101,10 @@ impl AttentionQuery {
     /// Admins: how many games (or files) of each kind need attention, per system.
     async fn attention_counts(&self, ctx: &Context<'_>) -> Result<Vec<AttentionCount>> {
         admin(ctx).await?;
-        let counts =
-            crate::attention::counts(&state(ctx).db).await.map_err(ApiError::from).api()?;
+        let counts = sovemu_catalog::attention::counts(&state(ctx).db)
+            .await
+            .map_err(ApiError::from)
+            .api()?;
         Ok(counts
             .into_iter()
             .map(|(kind, system, count)| AttentionCount {

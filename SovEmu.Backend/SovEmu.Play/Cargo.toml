@@ -1,0 +1,45 @@
+[package]
+name = "sovemu-play"
+description = "Playing on SovEmu: starting and driving game sessions, saves, cheats, controller mappings, display filters, codecs, failures, statistics and the relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The types the API shows as they are, as GraphQL types (async-graphql derives).
+graphql = ["dep:async-graphql", "sovemu-controllers/graphql"]
+# For the tests of crates that start a whole server: the relay on any free port, and no
+# router asked to forward ports.
+test-support = []
+
+[dependencies]
+sovemu-assets = { path = "../SovEmu.Assets" }
+sovemu-catalog = { path = "../SovEmu.Catalog" }
+sovemu-config = { path = "../SovEmu.Config" }
+sovemu-controllers = { path = "../SovEmu.Controllers" }
+sovemu-db = { path = "../SovEmu.Db" }
+sovemu-identity = { path = "../SovEmu.Identity" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
+sovemu-library = { path = "../SovEmu.Library" }
+sovemu-port-mapping = { path = "../SovEmu.PortMapping" }
+sovemu-protocol = { path = "../SovEmu.Protocol" }
+sovemu-relay = { path = "../SovEmu.Relay" }
+sovemu-sessions = { path = "../SovEmu.Sessions" }
+sovemu-settings = { path = "../SovEmu.Settings" }
+async-graphql = { version = "7.2.1", optional = true }
+http = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tokio = { version = "1", features = ["fs", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

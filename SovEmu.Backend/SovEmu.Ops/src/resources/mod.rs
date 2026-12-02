@@ -8,8 +8,8 @@
 //! `SovEmu__SystemResources__RetentionDays`. The live figures and the hour's chart read the memory, the
 //! longer charts the table: no request ever reads `/sys`.
 
-pub(crate) mod cgroup;
-pub(crate) mod host;
+pub mod cgroup;
+pub mod host;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sqlx::SqlitePool;
 
-pub(crate) use host::HostInfo;
+pub use host::HostInfo;
 
 /// How far back the in-memory readings reach.
 const RING_SPAN: Duration = Duration::from_secs(3600);
@@ -31,7 +31,7 @@ const TARGET_POINTS: u64 = 200;
 
 /// What a series measures. Stored in `resource_samples`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Resource {
+pub enum Resource {
     Cpu,
     Memory,
 }
@@ -55,20 +55,20 @@ impl Resource {
 
 /// The container's use at one reading.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Usage {
+pub struct Usage {
     /// Over the last interval, as a share of the allowed cores, 0–100. None on the first
     /// reading, which has no interval yet.
-    pub(crate) cpu_percent: Option<f64>,
-    pub(crate) allowed_cores: f64,
-    pub(crate) cpu_limited: bool,
-    pub(crate) memory_used: u64,
-    pub(crate) memory_limit: u64,
-    pub(crate) memory_limited: bool,
+    pub cpu_percent: Option<f64>,
+    pub allowed_cores: f64,
+    pub cpu_limited: bool,
+    pub memory_used: u64,
+    pub memory_limit: u64,
+    pub memory_limited: bool,
 }
 
 impl Usage {
     /// Memory used as a share of the limit, 0–100; none if the limit is unknown.
-    pub(crate) fn memory_percent(&self) -> Option<f64> {
+    pub fn memory_percent(&self) -> Option<f64> {
         (self.memory_limit > 0)
             .then(|| (100.0 * self.memory_used as f64 / self.memory_limit as f64).clamp(0.0, 100.0))
     }
@@ -83,15 +83,15 @@ impl Usage {
 
 /// One reading. `usage` is none when the container's counters cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Reading {
+pub struct Reading {
     /// Unix seconds.
-    pub(crate) at: f64,
-    pub(crate) usage: Option<Usage>,
+    pub at: f64,
+    pub usage: Option<Usage>,
 }
 
 /// A chart's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Range {
+pub enum Range {
     /// From the readings in memory.
     Hour,
     /// The rest from the minute rows.
@@ -116,21 +116,21 @@ type Figure = (Resource, f64, f64);
 
 /// One bucket of a series: its mean and its highest figure, 0–100.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Point {
+pub struct Point {
     /// The bucket's start, Unix seconds.
-    pub(crate) at: f64,
-    pub(crate) average: f64,
-    pub(crate) max: f64,
+    pub at: f64,
+    pub average: f64,
+    pub max: f64,
 }
 
 /// A window of history, about [`TARGET_POINTS`] buckets per resource. A bucket with no
 /// readings (the server was down) is absent, never filled in.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct History {
-    pub(crate) from: f64,
-    pub(crate) to: f64,
-    pub(crate) bucket_seconds: u64,
-    pub(crate) series: Vec<(Resource, Vec<Point>)>,
+pub struct History {
+    pub from: f64,
+    pub to: f64,
+    pub bucket_seconds: u64,
+    pub series: Vec<(Resource, Vec<Point>)>,
 }
 
 #[derive(Debug, Default)]
@@ -143,10 +143,10 @@ struct State {
 
 /// The facts and the readings (see the module's notes).
 #[derive(Debug)]
-pub(crate) struct Monitor {
-    pub(crate) host: HostInfo,
+pub struct Monitor {
+    pub host: HostInfo,
     /// Seconds between readings; 0: not sampled.
-    pub(crate) sample_seconds: u32,
+    pub sample_seconds: u32,
     state: Mutex<State>,
 }
 
@@ -155,7 +155,7 @@ fn now_unix() -> f64 {
 }
 
 impl Monitor {
-    pub(crate) fn new(host: HostInfo, sample_seconds: u32) -> Self {
+    pub fn new(host: HostInfo, sample_seconds: u32) -> Self {
         Self { host, sample_seconds, state: Mutex::default() }
     }
 
@@ -164,13 +164,13 @@ impl Monitor {
     }
 
     /// The newest reading, if there has been one.
-    pub(crate) fn latest(&self) -> Option<Reading> {
+    pub fn latest(&self) -> Option<Reading> {
         self.state().ring.back().copied()
     }
 
     /// Takes one reading (from the real cgroup), and writes the minute's rollup when a minute
     /// has passed.
-    pub(crate) async fn tick(&self, db: &SqlitePool) -> anyhow::Result<()> {
+    pub async fn tick(&self, db: &SqlitePool) -> crate::Result<()> {
         let counters = tokio::task::spawn_blocking(cgroup::read_system).await?;
         if let Some(rollup) = self.record(counters, now_unix(), Instant::now()) {
             write_rollup(db, rollup.0, &rollup.1).await?;
@@ -217,7 +217,7 @@ impl Monitor {
     }
 
     /// A window of history: the hour from memory, longer windows from the minute rows.
-    pub(crate) async fn history(&self, db: &SqlitePool, range: Range) -> sqlx::Result<History> {
+    pub async fn history(&self, db: &SqlitePool, range: Range) -> sqlx::Result<History> {
         let to = now_unix();
         let from = to - range.span().as_secs_f64();
         let values: Vec<(Resource, f64, f64, f64)> = if range == Range::Hour {
@@ -278,7 +278,7 @@ fn rollup(readings: &[Reading]) -> Vec<Figure> {
 }
 
 async fn write_rollup(db: &SqlitePool, at: f64, figures: &[Figure]) -> sqlx::Result<()> {
-    let mut tx = crate::db::write_tx(db).await?;
+    let mut tx = sovemu_db::write_tx(db).await?;
     for (resource, average, max) in figures {
         sqlx::query(
             "INSERT INTO resource_samples (resource, at, average, max) VALUES (?, ?, ?, ?)",
@@ -325,7 +325,7 @@ fn bucket(values: Vec<(Resource, f64, f64, f64)>, from: f64, to: f64, width: u64
 }
 
 /// Deletes minute rows older than `days` (0: kept). How many.
-pub(crate) async fn prune(db: &SqlitePool, days: u32) -> sqlx::Result<u64> {
+pub async fn prune(db: &SqlitePool, days: u32) -> sqlx::Result<u64> {
     if days == 0 {
         return Ok(0);
     }
@@ -425,7 +425,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sovemu-resources-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let db = crate::db::open(&dir.join("r.db")).await.unwrap();
+        let db = sovemu_db::open(&dir.join("r.db")).await.unwrap();
         let now = now_unix();
         write_rollup(
             &db,

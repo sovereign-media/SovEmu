@@ -10,12 +10,12 @@ use sqlx::SqlitePool;
 
 /// Keeps every game played, as its session ends.
 #[derive(Debug, Clone)]
-pub(crate) struct PlayLog {
+pub struct PlayLog {
     db: SqlitePool,
 }
 
 impl PlayLog {
-    pub(crate) fn new(db: SqlitePool) -> Self {
+    pub fn new(db: SqlitePool) -> Self {
         Self { db }
     }
 }
@@ -26,7 +26,7 @@ impl sovemu_sessions::Observer for PlayLog {
         if !ended.loaded {
             return;
         }
-        let now = crate::client_events::now_unix();
+        let now = sovemu_db::now_unix();
         let seconds = ended.ran.as_secs() as i64;
         let row = Played {
             user_id: ended.user_id,
@@ -39,7 +39,7 @@ impl sovemu_sessions::Observer for PlayLog {
             end_reason: ended.reason.as_str(),
         };
         let db = self.db.clone();
-        crate::db::write_in_background("play session", async move { row.insert(&db).await });
+        sovemu_db::write_in_background("play session", async move { row.insert(&db).await });
     }
 }
 
@@ -61,7 +61,7 @@ impl Played {
         sqlx::query(
             "INSERT INTO play_sessions
                (user_id, game_id, title, system, core, started_at, ended_at, seconds, end_reason)
-             VALUES (?, (SELECT id FROM games WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, (SELECT id FROM library_games WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(self.user_id)
         .bind(self.game_id)
@@ -80,108 +80,90 @@ impl Played {
 
 /// The window's whole.
 #[derive(Debug, Clone, Default, PartialEq, sqlx::FromRow)]
-pub(crate) struct Totals {
-    pub(crate) sessions: i64,
-    pub(crate) seconds: i64,
-    pub(crate) players: i64,
-    pub(crate) games: i64,
+pub struct Totals {
+    pub sessions: i64,
+    pub seconds: i64,
+    pub players: i64,
+    pub games: i64,
 }
 
 /// One UTC day's plays.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Day {
+pub struct Day {
     /// The day's start, Unix seconds (UTC midnight).
-    pub(crate) day: i64,
-    pub(crate) sessions: i64,
-    pub(crate) seconds: i64,
+    pub day: i64,
+    pub sessions: i64,
+    pub seconds: i64,
 }
 
 /// A game's plays in the window.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Game {
+pub struct Game {
     /// None for a game since gone from the library.
-    pub(crate) game_id: Option<i64>,
-    pub(crate) title: String,
-    pub(crate) system: String,
-    pub(crate) sessions: i64,
-    pub(crate) seconds: i64,
-    pub(crate) players: i64,
+    pub game_id: Option<i64>,
+    pub title: String,
+    pub system: String,
+    pub sessions: i64,
+    pub seconds: i64,
+    pub players: i64,
 }
 
 /// An account's plays in the window.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Player {
-    pub(crate) user_id: i64,
-    pub(crate) sessions: i64,
-    pub(crate) seconds: i64,
-    pub(crate) games: i64,
+pub struct Player {
+    pub user_id: i64,
+    pub sessions: i64,
+    pub seconds: i64,
+    pub games: i64,
 }
 
 /// A system's plays in the window.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct System {
-    pub(crate) system: String,
-    pub(crate) sessions: i64,
-    pub(crate) seconds: i64,
-    pub(crate) players: i64,
-}
-
-/// A game and how many accounts have it as a favourite.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Favourite {
-    pub(crate) game_id: i64,
-    pub(crate) title: String,
-    pub(crate) system: String,
-    pub(crate) users: i64,
+pub struct System {
+    pub system: String,
+    pub sessions: i64,
+    pub seconds: i64,
+    pub players: i64,
 }
 
 /// The figures of one window, `[from, to)` in Unix seconds.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Statistics {
-    pub(crate) from: i64,
-    pub(crate) to: i64,
-    pub(crate) totals: Totals,
+pub struct Statistics {
+    pub from: i64,
+    pub to: i64,
+    pub totals: Totals,
     /// Days with plays, oldest first.
-    pub(crate) days: Vec<Day>,
+    pub days: Vec<Day>,
     /// The most played first, by time.
-    pub(crate) games: Vec<Game>,
-    pub(crate) players: Vec<Player>,
-    pub(crate) systems: Vec<System>,
+    pub games: Vec<Game>,
+    pub players: Vec<Player>,
+    pub systems: Vec<System>,
     /// Of all time: favourites are not dated.
-    pub(crate) favourites: Vec<Favourite>,
+    pub favourites: Vec<sovemu_catalog::collections::Favourite>,
 }
 
-pub(crate) const TOTALS: &str = "SELECT COUNT(*) AS sessions, COALESCE(SUM(seconds), 0) AS seconds,
+pub const TOTALS: &str = "SELECT COUNT(*) AS sessions, COALESCE(SUM(seconds), 0) AS seconds,
        COUNT(DISTINCT user_id) AS players, COUNT(DISTINCT title || char(31) || system) AS games
      FROM play_sessions WHERE started_at >= ?1 AND started_at < ?2";
-pub(crate) const DAYS: &str = "SELECT started_at / 86400 * 86400 AS day, COUNT(*) AS sessions,
+pub const DAYS: &str = "SELECT started_at / 86400 * 86400 AS day, COUNT(*) AS sessions,
        SUM(seconds) AS seconds
      FROM play_sessions WHERE started_at >= ?1 AND started_at < ?2
      GROUP BY day ORDER BY day";
-pub(crate) const GAMES: &str =
-    "SELECT MAX(game_id) AS game_id, title, system, COUNT(*) AS sessions,
+pub const GAMES: &str = "SELECT MAX(game_id) AS game_id, title, system, COUNT(*) AS sessions,
        SUM(seconds) AS seconds, COUNT(DISTINCT user_id) AS players
      FROM play_sessions WHERE started_at >= ?1 AND started_at < ?2
      GROUP BY title, system ORDER BY seconds DESC, sessions DESC LIMIT ?3";
-pub(crate) const PLAYERS: &str = "SELECT user_id, COUNT(*) AS sessions, SUM(seconds) AS seconds,
+pub const PLAYERS: &str = "SELECT user_id, COUNT(*) AS sessions, SUM(seconds) AS seconds,
        COUNT(DISTINCT title || char(31) || system) AS games
      FROM play_sessions WHERE started_at >= ?1 AND started_at < ?2
      GROUP BY user_id ORDER BY seconds DESC";
-pub(crate) const SYSTEMS: &str = "SELECT system, COUNT(*) AS sessions, SUM(seconds) AS seconds,
+pub const SYSTEMS: &str = "SELECT system, COUNT(*) AS sessions, SUM(seconds) AS seconds,
        COUNT(DISTINCT user_id) AS players
      FROM play_sessions WHERE started_at >= ?1 AND started_at < ?2
      GROUP BY system ORDER BY seconds DESC";
-pub(crate) const FAVOURITES: &str = "SELECT g.id AS game_id, g.title, g.system, COUNT(*) AS users
-     FROM favourites f JOIN games g ON g.id = f.game_id
-     GROUP BY g.id ORDER BY users DESC, g.title LIMIT ?1";
 
 /// The figures for `[from, to)`, with the `top` games and favourites.
-pub(crate) async fn statistics(
-    db: &SqlitePool,
-    from: i64,
-    to: i64,
-    top: u32,
-) -> sqlx::Result<Statistics> {
+pub async fn statistics(db: &SqlitePool, from: i64, to: i64, top: u32) -> sqlx::Result<Statistics> {
     Ok(Statistics {
         from,
         to,
@@ -190,7 +172,7 @@ pub(crate) async fn statistics(
         games: sqlx::query_as(GAMES).bind(from).bind(to).bind(top).fetch_all(db).await?,
         players: sqlx::query_as(PLAYERS).bind(from).bind(to).fetch_all(db).await?,
         systems: sqlx::query_as(SYSTEMS).bind(from).bind(to).fetch_all(db).await?,
-        favourites: sqlx::query_as(FAVOURITES).bind(top).fetch_all(db).await?,
+        favourites: sovemu_catalog::collections::most_favourited(db, top).await?,
     })
 }
 
@@ -202,7 +184,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sovemu-play-stats-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        crate::db::open(&dir.join("stats.db")).await.unwrap()
+        sovemu_db::open(&dir.join("stats.db")).await.unwrap()
     }
 
     fn played(user_id: i64, title: &str, system: &str, day: i64, seconds: i64) -> Played {

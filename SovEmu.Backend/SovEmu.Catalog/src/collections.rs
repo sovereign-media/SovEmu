@@ -9,11 +9,12 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::AppState;
-use crate::api::{GAME_COLUMNS, Game};
-use crate::auth::User;
-use crate::error::{ApiError, ApiResult};
-use crate::structured::CollectionSpec;
+use crate::Catalog;
+use crate::Error;
+use crate::games::{GAME_COLUMNS, Game};
+use sovemu_config::structured::CollectionSpec;
+use sovemu_identity::User;
+use sqlx::SqlitePool;
 
 /// Longest collection name.
 const MAX_NAME: usize = 64;
@@ -22,7 +23,7 @@ const MAX_COLLECTIONS: i64 = 100;
 
 /// A named list of games.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
-pub(crate) struct Collection {
+pub struct Collection {
     pub id: i64,
     pub name: String,
     pub game_count: i64,
@@ -34,7 +35,7 @@ pub(crate) struct Collection {
 
 /// Whose collections: a user's, or the server's (shared with everyone).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Owner {
+pub enum Owner {
     User(i64),
     Server,
 }
@@ -48,8 +49,8 @@ impl Owner {
         }
     }
 
-    fn already(self, name: &str) -> ApiError {
-        ApiError::conflict(match self {
+    fn already(self, name: &str) -> Error {
+        Error::conflict(match self {
             Self::User(_) => format!("you already have a collection called {name}"),
             Self::Server => format!("there is already a shared collection called {name}"),
         })
@@ -57,13 +58,13 @@ impl Owner {
 }
 
 /// A user's favourites: read for every list of games.
-pub(crate) const FAVOURITE_IDS: &str = "SELECT game_id FROM favourites WHERE user_id = ?";
+pub const FAVOURITE_IDS: &str = "SELECT game_id FROM favourites WHERE user_id = ?";
 /// The user's collections that hold a game: read when its panel opens.
-pub(crate) const OF_GAME: &str = "SELECT c.id FROM collections c
+pub const OF_GAME: &str = "SELECT c.id FROM collections c
      JOIN collection_games cg ON cg.collection_id = c.id
      WHERE c.user_id IS ? AND cg.game_id = ? ORDER BY c.name COLLATE NOCASE";
 /// A collection's games, most recently added first (binds: the user's id, the collection's).
-pub(crate) fn collection_games_sql() -> String {
+pub fn collection_games_sql() -> String {
     format!(
         "SELECT {GAME_COLUMNS} FROM collection_games cg
          JOIN games g ON g.id = cg.game_id
@@ -75,7 +76,7 @@ pub(crate) fn collection_games_sql() -> String {
 
 /// Several collections' games in one query, each tagged with its collection, most recently added
 /// first within each (binds: the user's id, then the `ids` collections' ids).
-pub(crate) fn games_of_sql(ids: usize) -> String {
+pub fn games_of_sql(ids: usize) -> String {
     format!(
         "SELECT cg.collection_id, {GAME_COLUMNS} FROM collection_games cg
          JOIN games g ON g.id = cg.game_id
@@ -97,11 +98,11 @@ struct CollectionGame {
 /// The games of collections the user may already see (from [`list`]), by collection, in one
 /// query and annotated in one pass: what a list of collections with their games costs, however
 /// many there are. A collection with no games has no entry.
-pub(crate) async fn games_of(
-    state: &AppState,
+pub async fn games_of(
+    state: &Catalog,
     user: &User,
     collection_ids: &[i64],
-) -> ApiResult<HashMap<i64, Vec<Game>>> {
+) -> crate::Result<HashMap<i64, Vec<Game>>> {
     let mut rows: Vec<CollectionGame> = Vec::new();
     // SQLite allows thousands of parameters; a user keeps at most MAX_COLLECTIONS.
     for part in collection_ids.chunks(500) {
@@ -113,10 +114,10 @@ pub(crate) async fn games_of(
         rows.extend(query.fetch_all(&state.db).await?);
     }
     // A hidden system's games are not offered, in a collection as anywhere.
-    rows.retain(|r| crate::api::enabled(state, &r.game.system));
+    rows.retain(|r| crate::games::enabled(state, &r.game.system));
     let owners: Vec<i64> = rows.iter().map(|r| r.collection_id).collect();
     let mut games: Vec<Game> = rows.into_iter().map(|r| r.game).collect();
-    crate::api::annotate(state, user.id, &mut games).await?;
+    crate::games::annotate(state, user.id, &mut games).await?;
     let mut by_collection: HashMap<i64, Vec<Game>> = HashMap::new();
     for (collection_id, game) in owners.into_iter().zip(games) {
         by_collection.entry(collection_id).or_default().push(game);
@@ -125,11 +126,11 @@ pub(crate) async fn games_of(
 }
 
 /// Marks the user's favourites among `games`.
-pub(crate) async fn mark_favourites(
-    state: &AppState,
+pub async fn mark_favourites(
+    state: &Catalog,
     user_id: i64,
     games: &mut [Game],
-) -> ApiResult<()> {
+) -> crate::Result<()> {
     if games.is_empty() {
         return Ok(());
     }
@@ -146,13 +147,13 @@ pub(crate) async fn mark_favourites(
 }
 
 /// Adds the game to the user's favourites, or takes it out.
-pub(crate) async fn set_favourite(
-    state: &AppState,
+pub async fn set_favourite(
+    state: &Catalog,
     user: &User,
     game_id: i64,
     favourite: bool,
-) -> ApiResult<()> {
-    crate::api::require_game(state, game_id).await?;
+) -> crate::Result<()> {
+    crate::games::require_game(state, game_id).await?;
     let sql = if favourite {
         "INSERT OR IGNORE INTO favourites (user_id, game_id) VALUES (?, ?)"
     } else {
@@ -163,22 +164,18 @@ pub(crate) async fn set_favourite(
 }
 
 /// A user's or the shared collections, by name.
-pub(crate) async fn list(state: &AppState, owner: Owner) -> ApiResult<Vec<Collection>> {
+pub async fn list(state: &Catalog, owner: Owner) -> crate::Result<Vec<Collection>> {
     Ok(sqlx::query_as::<_, Collection>(LIST).bind(owner.user_id()).fetch_all(&state.db).await?)
 }
 
 /// The collections of one owner (bound with `IS`: NULL for the shared ones), by name.
-pub(crate) const LIST: &str = "SELECT c.id, c.name, COUNT(cg.game_id) AS game_count,
+pub const LIST: &str = "SELECT c.id, c.name, COUNT(cg.game_id) AS game_count,
          c.user_id IS NULL AS shared, c.declared
      FROM collections c LEFT JOIN collection_games cg ON cg.collection_id = c.id
      WHERE c.user_id IS ? GROUP BY c.id ORDER BY c.name COLLATE NOCASE";
 
 /// A collection's games, most recently added first: one of the user's own, or a shared one.
-pub(crate) async fn games(
-    state: &AppState,
-    user: &User,
-    collection_id: i64,
-) -> ApiResult<Vec<Game>> {
+pub async fn games(state: &Catalog, user: &User, collection_id: i64) -> crate::Result<Vec<Game>> {
     let shared = owned(state, Owner::Server, collection_id).await.is_ok();
     if !shared {
         owned(state, Owner::User(user.id), collection_id).await?;
@@ -189,25 +186,25 @@ pub(crate) async fn games(
         .fetch_all(&state.db)
         .await?;
     // A hidden system's games are not offered, in a collection as anywhere.
-    games.retain(|g| crate::api::enabled(state, &g.system));
-    crate::api::annotate(state, user.id, &mut games).await?;
+    games.retain(|g| crate::games::enabled(state, &g.system));
+    crate::games::annotate(state, user.id, &mut games).await?;
     Ok(games)
 }
 
 /// The ids of the owner's collections that hold `game_id`.
-pub(crate) async fn of_game(state: &AppState, owner: Owner, game_id: i64) -> ApiResult<Vec<i64>> {
+pub async fn of_game(state: &Catalog, owner: Owner, game_id: i64) -> crate::Result<Vec<i64>> {
     Ok(sqlx::query_scalar(OF_GAME).bind(owner.user_id()).bind(game_id).fetch_all(&state.db).await?)
 }
 
 /// Creates a collection; a name the owner already has is refused.
-pub(crate) async fn create(state: &AppState, owner: Owner, name: &str) -> ApiResult<Collection> {
+pub async fn create(state: &Catalog, owner: Owner, name: &str) -> crate::Result<Collection> {
     let name = valid_name(name)?;
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collections WHERE user_id IS ?")
         .bind(owner.user_id())
         .fetch_one(&state.db)
         .await?;
     if count >= MAX_COLLECTIONS {
-        return Err(ApiError::bad_request(format!("up to {MAX_COLLECTIONS} collections")));
+        return Err(Error::bad_request(format!("up to {MAX_COLLECTIONS} collections")));
     }
     let id = sqlx::query("INSERT INTO collections (user_id, name) VALUES (?, ?)")
         .bind(owner.user_id())
@@ -219,12 +216,12 @@ pub(crate) async fn create(state: &AppState, owner: Owner, name: &str) -> ApiRes
     Ok(Collection { id, name, game_count: 0, shared: owner == Owner::Server, declared: false })
 }
 
-pub(crate) async fn rename(
-    state: &AppState,
+pub async fn rename(
+    state: &Catalog,
     owner: Owner,
     collection_id: i64,
     name: &str,
-) -> ApiResult<()> {
+) -> crate::Result<()> {
     changeable(state, owner, collection_id).await?;
     let name = valid_name(name)?;
     sqlx::query("UPDATE collections SET name = ? WHERE id = ?")
@@ -236,7 +233,7 @@ pub(crate) async fn rename(
     Ok(())
 }
 
-pub(crate) async fn delete(state: &AppState, owner: Owner, collection_id: i64) -> ApiResult<()> {
+pub async fn delete(state: &Catalog, owner: Owner, collection_id: i64) -> crate::Result<()> {
     changeable(state, owner, collection_id).await?;
     sqlx::query("DELETE FROM collections WHERE id = ?")
         .bind(collection_id)
@@ -246,15 +243,15 @@ pub(crate) async fn delete(state: &AppState, owner: Owner, collection_id: i64) -
 }
 
 /// Puts the game in the collection, or takes it out.
-pub(crate) async fn set_member(
-    state: &AppState,
+pub async fn set_member(
+    state: &Catalog,
     owner: Owner,
     collection_id: i64,
     game_id: i64,
     member: bool,
-) -> ApiResult<()> {
+) -> crate::Result<()> {
     changeable(state, owner, collection_id).await?;
-    crate::api::require_game(state, game_id).await?;
+    crate::games::require_game(state, game_id).await?;
     let sql = if member {
         "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?, ?)"
     } else {
@@ -266,20 +263,17 @@ pub(crate) async fn set_member(
 
 /// What [`declare`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Declared {
-    pub(crate) collections: usize,
+pub struct Declared {
+    pub collections: usize,
     /// The games named that the library does not have, as written.
-    pub(crate) missing: Vec<String>,
+    pub missing: Vec<String>,
 }
 
 /// Makes the shared collections the environment declares match it: each by name (taking over a
 /// shared one the admin made by that name), holding the games it names that the library has, in
 /// order; a collection declared before and no longer is deleted. Run after each scan, as games
 /// come and go.
-pub(crate) async fn declare(
-    db: &sqlx::SqlitePool,
-    specs: &[CollectionSpec],
-) -> sqlx::Result<Declared> {
+pub async fn declare(db: &sqlx::SqlitePool, specs: &[CollectionSpec]) -> sqlx::Result<Declared> {
     let mut tx = db.begin().await?;
     let mut out = Declared { collections: specs.len(), missing: Vec::new() };
     let mut kept = Vec::with_capacity(specs.len());
@@ -338,17 +332,17 @@ fn like_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
-fn valid_name(name: &str) -> ApiResult<String> {
+fn valid_name(name: &str) -> crate::Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(ApiError::bad_request(format!(
+        return Err(Error::bad_request(format!(
             "a collection's name has 1 to {MAX_NAME} characters"
         )));
     }
     Ok(name)
 }
 
-fn unique(e: sqlx::Error, owner: Owner, name: &str) -> ApiError {
+fn unique(e: sqlx::Error, owner: Owner, name: &str) -> Error {
     match e {
         sqlx::Error::Database(d) if d.is_unique_violation() => owner.already(name),
         e => e.into(),
@@ -357,22 +351,48 @@ fn unique(e: sqlx::Error, owner: Owner, name: &str) -> ApiError {
 
 /// Whether the owner's collection was declared in the environment. Another owner's collection
 /// is as good as missing.
-async fn owned(state: &AppState, owner: Owner, collection_id: i64) -> ApiResult<bool> {
+async fn owned(state: &Catalog, owner: Owner, collection_id: i64) -> crate::Result<bool> {
     let declared: Option<bool> =
         sqlx::query_scalar("SELECT declared FROM collections WHERE id = ? AND user_id IS ?")
             .bind(collection_id)
             .bind(owner.user_id())
             .fetch_optional(&state.db)
             .await?;
-    declared.ok_or_else(|| ApiError::not_found("collection"))
+    declared.ok_or_else(|| Error::not_found("collection"))
 }
 
 /// The owner's collection, and not one the environment declares.
-async fn changeable(state: &AppState, owner: Owner, collection_id: i64) -> ApiResult<()> {
+async fn changeable(state: &Catalog, owner: Owner, collection_id: i64) -> crate::Result<()> {
     if owned(state, owner, collection_id).await? {
-        return Err(ApiError::conflict(
+        return Err(Error::conflict(
             "this collection is set in the environment (SovEmu__Collections__…): change it there",
         ));
     }
     Ok(())
+}
+
+/// A game and how many accounts have it as a favourite.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Favourite {
+    pub game_id: i64,
+    pub title: String,
+    pub system: String,
+    pub users: i64,
+}
+
+/// The games most players keep as a favourite, with how many, for the Statistics page.
+const FAVOURITES: &str = "SELECT g.id AS game_id, g.title, g.system, COUNT(*) AS users
+     FROM favourites f JOIN games g ON g.id = f.game_id
+     GROUP BY g.id ORDER BY users DESC, g.title LIMIT ?1";
+
+pub async fn most_favourited(db: &SqlitePool, top: u32) -> sqlx::Result<Vec<Favourite>> {
+    sqlx::query_as(FAVOURITES).bind(top).fetch_all(db).await
+}
+
+/// A shared collection's name; none if there is no such shared collection.
+pub async fn shared_name(state: &Catalog, id: i64) -> crate::Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT name FROM collections WHERE id = ? AND user_id IS NULL")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?)
 }

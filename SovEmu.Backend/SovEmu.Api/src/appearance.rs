@@ -3,7 +3,7 @@
 //! menus' music.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// A background clients draw behind every screen: a transparent image laid over the surface
 /// colour, scaled to cover the screen.
@@ -20,7 +20,11 @@ pub(super) struct Background {
 }
 
 impl Background {
-    pub(super) fn of(ctx: &Context<'_>, user: &User, image: &crate::appearance::Image) -> Self {
+    pub(super) fn of(
+        ctx: &Context<'_>,
+        user: &User,
+        image: &sovemu_settings::appearance::Image,
+    ) -> Self {
         let path = format!("/media/backgrounds/{}", image.id);
         Self {
             id: image.id.clone(),
@@ -73,7 +77,7 @@ impl AppearanceQuery {
     /// time it is asked (`random`); null for none.
     async fn background(&self, ctx: &Context<'_>) -> Result<Option<Background>> {
         let user = user(ctx).await?;
-        let image = crate::appearance::current(state(ctx)).await.api()?;
+        let image = sovemu_settings::appearance::current(&state(ctx).settings).await.api()?;
         Ok(image.map(|i| Background::of(ctx, &user, &i)))
     }
 
@@ -83,6 +87,7 @@ impl AppearanceQuery {
         let user = user(ctx).await?;
         let assets = &state(ctx).assets;
         Ok(state(ctx)
+            .settings
             .appearance()
             .music
             .iter()
@@ -100,8 +105,10 @@ impl AppearanceQuery {
     /// Admins: every background, and the one chosen.
     async fn appearance(&self, ctx: &Context<'_>) -> Result<AppearanceSettings> {
         let user = admin(ctx).await?;
-        let (chosen, from_environment) = crate::appearance::chosen(state(ctx)).await.api()?;
+        let (chosen, from_environment) =
+            sovemu_settings::appearance::chosen(&state(ctx).settings).await.api()?;
         let backgrounds = state(ctx)
+            .settings
             .appearance()
             .backgrounds
             .iter()
@@ -125,7 +132,7 @@ impl AppearanceMutation {
     /// while `SovEmu__Appearance__Background` sets it; `NOT_FOUND` for a background that is not there.
     async fn set_background(&self, ctx: &Context<'_>, id: String) -> Result<bool> {
         let me = admin(ctx).await?;
-        crate::appearance::choose(state(ctx), id.trim()).await.api()?;
+        sovemu_settings::appearance::choose(&state(ctx).settings, id.trim()).await.api()?;
         let entry = Entry::new(Kind::SettingsChanged).about("Background").detail(id.trim());
         record(ctx, &me, entry);
         Ok(true)

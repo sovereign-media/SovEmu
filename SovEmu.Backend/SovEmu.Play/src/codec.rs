@@ -42,24 +42,24 @@ const ENCODED: [VideoCodec; 1] = [VideoCodec::Vp9];
 
 /// What the decision reads.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Inputs<'a> {
-    pub(crate) test: &'a EncoderTest,
+pub struct Inputs<'a> {
+    pub test: &'a EncoderTest,
     /// What the client sent with its offer, if it sent a document.
-    pub(crate) capabilities: Option<&'a ClientCapabilities>,
+    pub capabilities: Option<&'a ClientCapabilities>,
     /// The client's offer (SDP): a codec it does not carry cannot be sent, whatever the
     /// document says (a browser may say it decodes H.264 and still not offer it).
-    pub(crate) sdp: &'a str,
+    pub sdp: &'a str,
     /// What this device's decoder has measured, by codec name (`vp9`), in ms a frame.
-    pub(crate) measured: &'a [(String, f64)],
+    pub measured: &'a [(String, f64)],
     /// The game's picture, in pixels.
-    pub(crate) size: (u32, u32),
+    pub size: (u32, u32),
 }
 
 /// The decision: the codec to tell the worker for this client, and why, in a line.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Choice {
-    pub(crate) codec: Option<VideoCodec>,
-    pub(crate) reason: String,
+pub struct Choice {
+    pub codec: Option<VideoCodec>,
+    pub reason: String,
 }
 
 /// One codec priced for a client.
@@ -149,7 +149,7 @@ fn declared_decode_ms(decoder: &VideoDecoder, size: (u32, u32)) -> f64 {
     }
 }
 
-pub(crate) fn choose(i: &Inputs<'_>) -> Choice {
+pub fn choose(i: &Inputs<'_>) -> Choice {
     let vp9 = |reason: &str| Choice { codec: Some(VideoCodec::Vp9), reason: reason.to_owned() };
     let Some(capabilities) = i.capabilities else {
         return vp9("the client sent no capabilities: VP9, the only codec");

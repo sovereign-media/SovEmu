@@ -9,21 +9,21 @@
 
 /// One reading of the counters.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Counters {
+pub struct Counters {
     /// CPU time used by every process in the cgroup, in microseconds. A counter: a percentage
     /// is the change between two readings.
-    pub(crate) cpu_usage_micros: u64,
+    pub cpu_usage_micros: u64,
     /// The cores the container may use: its quota over its period, or the host's count when no
     /// quota is set.
-    pub(crate) allowed_cores: f64,
+    pub allowed_cores: f64,
     /// Whether a CPU quota is set.
-    pub(crate) cpu_limited: bool,
+    pub cpu_limited: bool,
     /// Memory in use, less reclaimable page cache (`inactive_file`), as `docker stats` counts it.
-    pub(crate) memory_used: u64,
+    pub memory_used: u64,
     /// The container's memory limit, or the host's total when none is set (or it is above it).
-    pub(crate) memory_limit: u64,
+    pub memory_limit: u64,
     /// Whether a memory limit below the host's total is set.
-    pub(crate) memory_limited: bool,
+    pub memory_limited: bool,
 }
 
 const ROOT: &str = "/sys/fs/cgroup";
@@ -33,7 +33,7 @@ const V1_NO_LIMIT: u64 = (i64::MAX / 2) as u64;
 
 /// Reads the counters through `read` (a file's text, or none if it is missing or unreadable).
 /// `cpus`: the host's (or the affinity mask's) processor count, used when no quota is set.
-pub(crate) fn read(read: &dyn Fn(&str) -> Option<String>, cpus: usize) -> Option<Counters> {
+pub fn read(read: &dyn Fn(&str) -> Option<String>, cpus: usize) -> Option<Counters> {
     let host_memory = host_memory(read);
     if read(&format!("{ROOT}/cgroup.controllers")).is_some() {
         read_v2(read, &v2_dir(read), cpus, host_memory)
@@ -43,7 +43,7 @@ pub(crate) fn read(read: &dyn Fn(&str) -> Option<String>, cpus: usize) -> Option
 }
 
 /// The counters from the real files.
-pub(crate) fn read_system() -> Option<Counters> {
+pub fn read_system() -> Option<Counters> {
     let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     read(&|path| std::fs::read_to_string(path).ok(), cpus)
 }
@@ -154,7 +154,7 @@ fn memory_limit(cgroup: Option<u64>, host: Option<u64>) -> (u64, bool) {
 }
 
 /// `MemTotal` from `/proc/meminfo`, in bytes.
-pub(crate) fn host_memory(read: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
+pub fn host_memory(read: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
     let meminfo = read("/proc/meminfo")?;
     let line = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
     let kb: u64 = line.split_whitespace().next()?.parse().ok()?;

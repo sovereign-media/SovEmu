@@ -833,7 +833,7 @@ mod tests {
     use super::*;
 
     /// A fresh database file (not `:memory:`, so every pool connection shares it), opened as the
-    /// server opens its own (`SovEmu.Server/src/db.rs`) and migrated with the server's migrations.
+    /// server opens its own (`sovemu-db`) and migrated with its migrations.
     async fn fresh_pool() -> SqlitePool {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir: PathBuf = std::env::temp_dir().join("sovemu-identity-store");
@@ -851,7 +851,7 @@ mod tests {
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await.unwrap();
-        sqlx::migrate!("../SovEmu.Server/migrations").run(&pool).await.unwrap();
+        sqlx::migrate!("../SovEmu.Db/migrations").run(&pool).await.unwrap();
         pool
     }
 

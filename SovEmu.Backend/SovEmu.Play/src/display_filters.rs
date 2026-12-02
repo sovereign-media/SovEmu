@@ -4,13 +4,14 @@
 
 use std::str::FromStr;
 
-use crate::AppState;
-use crate::auth::User;
-use crate::error::{ApiError, ApiResult};
+use crate::Error;
+use crate::Play;
+use sovemu_identity::User;
 
 /// A way of drawing the game's picture. A system without a choice is drawn `SHARP`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, async_graphql::Enum)]
-pub(crate) enum DisplayFilter {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::Enum))]
+pub enum DisplayFilter {
     /// Crisp square pixels, each the same width at any scale.
     Sharp,
     /// Bilinear: soft edges.
@@ -55,24 +56,24 @@ impl FromStr for DisplayFilter {
 }
 
 /// A system's filter for the user.
-#[derive(Debug, Clone, PartialEq, Eq, async_graphql::SimpleObject)]
-pub(crate) struct SystemDisplayFilter {
-    pub(crate) system: async_graphql::ID,
-    pub(crate) filter: DisplayFilter,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemDisplayFilter {
+    pub system: String,
+    pub filter: DisplayFilter,
 }
 
 /// The user's filter for every system they chose one for. Others are `SHARP`.
-pub(crate) const LIST: &str = "SELECT system, filter FROM display_filters WHERE user_id = ?";
+pub const LIST: &str = "SELECT system, filter FROM display_filters WHERE user_id = ?";
 
 /// The user's choices, by system. A row the server no longer knows (a filter taken out) is left
 /// out, so the system is drawn sharp.
-pub(crate) async fn list(state: &AppState, user: &User) -> ApiResult<Vec<SystemDisplayFilter>> {
+pub async fn list(state: &Play, user: &User) -> crate::Result<Vec<SystemDisplayFilter>> {
     let rows: Vec<(String, String)> =
         sqlx::query_as(LIST).bind(user.id).fetch_all(&state.db).await?;
     let mut out: Vec<SystemDisplayFilter> = rows
         .into_iter()
         .filter_map(|(system, filter)| {
-            Some(SystemDisplayFilter { system: system.into(), filter: filter.parse().ok()? })
+            Some(SystemDisplayFilter { system, filter: filter.parse().ok()? })
         })
         .collect();
     out.sort_by(|a, b| a.system.cmp(&b.system));
@@ -80,15 +81,15 @@ pub(crate) async fn list(state: &AppState, user: &User) -> ApiResult<Vec<SystemD
 }
 
 /// Chooses the user's filter for a system. `SHARP`, the default, removes the choice.
-pub(crate) async fn set(
-    state: &AppState,
+pub async fn set(
+    state: &Play,
     user: &User,
     system: &str,
     filter: DisplayFilter,
-) -> ApiResult<SystemDisplayFilter> {
+) -> crate::Result<SystemDisplayFilter> {
     let system = sovemu_library::systems::by_id(system.trim())
         .map(|s| s.id)
-        .ok_or_else(|| ApiError::bad_request(format!("{system:?} is not a system")))?;
+        .ok_or_else(|| Error::bad_request(format!("{system:?} is not a system")))?;
     if filter == DisplayFilter::Sharp {
         sqlx::query("DELETE FROM display_filters WHERE user_id = ? AND system = ?")
             .bind(user.id)

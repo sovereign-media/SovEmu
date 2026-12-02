@@ -7,10 +7,10 @@ use super::library_admin::{
     ArtworkKind, MetadataDetail, MetadataStatus, SourceStatus, source_state,
 };
 use super::*;
-use crate::activity::{Entry, Kind as Activity};
-use crate::metadata::media::{self, Downloads};
-use crate::metadata::{Scope, Which};
+use sovemu_catalog::metadata::media::{self, Downloads};
+use sovemu_catalog::metadata::{Scope, Which};
 use sovemu_library::info::MediaKind;
+use sovemu_ops::activity::{Entry, Kind as Activity};
 
 /// A source, how it signs in and how it stands.
 #[derive(SimpleObject)]
@@ -240,7 +240,7 @@ impl InformationQuery {
     async fn game_information(&self, ctx: &Context<'_>) -> Result<GameInformation> {
         admin(ctx).await?;
         let state = state(ctx);
-        let meta = &state.metadata;
+        let meta = &state.catalog.metadata;
         let counts = media::counts(&state.db).await.map_err(ApiError::from).api()?;
         let mut systems: Vec<SystemInformation> = counts
             .iter()
@@ -353,8 +353,8 @@ impl InformationMutation {
         }
         let detail =
             scope_detail(&system, if scope == LookupScope::All { "every game" } else { "missing" });
-        let status = crate::admin::metadata_fetch(
-            state(ctx),
+        let status = sovemu_catalog::admin::metadata_fetch(
+            &state(ctx).catalog,
             Scope {
                 system: system.map(|s| s.to_string()),
                 which: match scope {
@@ -391,8 +391,8 @@ impl InformationMutation {
         let media = if kinds.is_empty() { MediaKind::ALL.to_vec() } else { self::kinds(&kinds) };
         let detail =
             scope_detail(&system, &media.iter().map(|k| k.key()).collect::<Vec<_>>().join(", "));
-        let status = crate::admin::metadata_fetch(
-            state(ctx),
+        let status = sovemu_catalog::admin::metadata_fetch(
+            &state(ctx).catalog,
             Scope {
                 system: system.map(|s| s.to_string()),
                 which: match scope {
@@ -420,8 +420,8 @@ impl InformationMutation {
         #[graphql(default)] scope: DownloadScope,
     ) -> Result<i32> {
         let me = admin(ctx).await?;
-        let queued = crate::admin::queue_downloads(
-            state(ctx),
+        let queued = sovemu_catalog::admin::queue_downloads(
+            &state(ctx).catalog,
             system.as_ref().map(|s| s.as_str()),
             &self::kinds(&kinds),
             &[],
@@ -430,7 +430,7 @@ impl InformationMutation {
         .await
         .api()?;
         let entry = Entry::new(Activity::JobRun)
-            .about(crate::jobs::Job::Downloads.label())
+            .about(sovemu_jobs::Job::Downloads.label())
             .detail(scope_detail(&system, &format!("{queued} queued")));
         record(ctx, &me, entry);
         Ok(queued as i32)
@@ -441,17 +441,12 @@ impl InformationMutation {
     async fn look_up_game(&self, ctx: &Context<'_>, game_id: i64) -> Result<MetadataStatus> {
         let me = admin(ctx).await?;
         let state = state(ctx);
-        crate::api::require_game(state, game_id).await.api()?;
+        sovemu_catalog::games::require_game(&state.catalog, game_id).await.api()?;
         let scope = Scope { games: vec![game_id], which: Which::All, ..Scope::default() };
-        let status = crate::admin::metadata_fetch(state, scope).api()?;
-        let title: Option<String> = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
-            .bind(game_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
+        let status = sovemu_catalog::admin::metadata_fetch(&state.catalog, scope).api()?;
+        let title = sovemu_catalog::games::title(&state.catalog, game_id).await.ok().flatten();
         let entry = Entry::new(Activity::JobRun)
-            .about(crate::jobs::Job::Metadata.label())
+            .about(sovemu_jobs::Job::Metadata.label())
             .detail(title.unwrap_or_else(|| format!("game {game_id}")));
         record(ctx, &me, entry);
         Ok(status.into())
@@ -488,9 +483,15 @@ impl InformationMutation {
             .into_iter()
             .filter(|f| game_ids.is_empty() || game_ids.contains(&f.game_id))
             .count();
-            crate::admin::queue_downloads(state, sys, &kinds, &game_ids, Downloads::Failed)
-                .await
-                .api()?;
+            sovemu_catalog::admin::queue_downloads(
+                &state.catalog,
+                sys,
+                &kinds,
+                &game_ids,
+                Downloads::Failed,
+            )
+            .await
+            .api()?;
             retried += before;
         }
         if step != Some(FailureStep::Download) && kind.is_none() {
@@ -501,7 +502,7 @@ impl InformationMutation {
             if !games.is_empty() {
                 retried += games.len();
                 let scope = Scope { games, which: Which::All, ..Scope::default() };
-                crate::admin::metadata_fetch(state, scope).api()?;
+                sovemu_catalog::admin::metadata_fetch(&state.catalog, scope).api()?;
             }
         }
         let entry = Entry::new(Activity::JobRun)

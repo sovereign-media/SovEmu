@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 
 /// A kind of problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// The same title with the same tags in two or more files of one system.
     Duplicate,
     /// A multi-part game with a part missing.
@@ -20,7 +20,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 3] = [Self::Duplicate, Self::MissingParts, Self::Unrecognised];
+    pub const ALL: [Self; 3] = [Self::Duplicate, Self::MissingParts, Self::Unrecognised];
 
     /// Its games (or files), as `(game id, system, title, path, detail)`: the query takes the
     /// system (or NULL for all) and a limit.
@@ -52,20 +52,20 @@ impl Kind {
 
 /// One game (or file) needing attention.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Item {
+pub struct Item {
     /// None for a file that is not a game.
-    pub(crate) game_id: Option<i64>,
+    pub game_id: Option<i64>,
     /// Empty for a file in a folder no system uses.
-    pub(crate) system: String,
-    pub(crate) title: String,
+    pub system: String,
+    pub title: String,
     /// Relative to the library.
-    pub(crate) path: String,
+    pub path: String,
     /// More: the tags it shares, the parts missing, why a file was skipped.
-    pub(crate) detail: String,
+    pub detail: String,
 }
 
 /// The games (or files) of one kind, one system's or all, at most `limit`.
-pub(crate) async fn items(
+pub async fn items(
     db: &SqlitePool,
     kind: Kind,
     system: Option<&str>,
@@ -75,7 +75,7 @@ pub(crate) async fn items(
 }
 
 /// How many there are of each kind, per system (empty for a folder no system uses).
-pub(crate) async fn counts(db: &SqlitePool) -> sqlx::Result<Vec<(Kind, String, i64)>> {
+pub async fn counts(db: &SqlitePool) -> sqlx::Result<Vec<(Kind, String, i64)>> {
     let mut out = Vec::new();
     for kind in Kind::ALL {
         let per_system: Vec<(String, i64)> = sqlx::query_as(&format!(
@@ -101,7 +101,7 @@ mod tests {
             std::env::temp_dir().join(format!("sovemu-attention-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        crate::db::open(&dir.join("attention.db")).await.unwrap()
+        sovemu_db::open(&dir.join("attention.db")).await.unwrap()
     }
 
     async fn game(db: &SqlitePool, path: &str, title: &str, tags: &str, missing: &str) -> i64 {

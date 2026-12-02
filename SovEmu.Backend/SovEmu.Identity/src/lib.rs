@@ -10,7 +10,7 @@
 //! - **Who a request is**: [`Identity::user_for_request`] answers for a bearer access token, so
 //!   the API never reads a cookie.
 //!
-//! The tables are the server's migrations (`SovEmu.Server/migrations/`); this crate is handed the
+//! The tables are the server's migrations (`SovEmu.Db/migrations/`); this crate is handed the
 //! pool. It knows nothing about GraphQL.
 
 mod accounts;

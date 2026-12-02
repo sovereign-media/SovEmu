@@ -2,14 +2,17 @@
 //! use. Binary files (artwork, videos, save screenshots) are plain HTTP under `/media/`, whose
 //! URLs the API hands out; `/health` stays plain HTTP for probes.
 //!
-//! Resolvers call the same functions the rest of the server does (`crate::api`, `crate::auth`,
-//! …). Requests are signed in with `Authorization: Bearer <access token>`, from the server's
-//! OpenID Connect provider (`crate::oidc`); cookies sign nothing in here. Errors carry a `code` in their extensions (`UNAUTHENTICATED`, `FORBIDDEN`,
-//! `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `GONE`, `TOO_MANY_REQUESTS`, `UNAVAILABLE`, …).
+//! Resolvers check access and call the areas (`sovemu_settings`, `sovemu_catalog`,
+//! `sovemu_play`, `sovemu_ops`, `sovemu_identity`) with that area's state from [`AppState`]:
+//! they hold no SQL and no logic of their own. Requests are signed in with
+//! `Authorization: Bearer <access token>`, from the server's OpenID Connect provider
+//! (`sovemu_identity`); cookies sign nothing in here. Errors carry a `code` in their extensions
+//! (`UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `GONE`,
+//! `TOO_MANY_REQUESTS`, `UNAVAILABLE`, …): [`error`] maps every area's errors onto them.
 //!
 //! Numbers: GraphQL's `Int` is 32-bit, so byte counts and Unix times are `Float` (exact to
-//! 2^53); ids and counts are `Int`. The schema is checked in as `schema.graphql` (see
-//! [`tests`]), for the web, Android and iOS clients.
+//! 2^53); ids and counts are `Int`. The schema is checked in as `SovEmu.Server/schema.graphql`
+//! (the server's tests keep it current), for the web, Android and iOS clients.
 
 use std::collections::BTreeMap;
 
@@ -27,9 +30,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse};
 use tokio::sync::OnceCell;
 
-use crate::AppState;
+use std::sync::Arc;
+
 use crate::auth::{Credentials, NewUser, User};
 use crate::error::ApiError;
+
+pub mod auth;
+pub mod client_ip;
+pub mod error;
 
 mod accounts;
 mod activity;
@@ -73,11 +81,54 @@ use sessions::*;
 #[allow(unused_imports)]
 use settings::*;
 
-pub(crate) type ApiSchema = Schema<Query, Mutation, EmptySubscription>;
+/// What every request and job reaches: the areas' services, and what only the server itself
+/// needs (the schema, the signer, the relay). Cheap to clone: shared.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: sqlx::SqlitePool,
+    pub config: Arc<sovemu_config::Config>,
+    pub workers: Arc<sovemu_sessions::workers::Workers>,
+    /// Where 3D systems render, decided at startup.
+    pub gpu: Arc<sovemu_sessions::gpu::GpuStatus>,
+    /// What the startup encoder test found.
+    pub encoders: Arc<sovemu_sessions::encoders::EncoderTest>,
+    /// The GraphQL schema (cheap to clone: shared).
+    pub schema: ApiSchema,
+    /// Signs the file URLs the API hands out, and checks them on `/media/…`.
+    pub assets: Arc<sovemu_assets::AssetSigner>,
+    /// Accounts and sign-in (`sovemu_identity`).
+    pub identity: sovemu_identity::Identity,
+    /// Runs the background jobs (`sovemu_jobs`); their schedule is `sovemu_ops::schedule`.
+    pub jobs: sovemu_jobs::Jobs,
+    /// Emulator settings, cores, appearance and music (`sovemu_settings`).
+    pub settings: sovemu_settings::Settings,
+    /// The library as players see it (`sovemu_catalog`).
+    pub catalog: sovemu_catalog::Catalog,
+    /// Sessions, saves and what players keep for playing (`sovemu_play`).
+    pub play: sovemu_play::Play,
+    /// Jobs' schedule, backups, storage, resources, activity, logs (`sovemu_ops`).
+    pub ops: sovemu_ops::Ops,
+    /// When this server process started (Unix seconds), for its uptime.
+    pub started_at: f64,
+    /// The server's recent log, when `SovEmu__Logging__BufferLines` keeps any.
+    pub logs: Option<Arc<sovemu_ops::logs::LogBuffer>>,
+    /// The built-in TURN relay, unless its port was taken.
+    pub relay: Option<Arc<sovemu_play::relay::RelayState>>,
+    /// Asking the home router to forward ports, unless `SovEmu__Network__PortMapping` is off.
+    pub port_mapping: Option<Arc<sovemu_port_mapping::PortMapper>>,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState").finish_non_exhaustive()
+    }
+}
+
+pub type ApiSchema = Schema<Query, Mutation, EmptySubscription>;
 
 /// The schema, without per-request data. Queries deeper than 12 levels or costlier than 2000
 /// fields are refused.
-pub(crate) fn schema() -> ApiSchema {
+pub fn schema() -> ApiSchema {
     Schema::build(Query::default(), Mutation::default(), EmptySubscription)
         .extension(OperationType)
         .limit_depth(12)
@@ -92,7 +143,7 @@ struct Auth {
     user: OnceCell<Option<User>>,
 }
 
-pub(crate) async fn handler(
+pub async fn handler(
     State(state): State<AppState>,
     client: Option<axum::Extension<crate::client_ip::ClientIp>>,
     headers: HeaderMap,
@@ -217,7 +268,7 @@ fn log_errors(errors: &[async_graphql::ServerError]) {
 
 /// GraphiQL, for trying queries in a browser. Signed-in queries need an access token in the
 /// headers pane: `{"Authorization": "Bearer …"}`.
-pub(crate) async fn graphiql() -> impl IntoResponse {
+pub async fn graphiql() -> impl IntoResponse {
     Html(GraphiQLSource::build().endpoint("/graphql").finish())
 }
 
@@ -244,9 +295,12 @@ trait Api<T> {
     fn api(self) -> Result<T>;
 }
 
-impl<T> Api<T> for crate::error::ApiResult<T> {
+impl<T, E> Api<T> for std::result::Result<T, E>
+where
+    ApiError: From<E>,
+{
     fn api(self) -> Result<T> {
-        self.map_err(gql)
+        self.map_err(|e| gql(e.into()))
     }
 }
 
@@ -282,9 +336,9 @@ async fn user(ctx: &Context<'_>) -> Result<User> {
 }
 
 /// Records what `user` just did in the activity log, with this request's address.
-fn record(ctx: &Context<'_>, user: &User, entry: crate::activity::Entry) {
+fn record(ctx: &Context<'_>, user: &User, entry: sovemu_ops::activity::Entry) {
     let address = ctx.data_opt::<crate::client_ip::ClientIp>().and_then(|c| c.0);
-    state(ctx).activity.record(entry.by(user).from(address));
+    state(ctx).ops.activity.record(entry.by(user).from(address));
 }
 
 /// The signed-in user, who must be an admin, or `FORBIDDEN`.
@@ -304,7 +358,7 @@ fn unix(t: std::time::SystemTime) -> f64 {
 // The query root: each area's queries, in this order (the schema file's). Plain comments: a doc
 // comment would become the type's description in the schema.
 #[derive(async_graphql::MergedObject, Default)]
-pub(crate) struct Query(
+pub struct Query(
     accounts::AccountsQuery,
     library::LibraryQuery,
     sessions::SessionsQuery,
@@ -328,7 +382,7 @@ pub(crate) struct Query(
 
 // The mutation root: each area's mutations, in this order.
 #[derive(async_graphql::MergedObject, Default)]
-pub(crate) struct Mutation(
+pub struct Mutation(
     accounts::AccountsMutation,
     library::LibraryMutation,
     sessions::SessionsMutation,
@@ -344,6 +398,18 @@ pub(crate) struct Mutation(
     backups::BackupsMutation,
     collections_admin::CollectionsAdminMutation,
 );
+
+impl std::fmt::Debug for Query {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Query")
+    }
+}
+
+impl std::fmt::Debug for Mutation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mutation")
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -381,21 +447,5 @@ mod tests {
         let error = &response.errors[0];
         assert!(error.path.is_empty());
         assert!(error.extensions.as_ref().and_then(|e| e.get("code")).is_none());
-    }
-
-    /// The checked-in schema, which the clients build against, matches the server's. Regenerate
-    /// it with `UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file`.
-    #[test]
-    fn schema_file_is_current() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.graphql");
-        let sdl = schema().sdl();
-        if std::env::var_os("UPDATE_SCHEMA").is_some() {
-            std::fs::write(&path, &sdl).unwrap();
-        }
-        let current = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            current == sdl,
-            "schema.graphql is out of date: run UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file"
-        );
     }
 }

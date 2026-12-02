@@ -15,7 +15,7 @@ use crate::{Config, LibraryMode, SECRETS, redact};
 
 /// Where a setting's value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Source {
+pub enum Source {
     Default,
     Environment,
     CommandLine,
@@ -23,7 +23,7 @@ pub(crate) enum Source {
 
 /// The README settings table's groups, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Group {
+pub enum Group {
     Accounts,
     Library,
     GameInformation,
@@ -32,7 +32,7 @@ pub(crate) enum Group {
 }
 
 impl Group {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Accounts => "Accounts",
             Self::Library => "Library",
@@ -45,38 +45,38 @@ impl Group {
 
 /// One setting as shown.
 #[derive(Debug, Clone)]
-pub(crate) struct Setting {
-    pub(crate) group: Group,
+pub struct Setting {
+    pub group: Group,
     /// The environment variable (`SovEmu__Http__Listen`, `SovEmu__Users__0__Username`, `RUST_LOG`).
-    pub(crate) name: String,
+    pub name: String,
     /// As given, redacted; none when unset.
-    pub(crate) value: Option<String>,
+    pub value: Option<String>,
     /// What the server works it out to be, where that differs from the value (an unset
     /// `SovEmu__Paths__Library` is `<data>/roms`).
-    pub(crate) effective: Option<String>,
-    pub(crate) source: Source,
+    pub effective: Option<String>,
+    pub source: Source,
     /// Holds a secret: the value only says whether it is set.
-    pub(crate) secret: bool,
+    pub secret: bool,
     /// The default, as clap has it.
-    pub(crate) default: Option<String>,
+    pub default: Option<String>,
     /// The setting's help, from its doc comment.
-    pub(crate) description: String,
+    pub description: String,
 }
 
 /// What the command line and the environment gave each argument, kept from parsing: clap's
 /// [`ArgMatches`] knows where each value came from, which `Config` itself does not.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Given {
+pub struct Given {
     /// Argument id → where its value came from, and its values as given.
     args: BTreeMap<String, (Source, Vec<String>)>,
     /// Variables read outside clap: the structured settings (`SovEmu__Users__…`,
     /// `SovEmu__Systems__…`, `SovEmu__Controllers__…`) and the standard ones (`RUST_LOG`, `TZ`,
     /// `OTEL_*`).
-    pub(crate) environment: Vec<(String, String)>,
+    pub environment: Vec<(String, String)>,
 }
 
 impl Given {
-    pub(crate) fn from_matches(matches: &ArgMatches) -> Self {
+    pub fn from_matches(matches: &ArgMatches) -> Self {
         let mut args = BTreeMap::new();
         for arg in Config::command().get_arguments() {
             let id = arg.get_id().as_str();
@@ -96,7 +96,7 @@ impl Given {
     }
 
     /// The variables read outside clap, from the process's environment.
-    pub(crate) fn keep_environment(&mut self, vars: &[(String, String)]) {
+    pub fn keep_environment(&mut self, vars: &[(String, String)]) {
         self.environment = vars
             .iter()
             .filter(|(k, _)| {
@@ -233,7 +233,7 @@ fn group(env: &str) -> Option<Group> {
 /// How likely a server's admin is to set a setting: what the documentation shows, and what
 /// `server-settings.csv` marks. Every setting has one (a test checks); only the CSV reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tier {
+pub enum Tier {
     /// Where the server's files are, how people reach it, accounts, the GPU, backups: what an
     /// install may have to set.
     Setup,
@@ -250,7 +250,7 @@ pub(crate) enum Tier {
 
 #[cfg(test)]
 impl Tier {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Setup => "setup",
             Self::Preference => "preference",
@@ -433,7 +433,7 @@ fn effective(config: &Config, env: &str) -> Option<String> {
 }
 
 /// Every setting, grouped as the README's table, in `Config`'s order within each group.
-pub(crate) fn settings(config: &Config) -> Vec<Setting> {
+pub fn settings(config: &Config) -> Vec<Setting> {
     let mut out = Vec::new();
     for arg in Config::command().get_arguments() {
         let Some(env) = arg.get_env().and_then(|e| e.to_str()) else { continue };
@@ -495,11 +495,11 @@ pub(crate) fn settings(config: &Config) -> Vec<Setting> {
 /// The settings for the startup log: a heading per group, then `NAME=value` lines, with the
 /// effective value and the source where they say something.
 /// The settings whose names `keep` accepts, as [`settings`] lists them: an admin page's slice.
-pub(crate) fn settings_where(config: &Config, keep: impl Fn(&str) -> bool) -> Vec<Setting> {
+pub fn settings_where(config: &Config, keep: impl Fn(&str) -> bool) -> Vec<Setting> {
     settings(config).into_iter().filter(|s| keep(&s.name)).collect()
 }
 
-pub(crate) fn summary(config: &Config) -> String {
+pub fn summary(config: &Config) -> String {
     let mut lines = Vec::new();
     let mut current = None;
     for s in settings(config) {

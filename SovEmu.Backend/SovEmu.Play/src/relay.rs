@@ -6,14 +6,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
-use axum::http::HeaderMap;
+use http::HeaderMap;
 
-use crate::Config;
+use sovemu_config::Config;
 
 /// The relay's port, over UDP and TCP: TURN's own, so it is the one to forward. Tests take any
-/// free port, as they run side by side.
-const PORT: u16 = if cfg!(test) { 0 } else { 3478 };
+/// free port, as they run side by side (the server's through the `test-support` feature).
+const PORT: u16 = if cfg!(any(test, feature = "test-support")) { 0 } else { 3478 };
 /// How long a player's credentials last (rounded up to the hour). A player's client asks for
 /// new ones each time it starts a game.
 const LIFETIME: Duration = Duration::from_secs(24 * 3600);
@@ -23,7 +22,7 @@ const ALLOCATIONS_PER_SESSION: usize = 4;
 
 /// The running relay, and the key its credentials are derived from.
 #[derive(Debug)]
-pub(crate) struct RelayState {
+pub struct RelayState {
     relay: sovemu_relay::Relay,
     secret: Vec<u8>,
     port: u16,
@@ -31,11 +30,11 @@ pub(crate) struct RelayState {
 
 impl RelayState {
     /// The port the relay was given.
-    pub(crate) fn port(&self) -> u16 {
+    pub fn port(&self) -> u16 {
         self.port
     }
 
-    pub(crate) fn stats(&self) -> Arc<sovemu_relay::Stats> {
+    pub fn stats(&self) -> Arc<sovemu_relay::Stats> {
         self.relay.stats()
     }
 }
@@ -43,7 +42,7 @@ impl RelayState {
 /// Starts the relay. Its key is generated on first run and kept in `server.json`, like the
 /// server's other keys. When its port can't be opened (another TURN server has it), the server
 /// runs without it, and says so: players away from home then need a direct path.
-pub(crate) async fn start(config: &Config) -> Result<Option<Arc<RelayState>>> {
+pub async fn start(config: &Config) -> Result<Option<Arc<RelayState>>, sovemu_assets::KeyError> {
     let secret =
         sovemu_assets::load_secret(None, &config.data_dir, "relayKey", "relay credential key")?
             .into_bytes();
@@ -78,7 +77,7 @@ pub(crate) async fn start(config: &Config) -> Result<Option<Arc<RelayState>>> {
 
 /// The `RTCIceServer`s a player is given: the STUN servers, then the built-in relay with their
 /// own credentials, when it runs.
-pub(crate) fn ice_servers(
+pub fn ice_servers(
     config: &Config,
     relay: Option<&RelayState>,
     user: i64,
@@ -96,7 +95,7 @@ pub(crate) fn ice_servers(
 
 /// The relay as an `RTCIceServer` for `user`, over UDP and TCP, reached where the request
 /// reached the server.
-pub(crate) fn ice_server(
+pub fn ice_server(
     relay: &RelayState,
     user: i64,
     headers: &HeaderMap,
@@ -118,8 +117,8 @@ pub(crate) fn ice_server(
 /// The host (without its port) of the request's `Host` header. An IPv6 address keeps its
 /// brackets, as a URL needs them.
 fn request_host(headers: &HeaderMap) -> Option<String> {
-    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
-    let authority: axum::http::uri::Authority = host.parse().ok()?;
+    let host = headers.get(http::header::HOST)?.to_str().ok()?;
+    let authority: http::uri::Authority = host.parse().ok()?;
     Some(authority.host().to_owned()).filter(|h| !h.is_empty())
 }
 
@@ -129,7 +128,7 @@ mod tests {
 
     fn headers(host: &str) -> HeaderMap {
         let mut h = HeaderMap::new();
-        h.insert(axum::http::header::HOST, host.parse().unwrap());
+        h.insert(http::header::HOST, host.parse().unwrap());
         h
     }
 

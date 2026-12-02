@@ -12,12 +12,12 @@ use std::sync::Arc;
 use sovemu_port_mapping::{Discovery, PortMapper, Transport, Wanted};
 use sovemu_sessions::workers::ForwardedPorts;
 
-use crate::Config;
+use sovemu_config::Config;
 
 /// Starts asking, in the background (it never holds up startup or fails it). `relay_port` is the
 /// built-in relay's, when it runs: forwarded over UDP and TCP, and only as the same port, since
 /// players are told that port.
-pub(crate) fn start(
+pub fn start(
     config: &Config,
     relay_port: Option<u16>,
     forwarded: ForwardedPorts,
@@ -29,7 +29,7 @@ pub(crate) fn start(
         return None;
     }
     // Tests never ask the network's router for anything.
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         return None;
     }
     if config.udp_bind.is_loopback() {

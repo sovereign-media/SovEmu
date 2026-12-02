@@ -115,13 +115,13 @@ impl StatisticsQuery {
     ) -> Result<PlayStatistics> {
         admin(ctx).await?;
         let state = state(ctx);
-        let to = crate::client_events::now_unix() + 1;
+        let to = sovemu_db::now_unix() + 1;
         let from = to - range.days() * 86_400;
-        let s = crate::play_stats::statistics(&state.db, from, to, TOP)
+        let s = sovemu_play::play_stats::statistics(&state.db, from, to, TOP)
             .await
             .map_err(ApiError::from)
             .api()?;
-        let names = crate::api::usernames(state).await.api()?;
+        let names = sovemu_play::usernames(&state.play).await.api()?;
         Ok(PlayStatistics {
             from: s.from as f64,
             to: s.to as f64,

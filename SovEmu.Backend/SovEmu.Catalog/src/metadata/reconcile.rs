@@ -1,5 +1,5 @@
 //! The game information and artwork kept for the library, reconciled with the library and with
-//! what is on disk ([`Job::Reconcile`](crate::jobs::Job::Reconcile)), after every scan and when
+//! what is on disk ([`Job::Reconcile`](sovemu_jobs::Job::Reconcile)), after every scan and when
 //! an admin asks:
 //!
 //! - a game no longer in the library loses its information (the scan deletes its row, and the
@@ -22,23 +22,23 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::AppState;
+use crate::Catalog;
 
 /// What one run did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct Report {
+pub struct Report {
     /// Information of games no longer in the library, deleted.
-    pub(crate) rows: u64,
+    pub rows: u64,
     /// Downloaded files no game refers to, deleted.
-    pub(crate) files: u64,
+    pub files: u64,
     /// Games whose copies at each width were deleted with them.
-    pub(crate) copies: u64,
+    pub copies: u64,
     /// Downloaded files that had gone, to be downloaded again.
-    pub(crate) missing: u64,
+    pub missing: u64,
     /// Pictures whose shape was measured.
-    pub(crate) measured: u64,
+    pub measured: u64,
     /// Games with no information yet.
-    pub(crate) unknown: u64,
+    pub unknown: u64,
 }
 
 impl std::fmt::Display for Report {
@@ -73,7 +73,7 @@ const REQUEUE: &str = "UPDATE game_media SET state = 'queued', attempts = 0, err
 type FileRow = (i64, Option<String>, Option<String>, Option<String>, Option<String>);
 
 /// One run (see the module's notes).
-pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
+pub async fn reconcile(state: &Catalog) -> crate::Result<Report> {
     let db = &state.db;
     let media = state.metadata.media_dir.clone();
     let mut report = Report {
@@ -105,7 +105,7 @@ pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
     .await?;
     // One transaction for them all, not a commit per file.
     if !missing.is_empty() {
-        let mut tx = crate::db::write_tx(db).await?;
+        let mut tx = sovemu_db::write_tx(db).await?;
         for (id, column, name) in &missing {
             let (kind, forget) = FILE_COLUMNS[*column];
             let forgotten =
@@ -185,7 +185,7 @@ const PICTURE_COLUMNS: [&str; 3] = ["box_art", "screenshot", "marquee"];
 
 /// Measures the stored pictures whose shape is not known; returns how many it measured. One
 /// that cannot be read stays unknown, and is tried again next time.
-async fn measure_shapes(state: &AppState) -> anyhow::Result<u64> {
+async fn measure_shapes(state: &Catalog) -> crate::Result<u64> {
     let db = &state.db;
     let select = PICTURE_COLUMNS
         .iter()
@@ -214,7 +214,7 @@ async fn measure_shapes(state: &AppState) -> anyhow::Result<u64> {
     })
     .await?;
     let mut measured = 0;
-    let mut tx = crate::db::write_tx(db).await?;
+    let mut tx = sovemu_db::write_tx(db).await?;
     for (id, kind, name, aspect) in &shapes {
         let column = PICTURE_COLUMNS[*kind];
         // Only the file measured: one replaced since keeps the shape its download recorded.

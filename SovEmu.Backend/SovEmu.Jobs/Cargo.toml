@@ -1,0 +1,24 @@
+[package]
+name = "sovemu-jobs"
+description = "SovEmu's job runner: one run of a job at a time, lanes, a history of every run, cancellation on shutdown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+sovemu-db = { path = "../SovEmu.Db" }
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

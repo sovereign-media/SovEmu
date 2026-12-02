@@ -30,23 +30,23 @@ const EXTENSIONS: &[&str] = &["mp3", "m4a"];
 
 /// A track the menus play.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Track {
+pub struct Track {
     /// Its name in URLs: the file's name without its extension, made URL-safe ([`slug`]).
-    pub(crate) id: String,
+    pub id: String,
     /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
-    pub(crate) filename: String,
+    pub filename: String,
     /// From the file's name: "Green Hill Zone"; "title-theme" from `title-theme.mp3`.
-    pub(crate) title: String,
+    pub title: String,
     /// From the file's name, when it has one in brackets: "Masato Nakamura".
-    pub(crate) artist: Option<String>,
-    pub(crate) path: PathBuf,
+    pub artist: Option<String>,
+    pub path: PathBuf,
     /// One SovEmu ships, rather than the admin's own.
-    pub(crate) builtin: bool,
+    pub builtin: bool,
 }
 
 /// The tracks there are: the built-in folder's, then the data folder's (one of the same id
 /// replaces the built-in one, in its place).
-pub(crate) fn load(builtin: &ArtworkDir, data: &ArtworkDir) -> Vec<Track> {
+pub fn load(builtin: &ArtworkDir, data: &ArtworkDir) -> Vec<Track> {
     let mut tracks: Vec<Track> =
         list(&builtin.music()).into_iter().map(|(id, path)| track(id, path, true)).collect();
     for (id, path) in list(&data.music()) {
@@ -69,7 +69,7 @@ fn track(id: String, path: PathBuf, builtin: bool) -> Track {
 /// A track's title and artist from its file's name (without the extension). `Song_Title(Artist)`
 /// gives "Song Title" by "Artist", underscores read as spaces; any other name is the title as it
 /// is, with no artist (`title-theme` → "title-theme").
-pub(crate) fn title_and_artist(stem: &str) -> (String, Option<String>) {
+pub fn title_and_artist(stem: &str) -> (String, Option<String>) {
     let words = |s: &str| s.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some(open) = stem.strip_suffix(')').and_then(|s| s.rfind('(')) {
         let (title, artist) = (words(&stem[..open]), words(&stem[open + 1..stem.len() - 1]));
@@ -126,7 +126,7 @@ fn list(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Writes the built-in tracks into `dir`'s `music/`, under their names, and removes any track
 /// there that SovEmu no longer ships (the folder is SovEmu's own, never the admin's).
-pub(crate) fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
+pub fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.music())?;
     for (_, path) in list(&dir.music()) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -138,18 +138,6 @@ pub(crate) fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
         std::fs::write(dir.music().join(name), bytes)?;
     }
     Ok(())
-}
-
-/// `/media/music/{id}`: a track, for a signed URL, with range support.
-pub(crate) async fn track_file(
-    axum::extract::State(state): axum::extract::State<crate::AppState>,
-    _user: crate::assets::SignedUser,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    request: axum::extract::Request,
-) -> crate::error::ApiResult<axum::response::Response> {
-    let track = state.appearance().music.iter().find(|t| t.id == id).cloned();
-    let track = track.ok_or_else(|| crate::error::ApiError::not_found("track"))?;
-    crate::api::serve_media(track.path, request).await
 }
 
 #[cfg(test)]

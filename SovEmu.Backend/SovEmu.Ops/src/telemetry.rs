@@ -12,13 +12,10 @@
 //! Unset, nothing is exported and the instruments are no-ops.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result};
-use axum::extract::{MatchedPath, Request};
-use axum::middleware::Next;
-use axum::response::Response;
-use clap::ValueEnum;
+use crate::Result;
+use crate::error::Context;
 use opentelemetry::metrics::{Counter, Histogram, ObservableCounter, ObservableGauge};
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{KeyValue, global};
@@ -26,56 +23,36 @@ use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::trace::SdkTracerProvider;
-use tracing::Instrument;
-use tracing::field::Empty;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
-use crate::AppState;
+use crate::Ops;
+use sovemu_config::LogFormat;
 
-pub(crate) const SERVICE: &str = "sovemu-server";
+pub const SERVICE: &str = "sovemu-server";
 
 /// How often the library's numbers (accounts, games per system) are counted for the gauges.
 const LIBRARY_REFRESH: Duration = Duration::from_secs(60);
 
-/// How log lines are written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum LogFormat {
-    /// For a person reading a terminal.
-    Text,
-    /// One JSON object per line, with the span's fields: for a log collector.
-    Json,
-}
-
-impl LogFormat {
-    /// The value of `--log-format` for a worker.
-    pub fn as_arg(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Json => "json",
-        }
-    }
-}
-
 /// How one signal's exports have gone, for the admin Telemetry page: kept by [`Recording`]
 /// as the SDK's export threads call it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ExportStatus {
+pub struct ExportStatus {
     /// When the last export finished.
-    pub(crate) last_at: Option<std::time::SystemTime>,
-    pub(crate) ok: bool,
+    pub last_at: Option<std::time::SystemTime>,
+    pub ok: bool,
     /// The last export's error, credentials in URLs masked.
-    pub(crate) error: Option<String>,
-    pub(crate) exports: u64,
-    pub(crate) failures: u64,
+    pub error: Option<String>,
+    pub exports: u64,
+    pub failures: u64,
 }
 
 static TRACES: Mutex<Option<ExportStatus>> = Mutex::new(None);
 static METRICS: Mutex<Option<ExportStatus>> = Mutex::new(None);
 
 /// The traces' and the metrics' export status (default before the first export).
-pub(crate) fn export_status() -> (ExportStatus, ExportStatus) {
+pub fn export_status() -> (ExportStatus, ExportStatus) {
     let read = |slot: &Mutex<Option<ExportStatus>>| {
         slot.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     };
@@ -111,7 +88,12 @@ fn scrub(message: &str) -> String {
             let start = word[..at].rfind(|c: char| !c.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
             let end =
                 word[at..].find(['"', '\'', ')', ',', ';', '>']).map_or(word.len(), |i| at + i);
-            format!("{}{}{}", &word[..start], crate::redact::url(&word[start..end]), &word[end..])
+            format!(
+                "{}{}{}",
+                &word[..start],
+                sovemu_config::redact::url(&word[start..end]),
+                &word[end..]
+            )
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -170,8 +152,8 @@ impl<E: opentelemetry_sdk::metrics::exporter::PushMetricExporter>
 }
 
 /// The exporters, kept to flush and stop them at exit.
-#[derive(Default)]
-pub(crate) struct Telemetry {
+#[derive(Default, Debug)]
+pub struct Telemetry {
     tracer: Option<SdkTracerProvider>,
     meter: Option<SdkMeterProvider>,
 }
@@ -179,7 +161,7 @@ pub(crate) struct Telemetry {
 impl Telemetry {
     /// Sends what is still buffered. Call outside the async runtime: the exporter's HTTP
     /// client blocks.
-    pub(crate) fn shutdown(self) {
+    pub fn shutdown(self) {
         if let Some(tracer) = self.tracer
             && let Err(e) = tracer.shutdown()
         {
@@ -195,7 +177,7 @@ impl Telemetry {
 
 /// Installs the log subscriber (stderr, and the admin Logs page's `buffer` when there is one),
 /// and the OpenTelemetry exporters when `otel_endpoint` is set.
-pub(crate) fn init(
+pub fn init(
     format: LogFormat,
     otel_endpoint: Option<&str>,
     buffer: Option<std::sync::Arc<crate::logs::LogBuffer>>,
@@ -268,7 +250,8 @@ fn resource() -> Resource {
 }
 
 /// The instruments recorded as things happen (the gauges are read by [`observe`]).
-pub(crate) struct Metrics {
+#[derive(Debug)]
+pub struct Metrics {
     /// `http.server.request.duration`: seconds per API request, by method, route and status.
     pub requests: Histogram<f64>,
     /// `sovemu.sessions.started`: game sessions started, by system.
@@ -278,13 +261,11 @@ pub(crate) struct Metrics {
     /// `sovemu.sessions.ended`: game sessions ended, by system, core and reason (`crashed`
     /// counts a core that keeps crashing).
     pub sessions_ended: Counter<u64>,
-    /// `sovemu.job.duration`: seconds each background job's run took, by job and outcome.
-    pub job_duration: Histogram<f64>,
 }
 
 /// Session metrics, as `sovemu_sessions` reports sessions starting and ending.
 #[derive(Debug)]
-pub(crate) struct SessionMetrics;
+pub struct SessionMetrics;
 
 impl sovemu_sessions::Observer for SessionMetrics {
     fn session_started(&self, system: &str) {
@@ -307,7 +288,7 @@ impl sovemu_sessions::Observer for SessionMetrics {
 }
 
 /// The instruments, made on first use (after [`init`] has installed the exporter, if any).
-pub(crate) fn metrics() -> &'static Metrics {
+pub fn metrics() -> &'static Metrics {
     static METRICS: OnceLock<Metrics> = OnceLock::new();
     METRICS.get_or_init(|| {
         let meter = global::meter(SERVICE);
@@ -331,12 +312,6 @@ pub(crate) fn metrics() -> &'static Metrics {
                 .u64_counter("sovemu.sessions.ended")
                 .with_description("Game sessions ended, by why.")
                 .build(),
-            job_duration: meter
-                .f64_histogram("sovemu.job.duration")
-                .with_unit("s")
-                .with_description("How long background jobs' runs took, by job and outcome.")
-                .with_boundaries(vec![1.0, 5.0, 30.0, 60.0, 300.0, 900.0, 3600.0, 14400.0])
-                .build(),
         }
     })
 }
@@ -344,13 +319,14 @@ pub(crate) fn metrics() -> &'static Metrics {
 /// The gauges, read at each export: sessions running, the sessions the UDP ports allow, accounts
 /// and games per system (counted every minute, so an export never waits on the database). Keep
 /// the returned value for as long as they should be reported.
-pub(crate) struct Gauges {
+#[derive(Debug)]
+pub struct Gauges {
     _gauges: Vec<ObservableGauge<u64>>,
     _counters: Vec<ObservableCounter<u64>>,
     _resources: Vec<ObservableGauge<f64>>,
 }
 
-pub(crate) fn observe(state: &AppState) -> Gauges {
+pub fn observe(state: &Ops) -> Gauges {
     let meter = global::meter(SERVICE);
     let mut gauges = Vec::new();
     let mut counters = Vec::new();
@@ -400,10 +376,10 @@ pub(crate) fn observe(state: &AppState) -> Gauges {
 
     let library: Arc<Mutex<Library>> = Arc::default();
     let counted = library.clone();
-    let db = state.db.clone();
+    let identity = state.identity.clone();
     tokio::spawn(async move {
         loop {
-            match Library::count(&db).await {
+            match Library::count(&identity).await {
                 Ok(now) => *counted.lock().unwrap_or_else(|e| e.into_inner()) = now,
                 Err(e) => tracing::warn!(error = %e, "counting the library for metrics"),
             }
@@ -412,7 +388,7 @@ pub(crate) fn observe(state: &AppState) -> Gauges {
     });
     let users = library.clone();
     // Counted when the library changes (`GameCounts`), not by this loop.
-    let games = state.game_counts.clone();
+    let games = state.catalog.game_counts.clone();
     gauges.push(
         meter
             .u64_observable_gauge("sovemu.users")
@@ -440,7 +416,7 @@ pub(crate) fn observe(state: &AppState) -> Gauges {
 /// nothing is observed when the container's counters cannot be read.
 fn resource_gauges(
     meter: &opentelemetry::metrics::Meter,
-    state: &AppState,
+    state: &Ops,
 ) -> Vec<ObservableGauge<f64>> {
     type Pick = fn(&crate::resources::Usage) -> Option<f64>;
     let gauges: [(&'static str, &'static str, &'static str, Pick); 4] = [
@@ -490,56 +466,9 @@ struct Library {
 }
 
 impl Library {
-    async fn count(db: &sqlx::SqlitePool) -> sqlx::Result<Self> {
-        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(db).await?;
-        Ok(Self { users: users.max(0) as u64 })
+    async fn count(identity: &sovemu_identity::Identity) -> sovemu_identity::Result<Self> {
+        Ok(Self { users: identity.users().await?.len() as u64 })
     }
-}
-
-/// Runs each API request in a `request` span (exported as the server span of its trace) and
-/// records its duration. A route layer, so the route is the pattern (`/media/games/{id}/{kind}`),
-/// never a path with ids in it.
-pub(crate) async fn trace_request(request: Request, next: Next) -> Response {
-    let method = request.method().clone();
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or_else(|| "unmatched".to_owned(), |p| p.as_str().to_owned());
-    let span = tracing::info_span!(
-        "request",
-        otel.name = %format!("{method} {route}"),
-        otel.kind = "server",
-        http.request.method = %method,
-        http.route = %route,
-        http.response.status_code = Empty,
-        graphql.operation.name = Empty,
-        graphql.operation.type = Empty,
-        user.id = Empty,
-        error.type = Empty,
-        otel.status_code = Empty,
-        client.address = Empty,
-    );
-    if let Some(crate::client_ip::ClientIp(Some(ip))) = request.extensions().get() {
-        span.record("client.address", tracing::field::display(ip));
-    }
-    let start = Instant::now();
-    let response = next.run(request).instrument(span.clone()).await;
-    let status = response.status().as_u16();
-    let elapsed = start.elapsed();
-    span.record("http.response.status_code", status);
-    if response.status().is_server_error() {
-        span.record("otel.status_code", "ERROR");
-    }
-    tracing::debug!(parent: &span, status, elapsed_ms = elapsed.as_millis() as u64, "request");
-    metrics().requests.record(
-        elapsed.as_secs_f64(),
-        &[
-            KeyValue::new("http.request.method", method.to_string()),
-            KeyValue::new("http.route", route),
-            KeyValue::new("http.response.status_code", i64::from(status)),
-        ],
-    );
-    response
 }
 
 #[cfg(test)]

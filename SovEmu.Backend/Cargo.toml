@@ -1,10 +1,18 @@
 [workspace]
 resolver = "3"
 members = [
+    "SovEmu.Api",
     "SovEmu.Assets",
+    "SovEmu.Catalog",
+    "SovEmu.Config",
+    "SovEmu.Controllers",
+    "SovEmu.Db",
     "SovEmu.Identity",
+    "SovEmu.Jobs",
     "SovEmu.Ipc",
     "SovEmu.LibretroFfi",
+    "SovEmu.Ops",
+    "SovEmu.Play",
     "SovEmu.PortMapping",
     "SovEmu.Library",
     "SovEmu.Media",
@@ -13,6 +21,7 @@ members = [
     "SovEmu.RetroHost",
     "SovEmu.Server",
     "SovEmu.Sessions",
+    "SovEmu.Settings",
     "SovEmu.TestCore",
     "SovEmu.Worker",
 ]

@@ -112,7 +112,7 @@ impl ResourcesQuery {
     /// Admins: the server's host and how much of its CPU and memory is in use.
     async fn server_resources(&self, ctx: &Context<'_>) -> Result<ServerResources> {
         admin(ctx).await?;
-        let r = &state(ctx).resources;
+        let r = &state(ctx).ops.resources;
         let h = &r.host;
         let latest = r.latest();
         let usage_note = match latest {
@@ -163,7 +163,7 @@ impl ResourcesQuery {
         ctx: &Context<'_>,
         range: ResourceRange,
     ) -> Result<ResourceHistory> {
-        use crate::resources::{Range, Resource};
+        use sovemu_ops::resources::{Range, Resource};
         admin(ctx).await?;
         let state = state(ctx);
         let range = match range {
@@ -172,7 +172,7 @@ impl ResourcesQuery {
             ResourceRange::Week => Range::Week,
             ResourceRange::Month => Range::Month,
         };
-        let h = state.resources.history(&state.db, range).await.map_err(|e| gql(e.into()))?;
+        let h = state.ops.resources.history(&state.db, range).await.map_err(|e| gql(e.into()))?;
         Ok(ResourceHistory {
             from: h.from,
             to: h.to,

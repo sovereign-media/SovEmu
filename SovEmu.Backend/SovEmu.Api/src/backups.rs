@@ -1,9 +1,9 @@
 //! Backups (`backups`): the backups kept, where and how often they are made, and deleting one.
 //! One is made by the `BACKUP` job (`runJob`); one is restored only at startup, from
-//! `SovEmu__Backups__RestoreFrom` (`backup.rs`).
+//! `SovEmu__Backups__RestoreFrom` (`sovemu_ops::backup`).
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// A backup kept.
 #[derive(SimpleObject)]
@@ -41,7 +41,7 @@ impl BackupsQuery {
         let me = admin(ctx).await?;
         let state = state(ctx);
         let dir = state.config.backup_dir();
-        let files = crate::backup::list(&dir).map_err(ApiError::internal).api()?;
+        let files = sovemu_ops::backup::list(&dir).map_err(ApiError::internal).api()?;
         Ok(Backups {
             dir: dir.display().to_string(),
             interval_hours: state.config.backup_interval_hours as f64,
@@ -74,7 +74,7 @@ impl BackupsMutation {
     async fn delete_backup(&self, ctx: &Context<'_>, name: String) -> Result<bool> {
         let me = admin(ctx).await?;
         let dir = state(ctx).config.backup_dir();
-        if !crate::backup::delete(&dir, &name).map_err(ApiError::internal).api()? {
+        if !sovemu_ops::backup::delete(&dir, &name).map_err(ApiError::internal).api()? {
             return Err(gql(ApiError::not_found("backup")));
         }
         record(

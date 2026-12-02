@@ -1,7 +1,20 @@
 //! Each user's display filter per system (docs/DISPLAY_FILTERS.md).
 
 use super::*;
-use crate::display_filters::{DisplayFilter, SystemDisplayFilter};
+use sovemu_play::display_filters::DisplayFilter;
+
+/// A system's filter for the user.
+#[derive(SimpleObject)]
+pub(super) struct SystemDisplayFilter {
+    system: ID,
+    filter: DisplayFilter,
+}
+
+impl From<sovemu_play::display_filters::SystemDisplayFilter> for SystemDisplayFilter {
+    fn from(f: sovemu_play::display_filters::SystemDisplayFilter) -> Self {
+        Self { system: f.system.into(), filter: f.filter }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct DisplayFiltersQuery;
@@ -12,7 +25,8 @@ impl DisplayFiltersQuery {
     /// here is drawn `SHARP`.
     async fn display_filters(&self, ctx: &Context<'_>) -> Result<Vec<SystemDisplayFilter>> {
         let user = user(ctx).await?;
-        crate::display_filters::list(state(ctx), &user).await.api()
+        let filters = sovemu_play::display_filters::list(&state(ctx).play, &user).await.api()?;
+        Ok(filters.into_iter().map(Into::into).collect())
     }
 }
 
@@ -31,6 +45,9 @@ impl DisplayFiltersMutation {
         filter: DisplayFilter,
     ) -> Result<SystemDisplayFilter> {
         let user = user(ctx).await?;
-        crate::display_filters::set(state(ctx), &user, &system, filter).await.api()
+        sovemu_play::display_filters::set(&state(ctx).play, &user, &system, filter)
+            .await
+            .api()
+            .map(Into::into)
     }
 }

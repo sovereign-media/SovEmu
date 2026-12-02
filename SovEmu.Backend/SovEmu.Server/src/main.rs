@@ -4,60 +4,14 @@
 //! its own `sovemu-worker session` process (see [`workers`]), which streams to the browser over
 //! WebRTC on a UDP port of its own.
 
-mod about;
-mod activity;
-mod admin;
-mod api;
-mod appearance;
 mod assets;
-mod attention;
-mod auth;
-mod backup;
-mod capabilities;
-mod cheats;
-mod client_events;
-mod client_ip;
-mod codec;
-mod collections;
-mod configuration;
-mod controllers;
-mod controls;
-mod cores;
-mod db;
-mod decode_times;
-mod display_filters;
-mod error;
-mod failures;
-mod graphql;
-mod home;
 #[cfg(test)]
 mod http_tests;
-mod jobs;
-mod library;
-mod logs;
-mod metadata;
-mod music;
-mod notices;
+mod media;
 mod ops;
-mod patches;
-mod paths;
-mod play_stats;
-mod port_mapping;
 #[cfg(test)]
 mod query_plans;
-mod redact;
-mod relay;
-mod releases;
-mod resources;
-mod search;
-mod settings;
-mod storage;
-mod streaming;
-mod structured;
-mod telemetry;
-mod user_details;
 
-use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -69,909 +23,17 @@ use axum::http::header::CACHE_CONTROL;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
-use clap::Parser;
-use sovemu_library::{bios, cache, decorations, mirror};
+use sovemu_catalog::{Catalog, metadata, releases};
+use sovemu_library::{bios, cache};
+use sovemu_ops::{Ops, activity, backup, logs, telemetry};
+use sovemu_play::{Play, decode_times, failures, play_stats, port_mapping, relay};
 use sovemu_sessions::{encoders, gpu, workers};
-use sqlx::SqlitePool;
 use tower_http::services::{ServeDir, ServeFile};
 
 use sovemu_sessions::workers::{WorkerConfig, Workers};
 
-#[derive(Debug, Clone, Parser)]
-#[command(name = "sovemu-server", version, about = "SovEmu: console emulation over WebRTC")]
-pub struct Config {
-    /// Address for the web client and API.
-    #[arg(long, env = "SovEmu__Http__Listen", default_value = "0.0.0.0:8080")]
-    pub http: SocketAddr,
-
-    /// Where SovEmu keeps its database, saves and BIOS files (`system/`).
-    #[arg(long, env = "SovEmu__Paths__Data", default_value = "data")]
-    pub data_dir: PathBuf,
-
-    /// The ROM library: one folder per system (`nes/`, `snes/`, …). Default: `<data-dir>/roms`.
-    #[arg(long = "roms-dir", env = "SovEmu__Paths__Library")]
-    roms: Option<PathBuf>,
-
-    /// BIOS files, one folder per system named like its ROM folder (`psx/`, `ps2/` …).
-    /// Default: `<data-dir>/bios`.
-    #[arg(long = "bios-dir", env = "SovEmu__Paths__Bios")]
-    bios: Option<PathBuf>,
-
-    /// Directory of libretro cores (`<name>_libretro.so`).
-    #[arg(long, env = "SovEmu__Paths__Cores", default_value = "cores")]
-    pub cores_dir: PathBuf,
-
-    /// The built web client (`.web`, from `scripts/fetch-web.sh`).
-    #[arg(long, env = "SovEmu__Paths__Web")]
-    pub web_dir: Option<PathBuf>,
-
-    /// Decoration (bezel) folders in Batocera's layout, besides `<data>/artwork/decorations` and
-    /// the built-in one: a `decorations` folder on the NAS, say. One per index (`__0`, `__1`); for
-    /// the same file the first folder wins, and the built-in set comes last.
-    #[arg(long, env = "SovEmu__Decorations__Directories", value_delimiter = ',')]
-    pub decorations_dirs: Vec<PathBuf>,
-
-    /// The built-in artwork, laid out as `<data>/artwork` (the image sets
-    /// `/opt/sovemu/artwork`): backgrounds, system photos, the `sovemu` decorations and the
-    /// ESRB icons. Unset: written into `<data>/cache/builtin-artwork` at startup.
-    #[arg(long, env = "SovEmu__Paths__BuiltInArtwork")]
-    pub artwork_builtin: Option<PathBuf>,
-
-    /// The decoration set games are framed with: `sovemu` (built in), a set from the
-    /// decoration folders, or `none`. Per system: `SovEmu__Systems__<id>__Decoration`.
-    #[arg(long, env = "SovEmu__Decorations__Set", default_value = decorations::BUILTIN)]
-    pub decoration: String,
-
-    /// The background behind every screen, for everyone: a background's name (`dither`,
-    /// `lattice`, `screens`, or a file's name in the background folders), `random` (a different
-    /// one each visit) or `none`. Unset: the admin's choice on the Appearance page, else `random`.
-    #[arg(long, env = "SovEmu__Appearance__Background")]
-    pub background: Option<String>,
-
-    /// Background folders besides `<data>/artwork/backgrounds`: images (WebP, PNG, JPEG) named as they
-    /// are offered (`sunset-beach.png` is "Sunset beach"). One per index (`__0`, `__1`); for the same name
-    /// the first folder wins, and any wins over a built-in one.
-    #[arg(long, env = "SovEmu__Appearance__BackgroundDirectories", value_delimiter = ',')]
-    pub backgrounds_dirs: Vec<PathBuf>,
-
-    /// Writes the built-in artwork into this folder and exits (the image's build runs it, into
-    /// `/opt/sovemu/artwork`).
-    #[arg(long, hide = true)]
-    pub write_artwork: Option<PathBuf>,
-
-    /// The worker binary. Default: `sovemu-worker` next to this binary.
-    #[arg(long, env = "SovEmu__Paths__Worker")]
-    worker: Option<PathBuf>,
-
-    /// UDP ports for game sessions, one per concurrent session: `FIRST-LAST`.
-    #[arg(long, env = "SovEmu__Streaming__Udp__Ports", default_value = "50000-50009", value_parser = parse_ports)]
-    pub udp_ports: (u16, u16),
-
-    /// Address workers bind their UDP ports on.
-    #[arg(long, env = "SovEmu__Streaming__Udp__Bind", default_value = "0.0.0.0")]
-    pub udp_bind: IpAddr,
-
-    /// The DSCP value every game's packets are marked with, so Wi-Fi access points (and
-    /// routers that honour it) send them ahead of ordinary traffic: 34 (AF41, interactive
-    /// video, the access point's video queue) by default, 46 for its voice queue, 0 for none.
-    #[arg(long, env = "SovEmu__Streaming__Udp__Dscp", default_value_t = 34,
-          value_parser = clap::value_parser!(u8).range(0..=63))]
-    pub udp_dscp: u8,
-
-    /// The IP address browsers send media to: in a container, the host's address.
-    #[arg(long, env = "SovEmu__Streaming__AdvertiseAddress")]
-    pub advertise_ip: Option<IpAddr>,
-
-    /// Games are offered over IPv6 too, so a player with IPv6 connects straight to them: `auto`
-    /// (the host's global IPv6 address, when the session ports bind every address and there is
-    /// one), `off`, or the address to offer.
-    #[arg(long, env = "SovEmu__Streaming__AdvertiseAddressV6", default_value = "auto")]
-    pub advertise_ipv6: sovemu_ipc::net::Ipv6Advertise,
-
-    /// Ask the home router (UPnP or NAT-PMP) to forward the session ports and the relay's port
-    /// to this server, so players away from home reach it with nothing set up on the router.
-    #[arg(long, env = "SovEmu__Network__PortMapping", default_value_t = true, action = clap::ArgAction::Set)]
-    pub port_mapping: bool,
-
-    /// How to use the library: `direct` (play from it as is: local disk or a share on the LAN),
-    /// `cache` (a slow, remote share: keep what is played on local disk) or `mirror` (keep a
-    /// full local copy, synced in the background, and play from that).
-    #[arg(long, env = "SovEmu__Library__Mode", value_enum, default_value_t = LibraryMode::Direct)]
-    pub library_mode: LibraryMode,
-
-    /// `cache` mode: keep up to this many GiB on local disk (default 20 in that mode).
-    #[arg(long, env = "SovEmu__Library__Cache__MaxGigabytes")]
-    pub cache_gb: Option<u64>,
-
-    /// `mirror` mode: only these systems, by id, one per index (`__0=nes`, `__1=snes`). Default:
-    /// all.
-    #[arg(long, env = "SovEmu__Library__Mirror__Systems", value_delimiter = ',')]
-    pub mirror_systems: Vec<String>,
-
-    /// The game-information sources, asked in index order (`__0`, `__1`): `fbneo` (FinalBurn
-    /// Neo's DATs, arcade and Neo Geo names) and `screenscraper` (needs its developer
-    /// credentials).
-    #[arg(
-        long,
-        env = "SovEmu__Metadata__Sources",
-        value_delimiter = ',',
-        default_value = "fbneo,screenscraper"
-    )]
-    pub metadata_sources: Vec<String>,
-
-    /// Look games up again once their information is this many days old, with the lookup that
-    /// follows each scan (0: never; a game is looked up once).
-    #[arg(long, env = "SovEmu__Metadata__RefreshDays", default_value_t = 0)]
-    pub metadata_refresh_days: u32,
-
-    /// ScreenScraper developer id and password (request them from screenscraper.fr).
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__DevId")]
-    pub screenscraper_devid: Option<String>,
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__DevPassword")]
-    pub screenscraper_devpassword: Option<String>,
-    /// A ScreenScraper user account (optional; raises the daily quota).
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__Username")]
-    pub screenscraper_user: Option<String>,
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__Password")]
-    pub screenscraper_password: Option<String>,
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__Url", default_value = sovemu_library::info::screenscraper::DEFAULT_BASE)]
-    pub screenscraper_url: String,
-
-    /// Resolved: in `mirror` mode the share being mirrored (and `roms_dir` is the mirror).
-    #[arg(skip)]
-    pub source_dir: Option<PathBuf>,
-
-    /// End a session after this many seconds with no client connected.
-    #[arg(long, env = "SovEmu__Sessions__IdleTimeoutSeconds", default_value_t = 300)]
-    pub idle_timeout: u64,
-
-    /// Mark the session cookie `Secure` (set when served over HTTPS).
-    #[arg(long, env = "SovEmu__Http__SecureCookies")]
-    pub secure_cookies: bool,
-
-    /// How log lines are written to stderr: `text` for a person, `json` (one object per line,
-    /// with the request's or session's fields) for a log collector. Workers log the same way.
-    #[arg(long, env = "SovEmu__Logging__Format", value_enum, default_value_t = telemetry::LogFormat::Text)]
-    pub log_format: telemetry::LogFormat,
-
-    /// An OpenTelemetry collector's OTLP/HTTP address (`http://otel-collector:4318`): traces
-    /// go to `/v1/traces` and metrics to `/v1/metrics`. Unset: nothing is exported. The
-    /// standard `OTEL_*` variables (service name, resource attributes, headers, export
-    /// interval) apply on top.
-    #[arg(long, env = "SovEmu__Telemetry__Otlp__Endpoint")]
-    pub otel_endpoint: Option<String>,
-
-    /// The admin account, created at startup if missing; its password is kept in step with
-    /// this setting. With it set there is no first-run setup page.
-    #[arg(long, env = "SovEmu__Authentication__AdminUsername")]
-    pub admin_username: Option<String>,
-    #[arg(long, env = "SovEmu__Authentication__AdminPassword")]
-    pub admin_password: Option<String>,
-
-    /// The key that signs the file URLs the API hands out (artwork, videos, screenshots). Unset:
-    /// one is generated on first run and kept in `<data>/server.json`. Changing it invalidates
-    /// every URL handed out until clients ask again.
-    #[arg(long, env = "SovEmu__Assets__SecretKey")]
-    pub asset_key: Option<String>,
-
-    /// The secret the server's sign-in (OpenID Connect) key is derived from: it signs the ID
-    /// tokens apps receive. Unset: one is generated on first run and kept in
-    /// `<data>/server.json`.
-    #[arg(long, env = "SovEmu__Authentication__TokenSigningKey")]
-    pub token_key: Option<String>,
-
-    /// The addresses people reach the server at, one per index (`__0=https://games.example.com`,
-    /// `__1=http://192.168.1.10:8080`; a single one may be given without an index). Each is an
-    /// issuer of sign-in tokens, and a browser can sign in only at one of them. Unset: `localhost`, `127.0.0.1`
-    /// and `SovEmu__Streaming__AdvertiseAddress` on the HTTP port.
-    #[arg(long, env = "SovEmu__Http__PublicUrl", value_delimiter = ',')]
-    pub public_url: Vec<String>,
-
-    /// Whether the apps may sign in with a username and password (`POST /oauth/password`),
-    /// beside signing in with a code shown on the screen (the device grant).
-    #[arg(long, env = "SovEmu__Authentication__PasswordSignIn", default_value_t = true, action = clap::ArgAction::Set)]
-    pub password_sign_in: bool,
-
-    /// Whether what goes wrong on a client (a connection that failed, a stalled picture, a
-    /// screen that crashed), sent with `reportClientEvents`, is logged and kept for the admin
-    /// Client errors page. Off, they are dropped.
-    #[arg(long, env = "SovEmu__ClientErrors__Enabled", default_value_t = true, action = clap::ArgAction::Set)]
-    pub client_events: bool,
-
-    /// How long an app's access token lasts, in minutes, before it refreshes it. Signing out
-    /// and role changes apply at once regardless: every request checks its token.
-    #[arg(long, env = "SovEmu__Authentication__Tokens__AccessTokenMinutes", default_value_t = 60)]
-    pub access_token_minutes: u32,
-
-    /// How long a just-used refresh token is still honoured, in seconds: two tabs or requests
-    /// refreshing at once get the same new tokens. Presenting it after this ends the sign-in (a
-    /// copied token). 0: strictly once.
-    #[arg(long, env = "SovEmu__Authentication__Tokens__RefreshRetrySeconds", default_value_t = 30)]
-    pub refresh_retry_seconds: u64,
-
-    /// How long a signed file URL stays valid, in hours (rounded to the hour, so URLs are
-    /// cacheable).
-    #[arg(long, env = "SovEmu__Assets__UrlHours", default_value_t = 24)]
-    pub asset_url_hours: u64,
-
-    /// Rescan the library every this many minutes (0: only at startup).
-    #[arg(long, env = "SovEmu__Library__ScanIntervalMinutes", default_value_t = 60)]
-    pub scan_interval_minutes: u64,
-
-    /// `mirror` mode: sync every this many minutes (0: only at startup).
-    #[arg(long, env = "SovEmu__Library__Mirror__IntervalMinutes", default_value_t = 360)]
-    pub mirror_interval_minutes: u64,
-
-    /// Look up game information for new games after every scan.
-    #[arg(long, env = "SovEmu__Metadata__AutoLookup", default_value_t = true, action = clap::ArgAction::Set)]
-    pub metadata_auto: bool,
-
-    /// Video bitrate a game stream starts at, kbit/s. It then follows the connection (up
-    /// while there is headroom, down on congestion) and the client (down while its decoder
-    /// falls behind), between the floor and the ceiling.
-    #[arg(long, env = "SovEmu__Streaming__Video__Kbps", default_value_t = 5000)]
-    pub video_kbps: u32,
-
-    /// The lowest video bitrate a stream adapts down to, kbit/s.
-    #[arg(long, env = "SovEmu__Streaming__Video__MinKbps", default_value_t = 300)]
-    pub video_min_kbps: u32,
-
-    /// The highest video bitrate a stream adapts up to, kbit/s (never below the starting rate).
-    #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
-    pub video_max_kbps: u32,
-
-    /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On SovEmu's
-    /// clips 6 sent the closest picture of the real-time speeds; 8 is only slightly behind and
-    /// encodes faster (sovereign-media/SovEmu#342).
-    #[arg(long, env = "SovEmu__Streaming__Video__CpuUsed", default_value_t = 6,
-          allow_negative_numbers = true, value_parser = clap::value_parser!(i32).range(-9..=9))]
-    pub video_cpu_used: i32,
-
-    /// The lowest quantizer (libvpx's `rc_min_quantizer`, 0 to 63), which rate control never
-    /// goes below. Lower lets a frame with bits to spare come closer to the source, for more
-    /// bits where the bitrate has room; busy scenes, already held by the bitrate, are unchanged.
-    #[arg(long, env = "SovEmu__Streaming__Video__MinQuantizer", default_value_t = 2,
-          value_parser = clap::value_parser!(u32).range(0..=63))]
-    pub video_min_quantizer: u32,
-
-    /// libvpx's error-resilient mode: a lost frame damages less, but in VP9 it also turns off
-    /// probability adaptation between frames, which cost about a fifth more bits for the same
-    /// picture on the test clips (#342).
-    #[arg(long, env = "SovEmu__Streaming__Video__ErrorResilient", default_value_t = false,
-          action = clap::ArgAction::Set)]
-    pub video_error_resilient: bool,
-
-    /// Send the systems sent with the 2× pre-scale (the 2D ones, by default) in 4:4:4 (VP9
-    /// profile 1) to a client that takes it, unscaled: every pixel's colour in a quarter the
-    /// pixels. On the 2D test clips it beat doubled VP8 at every bitrate, about a quarter less
-    /// colour error in as many bits, and on a Fire TV Stick it decoded in half the time (#342).
-    /// The Android app takes it (it decodes VP9 itself); a client that does not is sent 4:2:0,
-    /// doubled. A 3D system's frames reach the encoder in 4:2:0, so they never go in 4:4:4.
-    #[arg(long, env = "SovEmu__Streaming__Video__Chroma444", default_value_t = true,
-          action = clap::ArgAction::Set)]
-    pub video_chroma_444: bool,
-
-    /// Opus audio bitrate for game streams, kbit/s.
-    #[arg(long, env = "SovEmu__Streaming__Audio__Kbps", default_value_t = 128)]
-    pub audio_kbps: u32,
-
-    /// How many days a sign-in lasts before signing in again (an app's, from signing in:
-    /// refreshing does not extend it; the browser's at the server). 0: until signed out.
-    #[arg(long, env = "SovEmu__Authentication__SessionDays", default_value_t = 90)]
-    pub session_days: u32,
-
-    /// Failed sign-ins per username before it is locked out (0: never).
-    #[arg(long, env = "SovEmu__Authentication__Lockout__MaxFailures", default_value_t = sovemu_identity::MAX_FAILURES)]
-    pub login_max_failures: u32,
-
-    /// How long a locked-out username waits, and the window failures are counted in.
-    #[arg(long, env = "SovEmu__Authentication__Lockout__Minutes", default_value_t = 5)]
-    pub login_lockout_minutes: u64,
-
-    /// Failed sign-ins from one address, across usernames, before it is locked out (0: never).
-    /// Behind a reverse proxy, list it in `SovEmu__Network__TrustedProxyNetwork`, or every client is the proxy.
-    #[arg(long, env = "SovEmu__Authentication__Lockout__MaxFailuresPerAddress", default_value_t = sovemu_identity::MAX_FAILURES_PER_IP)]
-    pub login_max_failures_per_ip: u32,
-
-    /// Reverse proxies whose `X-Forwarded-For` is believed: addresses or ranges, one per index
-    /// (`__0=10.0.0.0/8`, `__1=172.16.0.0/12`). Default: none, so the client is the
-    /// connection's address.
-    #[arg(long, env = "SovEmu__Network__TrustedProxyNetwork", value_delimiter = ',')]
-    pub trusted_proxies: Vec<client_ip::Network>,
-
-    /// Database upkeep every this many minutes: expired sign-ins deleted, the query planner's
-    /// statistics refreshed and the write-ahead log folded back into the database (0: never).
-    #[arg(long, env = "SovEmu__Jobs__MaintenanceIntervalMinutes", default_value_t = 60)]
-    pub maintenance_interval_minutes: u64,
-
-    /// Where backups are kept (default `<data>/backups`). A backup holds the database, the
-    /// signing keys and every save: keep it somewhere as safe as they are.
-    #[arg(long, env = "SovEmu__Backups__Directory")]
-    pub backup_dir: Option<PathBuf>,
-
-    /// A backup every this many hours (0: none on a schedule; the admin's button still makes one).
-    #[arg(long, env = "SovEmu__Backups__IntervalHours", default_value_t = 0)]
-    pub backup_interval_hours: u64,
-
-    /// Backups kept, the newest (0: every one).
-    #[arg(long, env = "SovEmu__Backups__Keep", default_value_t = 7)]
-    pub backup_keep: u32,
-
-    /// A backup to restore at startup, before the database opens. What was there is moved into
-    /// `<data>/before-restore-<time>/`, and each backup is restored once, however often the
-    /// server restarts with this set.
-    #[arg(long, env = "SovEmu__Backups__RestoreFrom")]
-    pub restore_from: Option<PathBuf>,
-
-    /// Days of background-job history kept (each scan, sync, lookup and upkeep run, on the
-    /// admin Jobs page); maintenance deletes older runs (0: kept for ever).
-    #[arg(long, env = "SovEmu__Jobs__RetentionDays", default_value_t = 30)]
-    pub job_history_days: u32,
-
-    /// Days of the activity log kept (sign-ins, games started and ended, admin changes, on the
-    /// admin Activity page); maintenance deletes older entries (0: kept for ever).
-    #[arg(long, env = "SovEmu__ActivityLog__RetentionDays", default_value_t = 90)]
-    pub activity_history_days: u32,
-
-    /// Lines of the server's log kept in memory for the admin Logs page (its own and its game
-    /// sessions'); 0 keeps none and turns the page's view off. Lines go to stderr regardless.
-    #[arg(long, env = "SovEmu__Logging__BufferLines", default_value_t = 2000)]
-    pub log_buffer_lines: usize,
-
-    /// Days of client errors kept (what the apps reported, on the admin Client errors page);
-    /// maintenance deletes older ones (0: kept for ever).
-    #[arg(long, env = "SovEmu__ClientErrors__RetentionDays", default_value_t = 30)]
-    pub client_event_days: u32,
-
-    /// Seconds between readings of the container's CPU and memory, for the admin Resources page
-    /// and the OpenTelemetry gauges (0: not read).
-    #[arg(long, env = "SovEmu__SystemResources__SampleSeconds", default_value_t = 5)]
-    pub resource_sample_seconds: u32,
-
-    /// Days of CPU and memory history kept (a row per minute); maintenance deletes older rows
-    /// (0: kept for ever).
-    #[arg(long, env = "SovEmu__SystemResources__RetentionDays", default_value_t = 30)]
-    pub resource_history_days: u32,
-
-    /// Delete accounts not declared in `SovEmu__Users__*` (or `SovEmu__Authentication__AdminUsername`) at
-    /// startup, so the environment is the whole list of users.
-    #[arg(long, env = "SovEmu__Users__Prune")]
-    pub users_prune: bool,
-
-    /// How long a worker may take to load a core and game, seconds.
-    #[arg(long, env = "SovEmu__Sessions__StartTimeoutSeconds", default_value_t = 120)]
-    pub worker_start_timeout: u64,
-
-    /// How long a worker may take to write its saves and exit when its session ends, seconds,
-    /// before it is killed. A 3D core (PCSX2) can take several seconds to tear down.
-    #[arg(long, env = "SovEmu__Sessions__StopTimeoutSeconds", default_value_t = 15)]
-    pub worker_stop_timeout: u64,
-
-    /// Rewind history per session, seconds (0 turns rewind off).
-    #[arg(long, env = "SovEmu__Sessions__Rewind__Seconds", default_value_t = 60)]
-    pub rewind_seconds: u32,
-
-    /// Memory cap for one session's rewind history, MiB.
-    #[arg(long, env = "SovEmu__Sessions__Rewind__MaxMegabytes", default_value_t = 64)]
-    pub rewind_max_mb: u32,
-
-    /// The files one session's worker may have open (0: as many as the server may). Per system,
-    /// `SovEmu__Systems__<id>__Limits__OpenFiles`.
-    #[arg(long, env = "SovEmu__Sessions__Limits__OpenFiles", default_value_t = DEFAULT_OPEN_FILES)]
-    pub limit_open_files: u64,
-
-    /// Give each session's worker a cgroup of its own, for its CPU, thread and memory limits,
-    /// when the server's cgroup is delegated to it (writable by its user: a systemd unit with
-    /// `Delegate=yes`, rootless Podman). A stock Docker or Kubernetes container has none; the
-    /// worker's own memory and open-file limits hold either way.
-    #[arg(long, env = "SovEmu__Sessions__Limits__Cgroups", default_value_t = true,
-          action = clap::ArgAction::Set)]
-    pub limit_cgroups: bool,
-
-    /// Fast-forward speed (frames emulated per frame shown).
-    #[arg(long, env = "SovEmu__Sessions__FastForward", default_value_t = 4)]
-    pub fast_forward: u32,
-
-    /// Games in the home screen's hero (0 hides it).
-    #[arg(long, env = "SovEmu__Home__FeaturedCount", default_value_t = 8)]
-    pub home_featured: u32,
-
-    /// Games in each of the home screen's rows (recently played, recently added, top rated).
-    #[arg(long, env = "SovEmu__Home__RowLength", default_value_t = 20)]
-    pub home_row: u32,
-
-    /// Frames between VP8 keyframes (lost packets recover sooner with fewer).
-    #[arg(long, env = "SovEmu__Streaming__Video__KeyframeInterval", default_value_t = 600)]
-    pub keyframe_interval: u32,
-
-    /// Testing only: throw away this share (percent) of every game's outgoing video packets,
-    /// as a lossy link would, to see how a stream recovers. Audio and the connection's own
-    /// packets always go. Leave it at 0.
-    #[arg(long, env = "SovEmu__Streaming__Debug__VideoDropPercent", default_value_t = 0.0)]
-    pub debug_drop_video_percent: f64,
-
-    /// Testing only: hold each of every game's outgoing video packets this many milliseconds,
-    /// as a distant client's link would, so a retransmission arrives late. Leave it at 0.
-    #[arg(long, env = "SovEmu__Streaming__Debug__VideoDelayMilliseconds", default_value_t = 0)]
-    pub debug_delay_video_ms: u32,
-
-    /// Testing only: throw away all of every game's outgoing video packets for this many
-    /// milliseconds once every 10 seconds, as a Wi-Fi dropout would. Leave it at 0.
-    #[arg(long, env = "SovEmu__Streaming__Debug__VideoDropBurstMilliseconds", default_value_t = 0)]
-    pub debug_drop_video_burst_ms: u32,
-
-    /// Testing only: every game's link carries at most this much video, kbit/s, as a slow
-    /// internet connection would: more than that waits, then is thrown away. 0: no limit.
-    #[arg(long, env = "SovEmu__Streaming__Debug__VideoLimitKbps", default_value_t = 0)]
-    pub debug_limit_video_kbps: u32,
-
-    /// Testing only: a folder of `frame_NNNNNN.png` (the encoder bench's captures) that every
-    /// game shows instead of its own picture, the next frame each time it draws, looping. Leave
-    /// it unset.
-    #[arg(long, env = "SovEmu__Streaming__Debug__ReplayFrames")]
-    pub debug_replay_frames: Option<PathBuf>,
-
-    /// Testing only: hold each of every game's outgoing video packets a different time, up
-    /// to this many milliseconds, as Wi-Fi and busy routes do. Leave it at 0.
-    #[arg(long, env = "SovEmu__Streaming__Debug__VideoJitterMilliseconds", default_value_t = 0)]
-    pub debug_jitter_video_ms: u32,
-
-    /// A client that has been silent this many milliseconds and is then heard again was cut
-    /// off (a Wi-Fi dropout): it is sent a keyframe at once, where it would otherwise stall
-    /// until it asked for one. 0 leaves it to the client.
-    #[arg(
-        long,
-        env = "SovEmu__Streaming__Video__DropoutKeyframeMilliseconds",
-        default_value_t = 700
-    )]
-    pub dropout_keyframe_ms: u32,
-
-    /// How long a new player's connection is checked before their game starts, in
-    /// milliseconds: the stream then starts at a rate the link was seen to carry, instead of
-    /// at `SovEmu__Streaming__Video__Kbps` and adapting from there. 0 turns the check off.
-    #[arg(long, env = "SovEmu__Streaming__Probe__Milliseconds", default_value_t = 2000)]
-    pub probe_ms: u32,
-
-    /// The same, for a player on the server's own network, where the link is rarely what
-    /// limits the stream.
-    #[arg(long, env = "SovEmu__Streaming__Probe__LanMilliseconds", default_value_t = 750)]
-    pub probe_lan_ms: u32,
-
-    /// How long a game keeps a player's held buttons and sticks held once their client stops
-    /// refreshing them, in milliseconds: raise it for a lossy remote link, where a burst of
-    /// lost packets would otherwise let go of a held button. Clients refresh held input every
-    /// 100 ms over a channel that does not resend, so 300 is the least (a lost refresh plus
-    /// jitter); 5000 the most, the longest a client that went quiet can leave a button held.
-    #[arg(
-        long,
-        env = "SovEmu__Streaming__Input__LapseMilliseconds",
-        default_value_t = 500,
-        value_parser = clap::value_parser!(u32).range(300..=5000)
-    )]
-    pub input_lapse_ms: u32,
-
-    /// Seconds between each game's `session health` log line while someone is playing (frame
-    /// rate, overrun ticks, encode time, bitrate, input); 0 turns them off. Every game still
-    /// logs a `session summary` when it ends.
-    #[arg(long, env = "SovEmu__Sessions__HealthSeconds", default_value_t = 10)]
-    pub session_health_secs: u32,
-
-    /// How many failed games (a load error, a crash, a worker that had to be killed) the admin
-    /// Sessions page keeps, with the core's last log lines; 0 keeps none. In memory: the log
-    /// has every one.
-    #[arg(long, env = "SovEmu__Sessions__FailuresKept", default_value_t = 50)]
-    pub session_failures: usize,
-
-    /// `cache` mode: games larger than this (MiB) are copied before starting, smaller ones
-    /// are played from the share while the copy runs.
-    #[arg(long, env = "SovEmu__Library__Cache__LargeGameMegabytes", default_value_t = 64)]
-    pub cache_large_game_mb: u64,
-
-    /// Files copied at once by the mirror sync.
-    #[arg(long, env = "SovEmu__Library__CopyThreads", default_value_t = 4)]
-    pub copy_threads: usize,
-
-    /// Region preference for game information, one per index, most preferred first.
-    #[arg(
-        long,
-        env = "SovEmu__Metadata__Regions",
-        value_delimiter = ',',
-        default_value = "us,wor,eu,ss,uk,jp"
-    )]
-    pub metadata_regions: Vec<String>,
-
-    /// Language preference for descriptions, one per index, most preferred first.
-    #[arg(
-        long,
-        env = "SovEmu__Metadata__Languages",
-        value_delimiter = ',',
-        default_value = "en,wor"
-    )]
-    pub metadata_languages: Vec<String>,
-
-    /// Box art and videos downloaded at once by the background job that follows a lookup
-    /// (never more than the sources' accounts allow).
-    #[arg(long, env = "SovEmu__Artwork__MaxConcurrentDownloads", default_value_t = 4)]
-    pub artwork_downloads: usize,
-
-    /// Box art is asked for at most this many pixels wide and high, the size the largest screen
-    /// shows it at (0: full size, as scanned).
-    #[arg(long, env = "SovEmu__Artwork__MaxPixels", default_value_t = 1000)]
-    pub artwork_max_px: u32,
-
-    /// Quality of the lossy WebP artwork is made in, box art on download and the copies made
-    /// at each client's width (1-100).
-    #[arg(long, env = "SovEmu__Artwork__WebpQuality", default_value_t = 80, value_parser = clap::value_parser!(u8).range(1..=100))]
-    pub artwork_webp_quality: u8,
-
-    /// Download gameplay videos for games with none of their own.
-    #[arg(long, env = "SovEmu__Metadata__Videos", default_value_t = true, action = clap::ArgAction::Set)]
-    pub metadata_videos: bool,
-
-    /// Pause between ScreenScraper requests, milliseconds, when the account does not say how
-    /// many it may make a minute.
-    #[arg(
-        long,
-        env = "SovEmu__Metadata__ScreenScraper__DelayMilliseconds",
-        default_value_t = 1200
-    )]
-    pub screenscraper_delay_ms: u64,
-
-    /// At most this many ScreenScraper requests at once (0: as many as the account allows).
-    #[arg(long, env = "SovEmu__Metadata__ScreenScraper__Threads", default_value_t = 0)]
-    pub screenscraper_threads: usize,
-
-    /// The GPU for 3D systems (N64, Dreamcast, GameCube, PS2): `auto` (the first GPU that
-    /// works, else software rendering), `software` (Mesa's llvmpipe), `off` (no 3D systems) or
-    /// a render node such as `/dev/dri/renderD128`. Probed at startup.
-    #[arg(long, env = "SovEmu__Rendering__Gpu", default_value = "auto")]
-    pub gpu: String,
-
-    /// Users declared as `SovEmu__Users__<n>__Username` / `__PASSWORD` / `__ADMIN`.
-    #[arg(skip)]
-    pub users: Vec<structured::UserSpec>,
-
-    /// Per-system overrides declared as `SovEmu__Systems__<id>__Core` / `__ENABLED` /
-    /// `__OPTIONS__<name>`.
-    #[arg(skip)]
-    pub systems: std::collections::BTreeMap<String, structured::SystemSpec>,
-
-    /// Default controller mappings declared as `SovEmu__Controllers__<n>__Id` / `__BINDINGS` /
-    /// `__NAME`, which win over the admin page's.
-    #[arg(skip)]
-    pub controllers: Vec<controllers::ControllerSpec>,
-
-    /// Shared collections declared as `SovEmu__Collections__<n>__Name` / `__GAMES__<m>`, kept in
-    /// step after each scan and locked on the admin page.
-    #[arg(skip)]
-    pub collections: Vec<structured::CollectionSpec>,
-
-    /// Resolved from `roms` after parsing.
-    #[arg(skip)]
-    pub roms_dir: PathBuf,
-
-    /// Where each value came from, for the startup log and the admin Configuration page.
-    #[arg(skip)]
-    pub(crate) given: configuration::Given,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LibraryMode {
-    Direct,
-    Cache,
-    Mirror,
-}
-
-/// Settings that hold secrets: redacted in the startup log and on the Configuration page. They
-/// come as any other setting, from Docker or Kubernetes secrets put in the environment.
-const SECRETS: &[&str] = &[
-    "SovEmu__Authentication__AdminPassword",
-    "SovEmu__Assets__SecretKey",
-    "SovEmu__Metadata__ScreenScraper__DevPassword",
-    "SovEmu__Metadata__ScreenScraper__Password",
-    "SovEmu__Authentication__TokenSigningKey",
-];
-
-impl Config {
-    /// The VP9 encoder's settings every session shares, as the workers take them.
-    pub(crate) fn video(&self) -> encoders::VideoSettings {
-        encoders::VideoSettings {
-            cpu_used: self.video_cpu_used,
-            min_quantizer: self.video_min_quantizer,
-            error_resilient: self.video_error_resilient,
-            chroma_444: self.video_chroma_444,
-        }
-    }
-
-    /// Whether VP9 is tuned for screen content for a system's games: the system's own setting
-    /// (`SovEmu__Systems__<id>__ScreenContent`), else SovEmu's choice for it (on for the 2D
-    /// systems, off for the 3D ones, #342).
-    pub(crate) fn screen_content_for(&self, system: &sovemu_library::systems::System) -> bool {
-        self.systems
-            .get(system.id)
-            .and_then(|s| s.screen_content)
-            .unwrap_or_else(|| system.default_screen_content())
-    }
-
-    /// Parses the command line and the environment, keeping where each value came from.
-    pub fn parse_with_sources<I, T>(args: I) -> Self
-    where
-        I: IntoIterator<Item = T>,
-        T: Into<std::ffi::OsString> + Clone,
-    {
-        use clap::{CommandFactory, FromArgMatches};
-        let matches = Self::command().get_matches_from(args);
-        let mut config = Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-        config.given = configuration::Given::from_matches(&matches);
-        config
-    }
-
-    /// The addresses sign-in works at: `SovEmu__Http__PublicUrl`, else this host's own on the HTTP
-    /// port.
-    pub fn public_urls(&self) -> Vec<String> {
-        if !self.public_url.is_empty() {
-            return self
-                .public_url
-                .iter()
-                .map(|u| u.trim().trim_end_matches('/').to_owned())
-                .collect();
-        }
-        let port = self.http.port();
-        let mut urls = vec![format!("http://localhost:{port}"), format!("http://127.0.0.1:{port}")];
-        if let Some(ip) = self.advertise_ip.filter(|ip| !ip.is_loopback() && !ip.is_unspecified()) {
-            let host = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
-            urls.push(format!("http://{host}:{port}"));
-        }
-        urls
-    }
-
-    /// The decoration set a system's games are framed with (`none`: no frame).
-    pub fn decoration_for(&self, system: &str) -> &str {
-        self.systems.get(system).and_then(|s| s.decoration.as_deref()).unwrap_or(&self.decoration)
-    }
-
-    /// How many times a system's games' pictures are scaled up before they are encoded: the
-    /// system's own setting (`SovEmu__Systems__<id>__Prescale`), else SovEmu's choice for it.
-    pub fn prescale_for(&self, system: &sovemu_library::systems::System) -> u32 {
-        self.systems
-            .get(system.id)
-            .and_then(|s| s.prescale)
-            .unwrap_or_else(|| system.default_prescale())
-    }
-
-    /// Threads a frame of a system's games is encoded on: the system's own setting
-    /// (`SovEmu__Systems__<id>__VideoThreads`), else SovEmu's choice for it.
-    pub fn video_threads_for(&self, system: &sovemu_library::systems::System) -> u32 {
-        self.systems
-            .get(system.id)
-            .and_then(|s| s.video_threads)
-            .unwrap_or_else(|| system.default_video_threads())
-    }
-
-    /// What a system's session workers may use: each limit the system's own setting
-    /// (`SovEmu__Systems__<id>__Limits__*`), else SovEmu's choice for it; open files, the
-    /// system's, else `SovEmu__Sessions__Limits__OpenFiles`, the one limit with no per-system
-    /// default.
-    pub fn limits_for(
-        &self,
-        system: &sovemu_library::systems::System,
-    ) -> sovemu_sessions::limits::Limits {
-        let own = self.systems.get(system.id).map(|s| &s.limits);
-        sovemu_sessions::limits::Limits {
-            memory_mb: own.and_then(|l| l.memory_mb).unwrap_or_else(|| system.default_memory_mb()),
-            cpus: own.and_then(|l| l.cpus).unwrap_or_else(|| system.default_cpus()),
-            threads: own.and_then(|l| l.threads).unwrap_or_else(|| system.default_threads()),
-            open_files: own.and_then(|l| l.open_files).unwrap_or(self.limit_open_files),
-        }
-    }
-
-    /// Where everything lives in the data folder.
-    pub fn paths(&self) -> paths::DataPaths {
-        paths::DataPaths::new(&self.data_dir)
-    }
-
-    /// The background folders, first wins: the configured ones, then
-    /// `<data>/artwork/backgrounds` (the built-in ones come after, `appearance`).
-    pub fn background_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs = self.backgrounds_dirs.clone();
-        dirs.push(self.paths().artwork().backgrounds());
-        dirs
-    }
-
-    /// The decoration folders, first wins: the configured ones, `<data>/artwork/decorations`,
-    /// then the built-in one.
-    pub fn decoration_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs = self.decorations_dirs.clone();
-        dirs.push(self.paths().artwork().decorations());
-        dirs.push(self.builtin_artwork().decorations());
-        dirs
-    }
-
-    /// The built-in artwork folder (`SovEmu__Paths__BuiltInArtwork`, else written into the cache).
-    pub fn builtin_artwork(&self) -> sovemu_library::layout::ArtworkDir {
-        sovemu_library::layout::ArtworkDir::new(
-            self.artwork_builtin
-                .clone()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| self.paths().builtin_artwork()),
-        )
-    }
-
-    /// The artwork folders, first wins: the data folder's, then the built-in one.
-    pub fn artwork_dirs(&self) -> [sovemu_library::layout::ArtworkDir; 2] {
-        [self.paths().artwork(), self.builtin_artwork()]
-    }
-
-    /// Where BIOS files live: `<bios_dir>/<system>/`.
-    pub fn bios_dir(&self) -> PathBuf {
-        // `SovEmu__Paths__Bios=` (empty) means the default, not the working directory.
-        self.bios
-            .clone()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| self.paths().bios())
-    }
-
-    /// Where backups are kept: `SovEmu__Backups__Directory`, else `<data>/backups`.
-    pub fn backup_dir(&self) -> PathBuf {
-        self.backup_dir
-            .clone()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| self.paths().backups())
-    }
-
-    /// A secret's value, by its variable.
-    fn secret(&self, var: &str) -> Option<&str> {
-        match var {
-            "SovEmu__Authentication__AdminPassword" => &self.admin_password,
-            "SovEmu__Assets__SecretKey" => &self.asset_key,
-            "SovEmu__Authentication__TokenSigningKey" => &self.token_key,
-            "SovEmu__Metadata__ScreenScraper__DevPassword" => &self.screenscraper_devpassword,
-            "SovEmu__Metadata__ScreenScraper__Password" => &self.screenscraper_password,
-            _ => return None,
-        }
-        .as_deref()
-    }
-
-    /// Treats empty secrets as unset (`--admin-password ""`).
-    pub fn clear_empty_secrets(&mut self) {
-        for var in SECRETS {
-            let slot = self.secret_mut(var).expect("every secret has a field");
-            if slot.as_deref().is_some_and(str::is_empty) {
-                *slot = None;
-            }
-        }
-    }
-
-    fn secret_mut(&mut self, var: &str) -> Option<&mut Option<String>> {
-        Some(match var {
-            "SovEmu__Authentication__AdminPassword" => &mut self.admin_password,
-            "SovEmu__Assets__SecretKey" => &mut self.asset_key,
-            "SovEmu__Authentication__TokenSigningKey" => &mut self.token_key,
-            "SovEmu__Metadata__ScreenScraper__DevPassword" => &mut self.screenscraper_devpassword,
-            "SovEmu__Metadata__ScreenScraper__Password" => &mut self.screenscraper_password,
-            _ => return None,
-        })
-    }
-
-    /// The effective settings, grouped, secrets redacted: logged at startup so a deployment's
-    /// configuration can be checked without guessing (`configuration::summary`).
-    pub fn summary(&self) -> String {
-        configuration::summary(self)
-    }
-
-    /// The STUN servers games and clients ask, as `stun:host:port` ([`STUN_SERVERS`]).
-    pub fn stun_urls(&self) -> Vec<String> {
-        STUN_SERVERS.iter().map(|s| (*s).to_owned()).collect()
-    }
-}
-
-/// The STUN servers each game and client asks for its public address: free public ones that
-/// need no account, Cloudflare's, then Google's. Not a setting, by decision: remote play works
-/// with nothing configured, and there is nothing to get wrong. Tests ask none (no internet).
-const STUN_SERVERS: &[&str] = if cfg!(test) {
-    &[]
-} else {
-    &["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"]
-};
-
-fn parse_ports(s: &str) -> Result<(u16, u16), String> {
-    let (a, b) = s.split_once('-').unwrap_or((s, s));
-    let (a, b): (u16, u16) = (
-        a.trim().parse().map_err(|_| format!("bad port {a:?}"))?,
-        b.trim().parse().map_err(|_| format!("bad port {b:?}"))?,
-    );
-    if a == 0 || b < a {
-        return Err(format!("bad port range {s:?}"));
-    }
-    Ok((a, b))
-}
-
-#[derive(Clone)]
-pub struct AppState {
-    pub db: SqlitePool,
-    pub config: Arc<Config>,
-    pub workers: Arc<Workers>,
-    pub cache: Arc<cache::Cache>,
-    pub metadata: Arc<metadata::Metadata>,
-    pub mirror: Arc<std::sync::Mutex<mirror::SyncStatus>>,
-    /// Where 3D systems render, decided at startup.
-    pub gpu: Arc<gpu::GpuStatus>,
-    /// What the startup encoder test found.
-    pub encoders: Arc<encoders::EncoderTest>,
-    /// What each core offers as settings, probed once.
-    pub core_info: Arc<settings::CoreInfoCache>,
-    /// The GraphQL schema (cheap to clone: shared).
-    pub(crate) schema: graphql::ApiSchema,
-    /// Signs the file URLs the API hands out, and checks them on `/media/…`.
-    pub assets: Arc<sovemu_assets::AssetSigner>,
-    /// The decoration sets found, listed again after each library scan.
-    pub decorations: Arc<std::sync::RwLock<Arc<decorations::Decorations>>>,
-    /// The backgrounds and system photos found, listed again after each library scan.
-    pub(crate) appearance: Arc<std::sync::RwLock<Arc<appearance::Appearance>>>,
-    /// Accounts and sign-in (`sovemu_identity`).
-    pub identity: sovemu_identity::Identity,
-    /// Each user's allowance of client events (`client_events`).
-    pub(crate) client_events: Arc<client_events::ClientEvents>,
-    /// Background jobs: scans, syncs, lookups, upkeep (`jobs`).
-    pub(crate) jobs: jobs::Jobs,
-    /// The host's facts and the container's CPU and memory readings (`resources`).
-    pub(crate) resources: Arc<resources::Monitor>,
-    /// The data folder's last measurement, for the Storage page (`storage`).
-    pub(crate) storage: Arc<storage::StorageCache>,
-    /// Games per system, counted when the library changes (`library`).
-    pub(crate) game_counts: Arc<library::GameCounts>,
-    /// Each system's box shape, from the library's own boxes (`library`).
-    pub(crate) box_shapes: Arc<library::BoxShapes>,
-    /// The most recent games that failed, for the Sessions page (`failures`).
-    pub(crate) failures: Arc<failures::Failures>,
-    /// Who did what, and when (`activity`).
-    pub(crate) activity: activity::Activity,
-    /// When this server process started (Unix seconds), for its uptime.
-    pub(crate) started_at: f64,
-    /// The server's recent log, when `SovEmu__Logging__BufferLines` keeps any (`logs`).
-    pub(crate) logs: Option<Arc<logs::LogBuffer>>,
-    /// The built-in TURN relay, unless its port was taken (`relay`).
-    pub(crate) relay: Option<Arc<relay::RelayState>>,
-    /// Asking the home router to forward ports, unless `SovEmu__Network__PortMapping` is off
-    /// (`port_mapping`).
-    pub(crate) port_mapping: Option<Arc<sovemu_port_mapping::PortMapper>>,
-}
-
-impl AppState {
-    /// The decoration sets as last listed.
-    pub fn decorations(&self) -> Arc<decorations::Decorations> {
-        self.decorations.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// The backgrounds and system photos as last listed.
-    pub(crate) fn appearance(&self) -> Arc<appearance::Appearance> {
-        self.appearance.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Lists the background and photo folders again (an image may have been added).
-    pub(crate) fn reload_appearance(&self) {
-        let fresh = Arc::new(appearance::Appearance::load(
-            &self.config.background_dirs(),
-            &self.config.builtin_artwork(),
-            &self.config.paths().artwork().systems(),
-            &self.config.paths().artwork(),
-        ));
-        *self.appearance.write().unwrap_or_else(|e| e.into_inner()) = fresh;
-    }
-
-    /// Lists the decoration folders again (a set may have been added).
-    pub fn reload_decorations(&self) {
-        let fresh = Arc::new(decorations::Decorations::load(&self.config.decoration_dirs()));
-        *self.decorations.write().unwrap_or_else(|e| e.into_inner()) = fresh;
-    }
-}
-
-impl std::fmt::Debug for AppState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppState").finish_non_exhaustive()
-    }
-}
+pub(crate) use sovemu_api::AppState;
+pub(crate) use sovemu_config::{Config, LibraryMode, structured};
 
 pub fn router(state: AppState) -> Router {
     // The API is GraphQL. Files (artwork, videos, save screenshots) are plain HTTP, at URLs
@@ -979,20 +41,20 @@ pub fn router(state: AppState) -> Router {
     // probe. Every route runs in a traced `request` span
     // (the web client's static files, the fallback, do not).
     let mut app = Router::new()
-        .route("/graphql", get(graphql::graphiql).post(graphql::handler))
+        .route("/graphql", get(sovemu_api::graphiql).post(sovemu_api::handler))
         // Files, at the signed URLs the API hands out (assets.rs): no cookie, the signature says
         // whose they are.
         .merge(
             Router::new()
-                .route("/media/games/{id}/{kind}", get(api::game_media))
-                .route("/media/games/{id}/{kind}/{width}", get(api::game_media_width))
-                .route("/media/games/{id}/saves/{slot}", get(api::state_screenshot))
-                .route("/media/decorations/{set}/{*path}", get(api::decoration_file))
-                .route("/media/backgrounds/{id}", get(appearance::background_file))
-                .route("/media/systems/{id}", get(appearance::photo_file))
-                .route("/media/music/{id}", get(music::track_file))
-                .route("/media/ratings/esrb/{file}", get(api::esrb_file))
-                .route("/media/backups/{name}", get(admin::backup_file))
+                .route("/media/games/{id}/{kind}", get(media::game_media))
+                .route("/media/games/{id}/{kind}/{width}", get(media::game_media_width))
+                .route("/media/games/{id}/saves/{slot}", get(media::state_screenshot))
+                .route("/media/decorations/{set}/{*path}", get(media::decoration_file))
+                .route("/media/backgrounds/{id}", get(media::background_file))
+                .route("/media/systems/{id}", get(media::photo_file))
+                .route("/media/music/{id}", get(media::track_file))
+                .route("/media/ratings/esrb/{file}", get(media::esrb_file))
+                .route("/media/backups/{name}", get(media::backup_file))
                 .route_layer(middleware::from_fn_with_state(
                     state.clone(),
                     assets::require_signature,
@@ -1002,8 +64,11 @@ pub fn router(state: AppState) -> Router {
         .with_state(state.clone())
         // Sign-in: OpenID Connect discovery, `/oauth/…` and the device page (sovemu_identity).
         .merge(state.identity.router())
-        .route_layer(middleware::from_fn(telemetry::trace_request))
-        .route_layer(middleware::from_fn_with_state(state.clone(), client_ip::remember));
+        .route_layer(middleware::from_fn(ops::trace_request))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            sovemu_api::client_ip::remember,
+        ));
     // The web client is one page (`index.html`) that routes its screens itself, so every other
     // path is answered with it; its fingerprinted assets are served as files, a missing one 404.
     if let Some(dir) = &state.config.web_dir {
@@ -1026,11 +91,6 @@ async fn cache_headers(request: Request, next: Next) -> Response {
     response.headers_mut().entry(CACHE_CONTROL).or_insert(HeaderValue::from_static(value));
     response
 }
-
-/// `SovEmu__Sessions__Limits__OpenFiles`'s default: many times what a session opens (23 on
-/// the 2D systems, as measured in docs/research/worker-limits-2026-11.md), well under what a
-/// container allows (Docker's default is over a million).
-const DEFAULT_OPEN_FILES: u64 = 1024;
 
 /// The workers' cgroups, when `SovEmu__Sessions__Limits__Cgroups` is on and the server's cgroup
 /// is delegated to it; logged either way, since without one CPU and thread limits do nothing.
@@ -1100,7 +160,7 @@ fn screenscraper_developer(
 /// builds them ([`sovemu_library::info::build`]); this only gathers their settings.
 fn metadata_providers(
     config: &Config,
-    paths: &paths::DataPaths,
+    paths: &sovemu_config::paths::DataPaths,
 ) -> Result<(Vec<metadata::SharedProvider>, Vec<String>)> {
     use sovemu_library::info::{self, screenscraper};
     let screenscraper = screenscraper_developer(config, builtin_screenscraper()).map(
@@ -1139,15 +199,15 @@ fn metadata_providers(
 /// Writes the built-in artwork into `dir`, laid out as `<data>/artwork`: the backgrounds and
 /// system photos, the `sovemu` decorations, the ESRB icons and the menus' music.
 fn write_builtin_artwork(dir: &sovemu_library::layout::ArtworkDir) -> std::io::Result<()> {
-    appearance::write_builtin(dir)?;
-    music::write_builtin(dir)?;
-    decorations::write_builtin(&dir.decorations())?;
+    sovemu_settings::appearance::write_builtin(dir)?;
+    sovemu_settings::music::write_builtin(dir)?;
+    sovemu_library::decorations::write_builtin(&dir.decorations())?;
     sovemu_library::layout::write_esrb(dir)
 }
 
 pub async fn build_state(mut config: Config) -> Result<AppState> {
     let paths = config.paths();
-    let library = config.roms.clone().unwrap_or_else(|| paths.roms());
+    let library = config.library_dir();
     // `SovEmu__Library__Mirror__Systems=` (empty) means all systems, not a system called "".
     config.mirror_systems.retain(|s| !s.trim().is_empty());
     for s in &mut config.mirror_systems {
@@ -1177,9 +237,12 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
             ),
         }
     }
-    let db = db::open(&paths.database()).await?;
+    let db = sovemu_db::open(&paths.database()).await?;
+    // The stored release labels, up to date (a new column starts empty).
+    releases::refresh(&db).await?;
     let activity = activity::Activity::new(db.clone());
-    let worker_bin = config.worker.clone().unwrap_or_else(default_worker);
+    let worker_bin =
+        config.worker().map(std::path::Path::to_path_buf).unwrap_or_else(default_worker);
     let gpu = gpu::detect(&worker_bin, &config.gpu, &workers::worker_env()).await;
     tracing::info!(summary = %gpu.summary(), "GPU probe");
     // The encoder, run and timed before the server listens: no game starts without it. Timed
@@ -1283,13 +346,6 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     {
         tracing::warn!(error = %e, "writing the built-in artwork");
     }
-    let decorations = Arc::new(decorations::Decorations::load(&config.decoration_dirs()));
-    let appearance = Arc::new(appearance::Appearance::load(
-        &config.background_dirs(),
-        &config.builtin_artwork(),
-        &config.paths().artwork().systems(),
-        &config.paths().artwork(),
-    ));
     let clients = client_ids(&config.data_dir)?;
     let asset_key = sovemu_assets::load_key(config.asset_key.as_deref(), &config.data_dir)?;
     let assets = Arc::new(sovemu_assets::AssetSigner::new(asset_key, config.asset_url_hours));
@@ -1318,8 +374,8 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     )
     .await?;
     reconcile_users(&identity, &config).await?;
-    let jobs = jobs::Jobs::new(db.clone()).await?;
-    let host = tokio::task::spawn_blocking(resources::host::read_system).await?;
+    let jobs = sovemu_jobs::Jobs::new(db.clone()).await?;
+    let host = tokio::task::spawn_blocking(sovemu_ops::resources::host::read_system).await?;
     tracing::info!(
         cpu = host.cpu_model.as_deref().unwrap_or("unknown"),
         cpus = host.usable_cpus,
@@ -1327,37 +383,67 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         features = %host.features.join(","),
         "host"
     );
-    let resources = Arc::new(resources::Monitor::new(host, config.resource_sample_seconds));
-    let core_info = Arc::new(settings::CoreInfoCache::from_manifest(&config.cores_dir));
-    let game_counts = Arc::new(library::GameCounts::load(&db).await?);
-    let box_shapes = Arc::new(library::BoxShapes::load(&db).await?);
+    let resources =
+        Arc::new(sovemu_ops::resources::Monitor::new(host, config.resource_sample_seconds));
     let relay = relay::start(&config).await?;
     let port_mapping = port_mapping::start(&config, relay.as_deref().map(|r| r.port()), forwarded);
+    let config = Arc::new(config);
+    let gpu = Arc::new(gpu);
+    let encoders = Arc::new(encoders);
+    let settings =
+        sovemu_settings::Settings::new(db.clone(), config.clone(), workers.clone(), gpu.clone());
+    let catalog = Catalog::new(
+        db.clone(),
+        config.clone(),
+        metadata,
+        gpu.clone(),
+        jobs.clone(),
+        settings.clone(),
+    )
+    .await?;
+    let play = Play {
+        db: db.clone(),
+        config: config.clone(),
+        workers: workers.clone(),
+        cache: cache::Cache::new(cache_dir, cache_bytes),
+        gpu: gpu.clone(),
+        encoders: encoders.clone(),
+        failures: session_failures,
+        identity: identity.clone(),
+        catalog: catalog.clone(),
+        settings: settings.clone(),
+    };
+    let ops = Ops {
+        db: db.clone(),
+        config: config.clone(),
+        workers: workers.clone(),
+        cache: play.cache.clone(),
+        identity: identity.clone(),
+        jobs: jobs.clone(),
+        catalog: catalog.clone(),
+        play: play.clone(),
+        resources,
+        storage: Arc::default(),
+        client_events: Arc::default(),
+        activity,
+        relay: relay.clone(),
+    };
     Ok(AppState {
         db,
-        config: Arc::new(config),
+        config,
         workers,
-        cache: cache::Cache::new(cache_dir, cache_bytes),
-        metadata,
-        mirror: Arc::default(),
-        gpu: Arc::new(gpu),
-        encoders: Arc::new(encoders),
-        core_info,
-        schema: graphql::schema(),
-        decorations: Arc::new(std::sync::RwLock::new(decorations)),
-        appearance: Arc::new(std::sync::RwLock::new(appearance)),
+        gpu,
+        encoders,
+        schema: sovemu_api::schema(),
         assets,
         identity,
-        client_events: Arc::default(),
-        storage: Arc::default(),
-        game_counts,
-        box_shapes,
-        failures: session_failures,
-        activity,
-        logs: logs::installed(),
-        started_at: client_events::now_unix() as f64,
         jobs,
-        resources,
+        settings,
+        catalog,
+        play,
+        ops,
+        started_at: sovemu_db::now_unix() as f64,
+        logs: logs::installed(),
         relay,
         port_mapping,
     })
@@ -1377,12 +463,12 @@ fn client_ids(data_dir: &std::path::Path) -> Result<sovemu_identity::ClientIds> 
 
 async fn reconcile_users(identity: &sovemu_identity::Identity, config: &Config) -> Result<()> {
     if let (Some(user), Some(password)) = (&config.admin_username, &config.admin_password) {
-        identity.ensure_user(user, password, auth::Role::Admin).await?;
+        identity.ensure_user(user, password, sovemu_identity::Role::Admin).await?;
     }
     for user in &config.users {
         identity.ensure_user(&user.username, &user.password, user.role).await?;
     }
-    let declared = auth::declared_usernames(config);
+    let declared = sovemu_api::auth::declared_usernames(config);
     if config.users_prune {
         if declared.is_empty() {
             anyhow::bail!(
@@ -1510,7 +596,7 @@ async fn shutdown_signal() {
 const JOBS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn main() -> Result<()> {
-    about::started();
+    sovemu_ops::about::started();
     normalize_environment();
     let config = Config::parse_with_sources(std::env::args_os());
     if let Some(dir) = &config.write_artwork {
@@ -1539,13 +625,13 @@ async fn run(mut config: Config) -> Result<()> {
     let addr = config.http;
     let state = build_state(config).await?;
     tracing::info!(summary = %state.config.summary(), "configuration");
-    let _gauges = telemetry::observe(&state);
+    let _gauges = telemetry::observe(&state.ops);
     // The sources' accounts (level, limits), for the Library page before the first lookup.
-    let metadata = state.metadata.clone();
+    let metadata = state.catalog.metadata.clone();
     tokio::spawn(async move { metadata.check_accounts().await });
     // Scans the library in the background: a network library can take minutes, and the last
     // scan's games are already in the database meanwhile.
-    jobs::spawn(&state);
+    sovemu_ops::schedule::spawn(&state.ops);
     let (workers, jobs) = (state.workers.clone(), state.jobs.clone());
     let port_mapping = state.port_mapping.clone();
     if state.config.web_dir.is_none() {
@@ -1573,11 +659,14 @@ async fn run(mut config: Config) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
     use super::*;
 
     #[test]
     fn metadata_sources_are_built_in_order() {
-        let paths = paths::DataPaths::new(std::env::temp_dir().join("sovemu-sources"));
+        let paths =
+            sovemu_config::paths::DataPaths::new(std::env::temp_dir().join("sovemu-sources"));
         let ids = |args: &[&str]| {
             let config = Config::parse_from(["sovemu-server"].iter().chain(args));
             let (providers, notes) = metadata_providers(&config, &paths).unwrap();
@@ -1591,61 +680,6 @@ mod tests {
         let config = Config::parse_from(["sovemu-server", "--metadata-sources", "launchbox"]);
         let err = metadata_providers(&config, &paths).err().unwrap().to_string();
         assert!(err.contains("launchbox") && err.contains("screenscraper"), "{err}");
-    }
-
-    #[test]
-    fn limits_are_the_system_s_then_sovemu_s_choice() {
-        use sovemu_library::systems::by_id;
-        let (nes, gamecube) = (by_id("nes").unwrap(), by_id("gamecube").unwrap());
-        let mut config = Config::parse_from(["sovemu-server"]);
-        let nes_default = config.limits_for(nes);
-        assert_eq!(nes_default.memory_mb, nes.default_memory_mb());
-        assert_eq!(nes_default.cpus, nes.default_cpus());
-        assert_eq!(nes_default.open_files, DEFAULT_OPEN_FILES);
-        assert!(
-            config.limits_for(gamecube).memory_mb > nes_default.memory_mb,
-            "3D systems get more memory than the NES"
-        );
-        config.systems.insert(
-            "gamecube".into(),
-            structured::SystemSpec {
-                limits: structured::LimitsSpec {
-                    memory_mb: Some(6000),
-                    open_files: Some(4096),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        );
-        let gc = config.limits_for(gamecube);
-        assert_eq!((gc.memory_mb, gc.open_files), (6000, 4096), "the system's wins");
-        assert_eq!(gc.cpus, gamecube.default_cpus(), "each limit on its own");
-        assert_eq!(config.limits_for(nes).memory_mb, nes.default_memory_mb(), "only its system");
-        // No sessions-wide limit but open files: one would override every system's measured one.
-        for gone in ["--limit-memory-mb", "--limit-cpus", "--limit-threads"] {
-            assert!(Config::try_parse_from(["sovemu-server", gone, "1"]).is_err(), "{gone}");
-        }
-        let config = Config::parse_from(["sovemu-server", "--limit-cgroups", "false"]);
-        assert!(!config.limit_cgroups);
-    }
-
-    #[test]
-    fn prescale_is_the_system_s_then_sovemu_s_choice() {
-        use sovemu_library::systems::by_id;
-        let (nes, gb, psx) = (by_id("nes").unwrap(), by_id("gb").unwrap(), by_id("psx").unwrap());
-        let mut config = Config::parse_from(["sovemu-server"]);
-        assert_eq!(
-            [nes, gb, psx].map(|s| config.prescale_for(s)),
-            [2, 1, 1],
-            "SovEmu's choice: 2 where it was measured to help"
-        );
-        config.systems.insert(
-            "nes".into(),
-            structured::SystemSpec { prescale: Some(1), ..Default::default() },
-        );
-        assert_eq!(config.prescale_for(nes), 1, "a system's own setting wins");
-        assert_eq!(config.prescale_for(psx), 1, "only its system");
-        assert!(Config::try_parse_from(["sovemu-server", "--video-prescale", "2"]).is_err());
     }
 
     #[test]
@@ -1696,7 +730,8 @@ mod tests {
             }),
         );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let paths = paths::DataPaths::new(std::env::temp_dir().join("sovemu-threads"));
+        let paths =
+            sovemu_config::paths::DataPaths::new(std::env::temp_dir().join("sovemu-threads"));
         let config = Config::parse_from([
             "sovemu-server",
             "--screenscraper-devid",
@@ -1756,136 +791,19 @@ mod tests {
         }
     }
 
+    /// The checked-in schema, which the clients build against, matches the server's. Regenerate
+    /// it with `UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file`.
     #[test]
-    fn secrets_are_redacted_and_empty_ones_unset() {
-        let mut config = Config::parse_from([
-            "sovemu-server",
-            "--admin-username",
-            "boss",
-            "--admin-password",
-            "s3cret",
-            "--screenscraper-password",
-            "",
-        ]);
-        config.clear_empty_secrets();
-        assert_eq!(config.screenscraper_password, None, "empty means unset");
-        let summary = config.summary();
-        assert!(summary.contains("SovEmu__Authentication__AdminPassword=(set)"), "{summary}");
-        assert!(!summary.contains("s3cret"));
-    }
-
-    #[test]
-    fn logs_and_telemetry_settings() {
-        let config = Config::parse_from(["sovemu-server"]);
-        assert_eq!(config.log_format, telemetry::LogFormat::Text);
-        assert_eq!(config.otel_endpoint, None, "nothing is exported unless asked");
-        let config = Config::parse_with_sources([
-            "sovemu-server",
-            "--log-format",
-            "json",
-            "--otel-endpoint",
-            "http://collector:4318",
-        ]);
-        assert_eq!(config.log_format, telemetry::LogFormat::Json);
-        let summary = config.summary();
-        assert!(summary.contains("SovEmu__Logging__Format=json (command line)"), "{summary}");
-        assert!(
-            summary.contains("SovEmu__Telemetry__Otlp__Endpoint=http://collector:4318/"),
-            "{summary}"
-        );
-        let config = Config::parse_with_sources([
-            "sovemu-server",
-            "--otel-endpoint",
-            "https://user:t0k3n@collector:4318/otlp?api-key=k3y",
-        ]);
-        let summary = config.summary();
-        assert!(
-            summary
-                .contains("SovEmu__Telemetry__Otlp__Endpoint=https://***@collector:4318/otlp?***"),
-            "{summary}"
-        );
-        for secret in ["t0k3n", "k3y"] {
-            assert!(!summary.contains(secret), "{secret} in {summary}");
+    fn schema_file_is_current() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.graphql");
+        let sdl = sovemu_api::schema().sdl();
+        if std::env::var_os("UPDATE_SCHEMA").is_some() {
+            std::fs::write(&path, &sdl).unwrap();
         }
-        assert!(Config::try_parse_from(["sovemu-server", "--log-format", "xml"]).is_err());
-    }
-
-    #[test]
-    fn threads_are_the_system_s_then_sovemu_s_choice() {
-        use sovemu_library::systems::by_id;
-        let (snes, ps2) = (by_id("snes").unwrap(), by_id("ps2").unwrap());
-        let mut config = Config::parse_from(["sovemu-server"]);
-        assert_eq!(
-            [snes, ps2].map(|s| config.video_threads_for(s)),
-            [1, 4],
-            "SovEmu's choice: one for 2D, four for 3D"
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            current == sdl,
+            "schema.graphql is out of date: run UPDATE_SCHEMA=1 cargo test -p sovemu-server schema_file"
         );
-        config.systems.insert(
-            "ps2".into(),
-            structured::SystemSpec { video_threads: Some(6), ..Default::default() },
-        );
-        assert_eq!([snes, ps2].map(|s| config.video_threads_for(s)), [1, 6], "only its system");
-        assert!(Config::try_parse_from(["sovemu-server", "--video-threads", "2"]).is_err());
-    }
-
-    #[test]
-    fn the_vp9_settings_default_to_the_bench_s_best() {
-        let config = Config::parse_from(["sovemu-server"]);
-        assert_eq!(config.video_cpu_used, 6);
-        assert_eq!((config.video_error_resilient, config.video_chroma_444), (false, true));
-        let speed = |given: &str| {
-            Config::try_parse_from(["sovemu-server", "--video-cpu-used", given])
-                .map(|c| c.video_cpu_used)
-        };
-        assert_eq!(speed("-9").unwrap(), -9, "a negative value is a speed, not a flag");
-        assert!(speed("10").is_err());
-        // Screen-content tuning: SovEmu's choice (on for 2D, off for 3D), or the system's own.
-        let by_id = |id| sovemu_library::systems::by_id(id).unwrap();
-        let (snes, ps2) = (by_id("snes"), by_id("ps2"));
-        assert_eq!([snes, ps2].map(|s| config.screen_content_for(s)), [true, false]);
-        let mut config = config;
-        config.systems.insert(
-            "ps2".into(),
-            structured::SystemSpec { screen_content: Some(true), ..Default::default() },
-        );
-        assert_eq!([snes, ps2].map(|s| config.screen_content_for(s)), [true, true]);
-        assert!(Config::try_parse_from(["sovemu-server", "--video-screen-content", "x"]).is_err());
-    }
-
-    #[test]
-    fn the_min_quantizer_is_2_unless_set() {
-        assert_eq!(Config::parse_from(["sovemu-server"]).video_min_quantizer, 2);
-        let q = |given: &str| {
-            Config::try_parse_from(["sovemu-server", "--video-min-quantizer", given])
-                .map(|c| c.video_min_quantizer)
-        };
-        assert_eq!(q("0").unwrap(), 0);
-        assert!(q("64").is_err());
-    }
-
-    #[test]
-    fn input_lapse_is_bounded() {
-        assert_eq!(Config::parse_from(["sovemu-server"]).input_lapse_ms, 500);
-        let lapse = |ms: &str| {
-            Config::try_parse_from(["sovemu-server", "--input-lapse-ms", ms])
-                .map(|c| c.input_lapse_ms)
-        };
-        assert_eq!(lapse("2000").unwrap(), 2000);
-        assert_eq!(lapse("300").unwrap(), 300);
-        assert_eq!(lapse("5000").unwrap(), 5000);
-        // Below 300 an ordinary lost refresh would let go of a held button; above 5000 a client
-        // that went quiet would hold one too long.
-        assert!(lapse("299").is_err());
-        assert!(lapse("5001").is_err());
-        assert!(lapse("0").is_err());
-    }
-
-    #[test]
-    fn port_ranges() {
-        assert_eq!(parse_ports("50000-50009"), Ok((50000, 50009)));
-        assert_eq!(parse_ports("6000"), Ok((6000, 6000)));
-        assert!(parse_ports("10-5").is_err());
-        assert!(parse_ports("0-5").is_err());
-        assert!(parse_ports("x").is_err());
     }
 }

@@ -17,7 +17,7 @@ use super::artwork::MAX_ATTEMPTS;
 
 /// What a lookup found for one kind of a game's media.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Found {
+pub enum Found {
     /// A link, from this source.
     Link(MediaRef, &'static str),
     /// A source that has this kind found the game without one.
@@ -25,7 +25,7 @@ pub(crate) enum Found {
 }
 
 /// Records what a lookup found for one kind of a game's media (see the module's notes).
-pub(crate) async fn record(
+pub async fn record(
     db: &SqlitePool,
     game_id: i64,
     kind: MediaKind,
@@ -84,13 +84,13 @@ pub(crate) async fn record(
 
 /// What a source answered about a game: found, not found, or failed and why.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Answer {
+pub enum Answer {
     Found,
     NotFound,
     Failed(String),
 }
 
-pub(crate) async fn record_lookup(
+pub async fn record_lookup(
     db: &SqlitePool,
     game_id: i64,
     source: &str,
@@ -118,7 +118,7 @@ pub(crate) async fn record_lookup(
 
 /// Which downloads [`queue`] queues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Downloads {
+pub enum Downloads {
     /// Those waiting already (nothing changes; the downloads start).
     Missing,
     /// Those that failed or gave up: their attempts start again.
@@ -129,7 +129,7 @@ pub(crate) enum Downloads {
 
 /// Queues downloads of `kinds` (empty: every kind), one system's or all, or only `games`' (when
 /// given). Returns how many are queued now in that scope.
-pub(crate) async fn queue(
+pub async fn queue(
     db: &SqlitePool,
     system: Option<&str>,
     kinds: &[MediaKind],
@@ -176,47 +176,47 @@ fn json_keys(kinds: &[MediaKind]) -> String {
 
 /// One kind of media's counts in a system.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct KindCounts {
-    pub(crate) downloaded: u64,
+pub struct KindCounts {
+    pub downloaded: u64,
     /// Waiting to be downloaded, never tried yet.
-    pub(crate) queued: u64,
+    pub queued: u64,
     /// Failed, to be tried again.
-    pub(crate) failing: u64,
-    pub(crate) gave_up: u64,
+    pub failing: u64,
+    pub gave_up: u64,
     /// The source has none.
-    pub(crate) none: u64,
+    pub none: u64,
     /// No source asked yet (games no source knew are not counted: they are not found).
-    pub(crate) not_asked: u64,
+    pub not_asked: u64,
 }
 
 /// A system's game information and media, as they stand.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SystemCounts {
-    pub(crate) system: String,
-    pub(crate) games: u64,
+pub struct SystemCounts {
+    pub system: String,
+    pub games: u64,
     /// Games with information.
-    pub(crate) found: u64,
+    pub found: u64,
     /// Looked up, and no source knew them.
-    pub(crate) not_found: u64,
+    pub not_found: u64,
     /// Never looked up.
-    pub(crate) never: u64,
+    pub never: u64,
     /// Owed a lookup by a source that stopped before reaching them.
-    pub(crate) waiting: u64,
+    pub waiting: u64,
     /// Games whose last lookup at some source failed.
-    pub(crate) lookup_failed: u64,
+    pub lookup_failed: u64,
     /// In [`MediaKind::ALL`]'s order.
-    pub(crate) media: Vec<(MediaKind, KindCounts)>,
+    pub media: Vec<(MediaKind, KindCounts)>,
 }
 
 impl SystemCounts {
     /// Fetches that failed: lookups, and downloads failing or given up.
-    pub(crate) fn errors(&self) -> u64 {
+    pub fn errors(&self) -> u64 {
         self.lookup_failed + self.media.iter().map(|(_, c)| c.failing + c.gave_up).sum::<u64>()
     }
 }
 
 /// Every system's counts, by system id.
-pub(crate) async fn counts(db: &SqlitePool) -> sqlx::Result<Vec<SystemCounts>> {
+pub async fn counts(db: &SqlitePool) -> sqlx::Result<Vec<SystemCounts>> {
     type Info = (String, i64, i64, i64, i64, i64);
     let info: Vec<Info> = sqlx::query_as(
         "SELECT g.system, COUNT(*),
@@ -293,32 +293,32 @@ pub(crate) async fn counts(db: &SqlitePool) -> sqlx::Result<Vec<SystemCounts>> {
 
 /// Which step failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Step {
+pub enum Step {
     Lookup,
     Download,
 }
 
 /// A failed lookup or download.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub(crate) struct Failure {
-    pub(crate) game_id: i64,
-    pub(crate) system: String,
-    pub(crate) title: String,
+pub struct Failure {
+    pub game_id: i64,
+    pub system: String,
+    pub title: String,
     /// `lookup` or `download`.
-    pub(crate) step: String,
+    pub step: String,
     /// The kind of media, for a download.
-    pub(crate) kind: Option<String>,
-    pub(crate) source: Option<String>,
-    pub(crate) reason: String,
+    pub kind: Option<String>,
+    pub source: Option<String>,
+    pub reason: String,
     /// Downloads tried so far (for a download), and whether it gave up.
-    pub(crate) attempts: i64,
-    pub(crate) gave_up: bool,
+    pub attempts: i64,
+    pub gave_up: bool,
     /// When, Unix seconds.
-    pub(crate) at: f64,
+    pub at: f64,
 }
 
 /// The failures, one system's or all, of one step and kind or all, newest first.
-pub(crate) async fn failures(
+pub async fn failures(
     db: &SqlitePool,
     system: Option<&str>,
     step: Option<Step>,
@@ -357,7 +357,7 @@ pub(crate) async fn failures(
 }
 
 /// The games, one system's or all (or only `games`), whose last lookup at some source failed.
-pub(crate) async fn failed_lookups(
+pub async fn failed_lookups(
     db: &SqlitePool,
     system: Option<&str>,
     games: &[i64],
@@ -375,7 +375,7 @@ pub(crate) async fn failed_lookups(
 
 /// Queues again, with one try, each download that gave up more than a day ago: one more failure
 /// gives it up for another day. Returns how many.
-pub(crate) async fn retry_daily(db: &SqlitePool) -> sqlx::Result<u64> {
+pub async fn retry_daily(db: &SqlitePool) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "UPDATE game_media SET state = 'queued', attempts = ?1 - 1, updated_at = datetime('now')
          WHERE state = 'gave_up' AND ref IS NOT NULL
@@ -388,14 +388,14 @@ pub(crate) async fn retry_daily(db: &SqlitePool) -> sqlx::Result<u64> {
 }
 
 /// A downloaded file was recorded: the game shows it, and its download is done.
-pub(crate) async fn downloaded(
+pub async fn downloaded(
     db: &SqlitePool,
     game_id: i64,
     kind: MediaKind,
     file: &str,
     aspect: Option<f64>,
 ) -> sqlx::Result<()> {
-    let mut tx = crate::db::write_tx(db).await?;
+    let mut tx = sovemu_db::write_tx(db).await?;
     let column = kind.key();
     // The column is one of the four kinds' names, never input.
     let set = if kind.is_picture() {
@@ -416,7 +416,7 @@ pub(crate) async fn downloaded(
 }
 
 /// A download failed: one more attempt, and why; it gives up after the last.
-pub(crate) async fn failed(
+pub async fn failed(
     db: &SqlitePool,
     game_id: i64,
     kind: MediaKind,
@@ -445,7 +445,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sovemu-media-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let db = crate::db::open(&dir.join("media.db")).await.unwrap();
+        let db = sovemu_db::open(&dir.join("media.db")).await.unwrap();
         for (id, system) in [(1, "nes"), (2, "nes"), (3, "snes")] {
             sqlx::query(
                 "INSERT INTO games (id, system, path, title, size, modified)

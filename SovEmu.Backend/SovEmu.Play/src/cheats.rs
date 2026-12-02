@@ -1,17 +1,17 @@
 //! Cheat codes per user and game. Enabled codes are sent to the game's session whenever it
 //! starts and whenever they change.
 
-use axum::http::StatusCode;
 use serde::Serialize;
 use sovemu_ipc::Request;
 
-use crate::AppState;
-use crate::auth::User;
-use crate::error::{ApiError, ApiResult};
+use crate::Error;
+use crate::Play;
+use sovemu_identity::User;
 
 /// A cheat code for a game, this user's.
-#[derive(Debug, Serialize, sqlx::FromRow, async_graphql::SimpleObject)]
-pub(crate) struct Cheat {
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject))]
+pub struct Cheat {
     pub id: i64,
     pub description: String,
     pub code: String,
@@ -19,8 +19,8 @@ pub(crate) struct Cheat {
 }
 
 /// The enabled codes for a user's game, in the order they were added.
-pub(crate) async fn enabled_codes(
-    state: &AppState,
+pub async fn enabled_codes(
+    state: &Play,
     user_id: i64,
     game_id: i64,
 ) -> Result<Vec<String>, sqlx::Error> {
@@ -34,7 +34,7 @@ pub(crate) async fn enabled_codes(
 }
 
 /// Sends the current codes to the user's session, if it is playing this game.
-async fn push(state: &AppState, user_id: i64, game_id: i64) -> ApiResult<()> {
+async fn push(state: &Play, user_id: i64, game_id: i64) -> crate::Result<()> {
     let Some(session) = state.workers.for_user(user_id).filter(|s| s.info().game_id == game_id)
     else {
         return Ok(());
@@ -43,11 +43,11 @@ async fn push(state: &AppState, user_id: i64, game_id: i64) -> ApiResult<()> {
     session
         .request(|id| Request::SetCheats { id, codes })
         .await
-        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, format!("{e:#}")))?;
+        .map_err(|e| Error::bad_gateway(format!("{e:#}")))?;
     Ok(())
 }
 
-async fn list_for(state: &AppState, user_id: i64, game_id: i64) -> ApiResult<Vec<Cheat>> {
+async fn list_for(state: &Play, user_id: i64, game_id: i64) -> crate::Result<Vec<Cheat>> {
     Ok(sqlx::query_as::<_, Cheat>(
         "SELECT id, description, code, enabled FROM cheats WHERE user_id = ? AND game_id = ? ORDER BY id",
     )
@@ -57,23 +57,23 @@ async fn list_for(state: &AppState, user_id: i64, game_id: i64) -> ApiResult<Vec
     .await?)
 }
 
-pub(crate) async fn list(state: &AppState, user: &User, game_id: i64) -> ApiResult<Vec<Cheat>> {
+pub async fn list(state: &Play, user: &User, game_id: i64) -> crate::Result<Vec<Cheat>> {
     list_for(state, user.id, game_id).await
 }
 
 /// Adds a cheat (enabled) and returns the game's cheats.
-pub(crate) async fn add(
-    state: &AppState,
+pub async fn add(
+    state: &Play,
     user: &User,
     game_id: i64,
     code: &str,
     description: &str,
-) -> ApiResult<Vec<Cheat>> {
+) -> crate::Result<Vec<Cheat>> {
     let code = code.trim();
     if code.is_empty() || code.len() > 256 {
-        return Err(ApiError::bad_request("a cheat needs a code (up to 256 characters)"));
+        return Err(Error::bad_request("a cheat needs a code (up to 256 characters)"));
     }
-    crate::api::require_game(state, game_id).await?;
+    sovemu_catalog::games::require_game(&state.catalog, game_id).await?;
     sqlx::query("INSERT INTO cheats (user_id, game_id, description, code) VALUES (?, ?, ?, ?)")
         .bind(user.id)
         .bind(game_id)
@@ -86,13 +86,13 @@ pub(crate) async fn add(
 }
 
 /// Turns a cheat on or off and returns the game's cheats.
-pub(crate) async fn set_enabled(
-    state: &AppState,
+pub async fn set_enabled(
+    state: &Play,
     user: &User,
     game_id: i64,
     cheat_id: i64,
     enabled: bool,
-) -> ApiResult<Vec<Cheat>> {
+) -> crate::Result<Vec<Cheat>> {
     let changed =
         sqlx::query("UPDATE cheats SET enabled = ? WHERE id = ? AND user_id = ? AND game_id = ?")
             .bind(enabled)
@@ -103,18 +103,13 @@ pub(crate) async fn set_enabled(
             .await?
             .rows_affected();
     if changed == 0 {
-        return Err(ApiError::not_found("cheat"));
+        return Err(Error::not_found("cheat"));
     }
     push_saved(state, user.id, game_id).await;
     list_for(state, user.id, game_id).await
 }
 
-pub(crate) async fn remove(
-    state: &AppState,
-    user: &User,
-    game_id: i64,
-    cheat_id: i64,
-) -> ApiResult<()> {
+pub async fn remove(state: &Play, user: &User, game_id: i64, cheat_id: i64) -> crate::Result<()> {
     let removed = sqlx::query("DELETE FROM cheats WHERE id = ? AND user_id = ? AND game_id = ?")
         .bind(cheat_id)
         .bind(user.id)
@@ -123,7 +118,7 @@ pub(crate) async fn remove(
         .await?
         .rows_affected();
     if removed == 0 {
-        return Err(ApiError::not_found("cheat"));
+        return Err(Error::not_found("cheat"));
     }
     push_saved(state, user.id, game_id).await;
     Ok(())
@@ -132,8 +127,8 @@ pub(crate) async fn remove(
 /// Hands the saved cheats to a running session. The change is already saved, so a session that
 /// cannot take them (it ended, its worker is busy) is logged, not the caller's error: the next
 /// session starts with them.
-async fn push_saved(state: &AppState, user_id: i64, game_id: i64) {
+async fn push_saved(state: &Play, user_id: i64, game_id: i64) {
     if let Err(e) = push(state, user_id, game_id).await {
-        tracing::warn!(game_id, error = %e.message, "cheats saved, not applied to the session");
+        tracing::warn!(game_id, error = %e.message(), "cheats saved, not applied to the session");
     }
 }

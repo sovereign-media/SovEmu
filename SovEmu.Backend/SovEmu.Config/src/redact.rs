@@ -3,12 +3,12 @@
 //! list of ICE servers, a header list) is shown with the credential masked.
 
 /// What a masked credential reads as.
-pub(crate) const MASK: &str = "***";
+pub const MASK: &str = "***";
 
 /// A URL with any userinfo and query masked: `https://user:token@host/p?key=x` reads
 /// `https://***@host/p?***`. Something that does not parse as a URL is masked whole, since it
 /// cannot be told apart from a credential.
-pub(crate) fn url(raw: &str) -> String {
+pub fn url(raw: &str) -> String {
     let Ok(parsed) = ::url::Url::parse(raw.trim()) else {
         return MASK.to_owned();
     };
@@ -33,7 +33,7 @@ pub(crate) fn url(raw: &str) -> String {
 
 /// The names in an `OTEL_EXPORTER_OTLP_HEADERS`-style list (`key1=value1,key2=value2`), without
 /// their values, which are usually tokens.
-pub(crate) fn header_names(raw: &str) -> Vec<String> {
+pub fn header_names(raw: &str) -> Vec<String> {
     raw.split(',')
         .filter_map(|pair| {
             let name = pair.split_once('=').map_or(pair, |(name, _)| name).trim();

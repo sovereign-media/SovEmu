@@ -14,24 +14,24 @@ use serde::Deserialize;
 
 /// One licence text, and the packages it covers.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub(crate) struct Notice {
+pub struct Notice {
     /// SPDX (`MIT`).
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) crates: Vec<Package>,
-    pub(crate) text: String,
+    pub id: String,
+    pub name: String,
+    pub crates: Vec<Package>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub(crate) struct Package {
-    pub(crate) name: String,
-    pub(crate) version: String,
-    pub(crate) repository: Option<String>,
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub repository: Option<String>,
 }
 
 /// The server's crates, read once: the image's list beside the binary, else the copy built in.
 /// The image's list is not compiled in, so the release compile never waits for cargo-about.
-pub(crate) fn server() -> &'static [Notice] {
+pub fn server() -> &'static [Notice] {
     static NOTICES: OnceLock<Vec<Notice>> = OnceLock::new();
     NOTICES.get_or_init(|| {
         let beside = crate::about::beside_exe("third-party-notices.json")
@@ -51,7 +51,7 @@ pub(crate) fn server() -> &'static [Notice] {
 
 /// The web client's packages, from its build in `web_dir`; none if it has no list (a
 /// development build of the web client, or none served).
-pub(crate) fn web(web_dir: Option<&Path>) -> Vec<Notice> {
+pub fn web(web_dir: Option<&Path>) -> Vec<Notice> {
     let Some(file) = web_dir.map(|d| d.join("third-party-licenses.json")) else {
         return Vec::new();
     };

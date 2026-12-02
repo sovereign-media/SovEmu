@@ -6,12 +6,12 @@ use sqlx::SqlitePool;
 
 /// Keeps what sessions measure. Told by `SovEmu.Sessions` as clients report.
 #[derive(Debug, Clone)]
-pub(crate) struct DecodeTimes {
+pub struct DecodeTimes {
     db: SqlitePool,
 }
 
 impl DecodeTimes {
-    pub(crate) fn new(db: SqlitePool) -> Self {
+    pub fn new(db: SqlitePool) -> Self {
         Self { db }
     }
 }
@@ -21,7 +21,7 @@ impl sovemu_sessions::Observer for DecodeTimes {
         let (device, codec) = (measured.device.to_owned(), measured.codec.to_owned());
         let (mean_ms, samples) = (measured.mean_ms, i64::from(measured.samples));
         let db = self.db.clone();
-        crate::db::write_in_background("decode time", async move {
+        sovemu_db::write_in_background("decode time", async move {
             keep(&db, &device, &codec, mean_ms, samples).await
         });
     }
@@ -29,7 +29,7 @@ impl sovemu_sessions::Observer for DecodeTimes {
 
 /// Keeps a device's mean decode time for a codec, replacing its last, and forgets the times of
 /// sign-ins that have ended.
-pub(crate) async fn keep(
+pub async fn keep(
     db: &SqlitePool,
     device: &str,
     codec: &str,
@@ -49,7 +49,7 @@ pub(crate) async fn keep(
     .await?;
     sqlx::query(
         "DELETE FROM device_decode_times WHERE family_id NOT IN
-           (SELECT family_id FROM oauth_refresh_tokens)",
+           (SELECT family_id FROM sign_in_families)",
     )
     .execute(db)
     .await?;
@@ -57,7 +57,7 @@ pub(crate) async fn keep(
 }
 
 /// What a device has measured, by codec name, in ms a frame.
-pub(crate) async fn of(db: &SqlitePool, device: &str) -> sqlx::Result<Vec<(String, f64)>> {
+pub async fn of(db: &SqlitePool, device: &str) -> sqlx::Result<Vec<(String, f64)>> {
     sqlx::query_as("SELECT codec, decode_ms FROM device_decode_times WHERE family_id = ?")
         .bind(device)
         .fetch_all(db)

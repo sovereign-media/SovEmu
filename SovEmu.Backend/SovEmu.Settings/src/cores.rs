@@ -6,30 +6,32 @@ use std::path::{Path, PathBuf};
 use sovemu_library::cores::{self, CoreLicence};
 use sovemu_library::systems::{self, System};
 
-use crate::AppState;
+use crate::Settings;
 
 /// A system a core plays.
-pub(crate) struct CoreSystem {
-    pub(crate) system: &'static System,
+#[derive(Debug)]
+pub struct CoreSystem {
+    pub system: &'static System,
     /// The core this system's games start with (SovEmu's choice, or `SovEmu__Systems__<id>__Core`).
-    pub(crate) chosen: bool,
+    pub chosen: bool,
 }
 
-pub(crate) struct CoreReport {
+#[derive(Debug)]
+pub struct CoreReport {
     /// Its file name without `_libretro.<ext>`.
-    pub(crate) name: String,
+    pub name: String,
     /// Its file in the cores folder; none when it is shipped but missing here.
-    pub(crate) file: Option<PathBuf>,
+    pub file: Option<PathBuf>,
     /// What the core says it is, and its version (from the image's build-time probe, else
     /// probed now).
-    pub(crate) label: Option<String>,
-    pub(crate) version: Option<String>,
+    pub label: Option<String>,
+    pub version: Option<String>,
     /// It loads: the probe read it.
-    pub(crate) loaded: bool,
-    pub(crate) error: Option<String>,
-    pub(crate) systems: Vec<CoreSystem>,
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub systems: Vec<CoreSystem>,
     /// None for a core the image doesn't ship (added to the cores folder by hand).
-    pub(crate) licence: Option<&'static CoreLicence>,
+    pub licence: Option<&'static CoreLicence>,
 }
 
 /// `fceumm` from `…/fceumm_libretro.so`.
@@ -54,7 +56,7 @@ fn installed(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Every shipped core (in `scripts/cores.list`'s order), then any other found in the cores
 /// folder.
-pub(crate) async fn report(state: &AppState) -> Vec<CoreReport> {
+pub async fn report(state: &Settings) -> Vec<CoreReport> {
     let mut files = installed(&state.config.cores_dir);
     let mut names: Vec<String> = cores::CORES.iter().map(|c| c.name.to_owned()).collect();
     names.extend(files.iter().map(|(n, _)| n.clone()).filter(|n| cores::licence(n).is_none()));
@@ -66,7 +68,7 @@ pub(crate) async fn report(state: &AppState) -> Vec<CoreReport> {
             None => (None, None, false, None),
             Some(path) => match state.core_info.get(&worker, path).await {
                 Ok(info) => (info.name.clone(), info.version.clone(), true, None),
-                Err(e) => (None, None, false, Some(e.message)),
+                Err(e) => (None, None, false, Some(e.message().to_owned())),
             },
         };
         let systems = systems::SYSTEMS
@@ -77,7 +79,7 @@ pub(crate) async fn report(state: &AppState) -> Vec<CoreReport> {
             })
             .map(|system| CoreSystem {
                 system,
-                chosen: crate::api::find_core(state, system)
+                chosen: crate::find_core(&state.config, system)
                     .is_some_and(|p| core_name(&p).as_deref() == Some(name.as_str())),
             })
             .collect();

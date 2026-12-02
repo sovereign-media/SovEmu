@@ -1,7 +1,7 @@
 //! Controller layouts and mappings, the user's and the admin's defaults.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// An admin's change to a controller model's default, on one system or every system.
 fn controller_entry(controller: &str, system: Option<&ID>, what: &str) -> Entry {
@@ -15,7 +15,7 @@ fn controller_entry(controller: &str, system: Option<&ID>, what: &str) -> Entry 
 #[derive(SimpleObject)]
 pub(super) struct ControllerDefaults {
     /// From the environment (locked) and from the admin page.
-    pub(super) mappings: Vec<crate::controllers::ControllerMapping>,
+    pub(super) mappings: Vec<sovemu_play::controllers::ControllerMapping>,
     /// The admin page's defaults as `SovEmu__Controllers__<n>__…` lines.
     pub(super) environment: Vec<String>,
 }
@@ -27,8 +27,8 @@ pub(super) struct ControllersQuery;
 impl ControllersQuery {
     /// Diagrams of the player's controllers, by family (`xbox`, `playstation`, `nintendo`,
     /// `generic`), keyed by input (`south`, `l1` …).
-    async fn controller_layouts(&self) -> Vec<crate::controls::PadLayout> {
-        crate::controls::controller_layouts()
+    async fn controller_layouts(&self) -> Vec<sovemu_controllers::controls::PadLayout> {
+        sovemu_controllers::controls::controller_layouts()
     }
 
     /// Admins: the default controller mappings every user starts from, and the admin's as
@@ -37,8 +37,8 @@ impl ControllersQuery {
         admin(ctx).await?;
         let state = state(ctx);
         Ok(ControllerDefaults {
-            mappings: crate::controllers::defaults(state).await.api()?,
-            environment: crate::controllers::environment_lines(state).await.api()?,
+            mappings: sovemu_play::controllers::defaults(&state.play).await.api()?,
+            environment: sovemu_play::controllers::environment_lines(&state.play).await.api()?,
         })
     }
 
@@ -50,9 +50,11 @@ impl ControllersQuery {
         &self,
         ctx: &Context<'_>,
         system: Option<ID>,
-    ) -> Result<Vec<crate::controllers::ControllerMapping>> {
+    ) -> Result<Vec<sovemu_play::controllers::ControllerMapping>> {
         let user = user(ctx).await?;
-        crate::controllers::list(state(ctx), &user, system.as_ref().map(|s| s.as_str())).await.api()
+        sovemu_play::controllers::list(&state(ctx).play, &user, system.as_ref().map(|s| s.as_str()))
+            .await
+            .api()
     }
 }
 
@@ -69,12 +71,12 @@ impl ControllersMutation {
         controller: String,
         system: Option<ID>,
         #[graphql(default)] name: String,
-        bindings: Vec<crate::controllers::Binding>,
-    ) -> Result<crate::controllers::ControllerMapping> {
+        bindings: Vec<sovemu_controllers::Binding>,
+    ) -> Result<sovemu_play::controllers::ControllerMapping> {
         let user = user(ctx).await?;
         let state = state(ctx);
-        crate::controllers::save(
-            state,
+        sovemu_play::controllers::save(
+            &state.play,
             &user,
             &controller,
             system.as_ref().map(|s| s.as_str()),
@@ -93,12 +95,12 @@ impl ControllersMutation {
         controller: String,
         system: Option<ID>,
         #[graphql(default)] name: String,
-        bindings: Vec<crate::controllers::Binding>,
-    ) -> Result<crate::controllers::ControllerMapping> {
+        bindings: Vec<sovemu_controllers::Binding>,
+    ) -> Result<sovemu_play::controllers::ControllerMapping> {
         let me = admin(ctx).await?;
         let state = state(ctx);
-        let saved = crate::controllers::save_default(
-            state,
+        let saved = sovemu_play::controllers::save_default(
+            &state.play,
             &controller,
             system.as_ref().map(|s| s.as_str()),
             &name,
@@ -118,8 +120,8 @@ impl ControllersMutation {
         system: Option<ID>,
     ) -> Result<bool> {
         let me = admin(ctx).await?;
-        let had = crate::controllers::reset_default(
-            state(ctx),
+        let had = sovemu_play::controllers::reset_default(
+            &state(ctx).play,
             &controller,
             system.as_ref().map(|s| s.as_str()),
         )
@@ -144,8 +146,8 @@ impl ControllersMutation {
         system: Option<ID>,
     ) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::controllers::reset(
-            state(ctx),
+        sovemu_play::controllers::reset(
+            &state(ctx).play,
             &user,
             &controller,
             system.as_ref().map(|s| s.as_str()),

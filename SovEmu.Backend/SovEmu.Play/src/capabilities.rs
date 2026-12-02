@@ -6,11 +6,10 @@
 //! Every reader is strict: a document of another version is refused with a message for the
 //! player, and a stored one that no longer reads is treated as absent, never guessed at.
 
-use async_graphql::{Enum, InputObject, SimpleObject};
 use serde::{Deserialize, Serialize};
 
 /// The document's shape this server reads.
-pub(crate) const VERSION: i32 = 1;
+pub const VERSION: i32 = 1;
 
 /// Most decoder rows a document may carry: one per codec, with room for codecs yet to come.
 const MAX_DECODERS: usize = 16;
@@ -22,24 +21,25 @@ const MAX_DISPLAY: i32 = 16_384;
 /// A video codec a client may decode. The worker encodes VP8 alone today (H.264 was removed,
 /// sovereign-media/SovEmu#336); the rest are named so a client's document need not change when
 /// their encoders arrive.
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::Enum))]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum VideoCodec {
-    #[graphql(name = "VP8")]
+pub enum VideoCodec {
+    #[cfg_attr(feature = "graphql", graphql(name = "VP8"))]
     Vp8,
-    #[graphql(name = "H264")]
+    #[cfg_attr(feature = "graphql", graphql(name = "H264"))]
     H264,
-    #[graphql(name = "VP9")]
+    #[cfg_attr(feature = "graphql", graphql(name = "VP9"))]
     Vp9,
-    #[graphql(name = "AV1")]
+    #[cfg_attr(feature = "graphql", graphql(name = "AV1"))]
     Av1,
-    #[graphql(name = "H265")]
+    #[cfg_attr(feature = "graphql", graphql(name = "H265"))]
     H265,
 }
 
 impl VideoCodec {
     /// Its name in logs and settings (`vp9`, `h264`).
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "vp8",
             Self::H264 => "h264",
@@ -51,50 +51,53 @@ impl VideoCodec {
 }
 
 /// How a client decodes one codec: the decoder it would use for a game's stream.
-#[derive(SimpleObject, InputObject, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[graphql(input_name = "VideoDecoderInput")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(input_name = "VideoDecoderInput"))]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct VideoDecoder {
-    pub(crate) codec: VideoCodec,
+pub struct VideoDecoder {
+    pub codec: VideoCodec,
     /// The device's hardware decodes it; false for a decoder that runs on the CPU.
-    pub(crate) hardware: bool,
+    pub hardware: bool,
     /// The decoder hands over each frame as soon as it is decoded, holding none back.
-    pub(crate) low_latency: bool,
+    pub low_latency: bool,
     /// The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs and the admin's
     /// view: nothing is decided from it. Kept to 80 characters.
-    pub(crate) name: Option<String>,
+    pub name: Option<String>,
 }
 
 /// The screen a client shows games on.
-#[derive(SimpleObject, InputObject, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[graphql(input_name = "DisplayInput")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(input_name = "DisplayInput"))]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Display {
+pub struct Display {
     /// In physical pixels.
-    pub(crate) width: i32,
-    pub(crate) height: i32,
+    pub width: i32,
+    pub height: i32,
     /// Pictures a second.
-    pub(crate) refresh_hz: f64,
+    pub refresh_hz: f64,
 }
 
 /// Everything a client declares about what it can play: one complete document, sent whole with
 /// every `sessionOffer`. The server never reads a missing fact as permission.
-#[derive(SimpleObject, InputObject, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[graphql(input_name = "ClientCapabilitiesInput")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(input_name = "ClientCapabilitiesInput"))]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ClientCapabilities {
+pub struct ClientCapabilities {
     /// The document's shape: 1. A document of any other version is refused (`BAD_REQUEST`,
     /// with a message asking the player to update the app).
-    pub(crate) version: i32,
+    pub version: i32,
     /// Every video codec the client can decode, one row each: the decoder it would use.
-    pub(crate) video_decoders: Vec<VideoDecoder>,
-    pub(crate) display: Display,
+    pub video_decoders: Vec<VideoDecoder>,
+    pub display: Display,
 }
 
 impl ClientCapabilities {
     /// Checks a document a client sent and tidies its decoder names. The error is a message
     /// for the player.
-    pub(crate) fn checked(mut self) -> Result<Self, String> {
+    pub fn checked(mut self) -> Result<Self, String> {
         if self.version != VERSION {
             return Err(format!(
                 "This app reports its capabilities as version {}, and this server reads version \
@@ -125,17 +128,17 @@ impl ClientCapabilities {
     }
 
     /// The document as it is kept.
-    pub(crate) fn to_json(&self) -> String {
+    pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("a capabilities document is plain data")
     }
 
     /// A kept document, if it still reads as one of this server's version.
-    pub(crate) fn from_json(json: &str) -> Option<Self> {
+    pub fn from_json(json: &str) -> Option<Self> {
         serde_json::from_str::<Self>(json).ok()?.checked().ok()
     }
 
     /// The decoders in a line, for logs: `vp8 software, h264 hardware low-latency`.
-    pub(crate) fn summary(&self) -> String {
+    pub fn summary(&self) -> String {
         let rows: Vec<String> = self
             .video_decoders
             .iter()
@@ -164,7 +167,7 @@ fn clean(name: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
 
     fn decoder(codec: VideoCodec, hardware: bool, low_latency: bool, name: &str) -> VideoDecoder {
@@ -173,7 +176,7 @@ pub(crate) mod tests {
 
     /// The Mi TV (Amlogic S7D, Android 14) the server was first tuned on: every codec but VP8
     /// in hardware with a low-latency mode, VP8 on the CPU.
-    pub(crate) fn mi_tv() -> ClientCapabilities {
+    pub fn mi_tv() -> ClientCapabilities {
         ClientCapabilities {
             version: VERSION,
             video_decoders: vec![

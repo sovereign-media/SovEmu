@@ -11,14 +11,14 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sqlx::FromRow;
 
-use crate::AppState;
-use crate::api::Game;
-use crate::auth::User;
-use crate::error::{ApiError, ApiResult};
+use crate::Catalog;
+use crate::Error;
+use crate::games::Game;
+use sovemu_identity::User;
 
 /// A patch for a game.
 #[derive(Debug, Clone, Serialize, FromRow)]
-pub(crate) struct Patch {
+pub struct Patch {
     pub id: i64,
     pub name: String,
     /// Relative to the ROM directory.
@@ -30,7 +30,7 @@ pub(crate) struct Patch {
 
 /// The patch each of a list's games plays for a user: their choice, else the default. Binds the
 /// user's id, then the games' ids (`ids` placeholders).
-pub(crate) fn chosen_sql(ids: usize) -> String {
+pub fn chosen_sql(ids: usize) -> String {
     format!(
         "SELECT gp.game_id, gp.name FROM game_patches gp
          LEFT JOIN patch_choices c ON c.game_id = gp.game_id AND c.user_id = ?
@@ -41,7 +41,7 @@ pub(crate) fn chosen_sql(ids: usize) -> String {
 }
 
 /// Sets `patch` on each of `games` that plays one for this user.
-pub(crate) async fn mark(state: &AppState, user_id: i64, games: &mut [Game]) -> ApiResult<()> {
+pub async fn mark(state: &Catalog, user_id: i64, games: &mut [Game]) -> crate::Result<()> {
     let mut names: HashMap<i64, String> = HashMap::new();
     // SQLite allows thousands of parameters; lists are read in parts well inside that.
     for part in games.chunks(500) {
@@ -60,7 +60,7 @@ pub(crate) async fn mark(state: &AppState, user_id: i64, games: &mut [Game]) -> 
 
 /// A patch as the admin sees it: with its game, and how many players chose it.
 #[derive(Debug, Clone, FromRow)]
-pub(crate) struct PatchUse {
+pub struct PatchUse {
     pub id: i64,
     pub name: String,
     /// Relative to the ROM directory.
@@ -77,7 +77,7 @@ pub(crate) struct PatchUse {
 
 impl PatchUse {
     /// `IPS`, `UPS` or `BPS`, from the file's extension.
-    pub(crate) fn format(&self) -> String {
+    pub fn format(&self) -> String {
         std::path::Path::new(&self.path)
             .extension()
             .map_or_else(String::new, |e| e.to_string_lossy().to_ascii_uppercase())
@@ -85,7 +85,7 @@ impl PatchUse {
 }
 
 /// Every patch in the library, by system, game, then the default first: for the admin.
-pub(crate) async fn all(state: &AppState) -> ApiResult<Vec<PatchUse>> {
+pub async fn all(state: &Catalog) -> crate::Result<Vec<PatchUse>> {
     Ok(sqlx::query_as(
         "SELECT gp.id, gp.name, gp.path, gp.is_default, g.id AS game_id, g.title AS game_title,
                 g.system,
@@ -100,7 +100,7 @@ pub(crate) async fn all(state: &AppState) -> ApiResult<Vec<PatchUse>> {
 }
 
 /// A game's patches: the default first, then by name.
-pub(crate) async fn list(state: &AppState, game_id: i64) -> ApiResult<Vec<Patch>> {
+pub async fn list(state: &Catalog, game_id: i64) -> crate::Result<Vec<Patch>> {
     Ok(sqlx::query_as(
         "SELECT id, name, path, is_default FROM game_patches WHERE game_id = ?
          ORDER BY is_default DESC, name COLLATE NOCASE",
@@ -111,11 +111,11 @@ pub(crate) async fn list(state: &AppState, game_id: i64) -> ApiResult<Vec<Patch>
 }
 
 /// The patch this user plays the game with, if any.
-pub(crate) async fn effective(
-    state: &AppState,
+pub async fn effective(
+    state: &Catalog,
     user_id: i64,
     game_id: i64,
-) -> ApiResult<Option<Patch>> {
+) -> crate::Result<Option<Patch>> {
     Ok(sqlx::query_as(
         "SELECT gp.id, gp.name, gp.path, gp.is_default FROM game_patches gp
          LEFT JOIN patch_choices c ON c.game_id = gp.game_id AND c.user_id = ?
@@ -128,13 +128,13 @@ pub(crate) async fn effective(
 }
 
 /// Plays the game with `patch_id` from now on, or the original (`None`).
-pub(crate) async fn choose(
-    state: &AppState,
+pub async fn choose(
+    state: &Catalog,
     user: &User,
     game_id: i64,
     patch_id: Option<i64>,
-) -> ApiResult<()> {
-    crate::api::require_game(state, game_id).await?;
+) -> crate::Result<()> {
+    crate::games::require_game(state, game_id).await?;
     if let Some(id) = patch_id {
         let belongs: Option<i64> =
             sqlx::query_scalar("SELECT id FROM game_patches WHERE id = ? AND game_id = ?")
@@ -143,7 +143,7 @@ pub(crate) async fn choose(
                 .fetch_optional(&state.db)
                 .await?;
         if belongs.is_none() {
-            return Err(ApiError::not_found("patch"));
+            return Err(Error::not_found("patch"));
         }
     }
     sqlx::query(
@@ -160,6 +160,6 @@ pub(crate) async fn choose(
 
 /// A patch's name as it appears in file names (the worker names the patched copy, and so its
 /// battery save, the same way).
-pub(crate) fn file_label(name: &str) -> String {
+pub fn file_label(name: &str) -> String {
     name.replace(['/', '\\'], "-")
 }

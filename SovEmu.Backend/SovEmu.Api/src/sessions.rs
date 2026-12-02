@@ -1,7 +1,7 @@
 //! Game sessions: starting one and following its start, the WebRTC offer, saves and states, and discs.
 
 use super::*;
-use crate::activity::{Entry, Kind};
+use sovemu_ops::activity::{Entry, Kind};
 
 /// A running game: one worker streaming over WebRTC.
 pub(super) struct SessionNode(pub(super) sovemu_sessions::workers::SessionInfo);
@@ -41,7 +41,7 @@ pub(super) struct SessionFailure {
 }
 
 /// A game being played, as the admin's sessions page shows it.
-pub(super) struct ActiveSessionNode(pub(super) crate::api::ActiveSession);
+pub(super) struct ActiveSessionNode(pub(super) sovemu_play::sessions::ActiveSession);
 
 #[Object(name = "ActiveSession")]
 impl ActiveSessionNode {
@@ -330,7 +330,7 @@ impl IceServer {
     /// (TURN) with the player's own credentials, which last a day, when it runs.
     fn for_player(ctx: &Context<'_>, user: &User) -> Vec<Self> {
         let state = state(ctx);
-        crate::relay::ice_servers(
+        sovemu_play::relay::ice_servers(
             &state.config,
             state.relay.as_deref(),
             user.id,
@@ -442,7 +442,7 @@ impl SessionsQuery {
     /// This user's running game, if any.
     async fn current_session(&self, ctx: &Context<'_>) -> Result<Option<SessionNode>> {
         let user = user(ctx).await?;
-        Ok(crate::api::current_session(state(ctx), &user).map(SessionNode))
+        Ok(sovemu_play::sessions::current_session(&state(ctx).play, &user).map(SessionNode))
     }
 
     /// How far the start `startId` (given to `beginSession`) has got: poll it every 250 ms
@@ -450,11 +450,14 @@ impl SessionsQuery {
     async fn start_progress(&self, ctx: &Context<'_>, start_id: String) -> Result<StartStatus> {
         let user = user(ctx).await?;
         let state = state(ctx);
-        let progress = crate::api::start_progress(state, &user, &start_id).api()?;
+        let progress =
+            sovemu_play::sessions::start_progress(&state.play, &user, &start_id).api()?;
         let session = progress.session.clone();
         let mut status = StartStatus::from(progress);
         status.session = session.and_then(|id| {
-            crate::api::current_session(state, &user).filter(|s| s.id == id).map(SessionNode)
+            sovemu_play::sessions::current_session(&state.play, &user)
+                .filter(|s| s.id == id)
+                .map(SessionNode)
         });
         status.ice_servers = IceServer::for_player(ctx, &user);
         Ok(status)
@@ -463,14 +466,14 @@ impl SessionsQuery {
     /// Admins: every game being played now, oldest first, with how each stream is made.
     async fn active_sessions(&self, ctx: &Context<'_>) -> Result<Vec<ActiveSessionNode>> {
         admin(ctx).await?;
-        let sessions = crate::api::active_sessions(state(ctx)).await.api()?;
+        let sessions = sovemu_play::sessions::active_sessions(&state(ctx).play).await.api()?;
         Ok(sessions.into_iter().map(ActiveSessionNode).collect())
     }
 
     /// Admins: the games that failed most recently, newest first, with the core's last lines.
     async fn session_failures(&self, ctx: &Context<'_>) -> Result<Vec<SessionFailure>> {
         admin(ctx).await?;
-        let failures = crate::failures::recent_with_players(state(ctx)).await.api()?;
+        let failures = sovemu_play::failures::recent_with_players(&state(ctx).play).await.api()?;
         Ok(failures
             .into_iter()
             .map(|(f, username)| SessionFailure {
@@ -513,13 +516,21 @@ impl SessionsMutation {
         let state = state(ctx);
         let address = ctx.data_opt::<crate::client_ip::ClientIp>().and_then(|c| c.0);
         let (log, player) = (state.clone(), user.clone());
-        crate::api::begin_session(state, &user, game_id, &start_id, slot, move |session| {
-            let entry = Entry::new(Kind::GameStarted).about(&session.title).detail(&session.system);
-            log.activity.record(entry.by(&player).from(address));
-        })
+        sovemu_play::sessions::begin_session(
+            &state.play,
+            &user,
+            game_id,
+            &start_id,
+            slot,
+            move |session| {
+                let entry =
+                    Entry::new(Kind::GameStarted).about(&session.title).detail(&session.system);
+                log.ops.activity.record(entry.by(&player).from(address));
+            },
+        )
         .api()?;
         let mut status: StartStatus =
-            crate::api::start_progress(state, &user, &start_id).api()?.into();
+            sovemu_play::sessions::start_progress(&state.play, &user, &start_id).api()?.into();
         status.ice_servers = IceServer::for_player(ctx, &user);
         Ok(status)
     }
@@ -529,7 +540,8 @@ impl SessionsMutation {
     async fn stop_session(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let user = user(ctx).await?;
         let state = state(ctx);
-        let (player, title) = crate::api::stop_session(state, &user, &id).await.api()?;
+        let (player, title) =
+            sovemu_play::sessions::stop_session(&state.play, &user, &id).await.api()?;
         // A player quitting is their game ending (recorded as it ends); an admin stopping
         // someone else's game is the admin's doing.
         if player != user.id {
@@ -553,38 +565,44 @@ impl SessionsMutation {
         id: ID,
         sdp: String,
         client: Option<String>,
-        capabilities: Option<crate::capabilities::ClientCapabilities>,
+        capabilities: Option<sovemu_play::capabilities::ClientCapabilities>,
     ) -> Result<String> {
         let user = user(ctx).await?;
-        let offer = crate::api::Offer { sdp, client, capabilities };
-        crate::api::offer(state(ctx), &user, request_headers(ctx), &id, offer).await.api()
+        let offer = sovemu_play::sessions::Offer { sdp, client, capabilities };
+        sovemu_play::sessions::offer(&state(ctx).play, &user, request_headers(ctx), &id, offer)
+            .await
+            .api()
     }
 
     /// Presses the console's reset button.
     async fn reset_session(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::api::reset(state(ctx), &user, &id).await.api()?;
+        sovemu_play::sessions::reset(&state(ctx).play, &user, &id).await.api()?;
         Ok(true)
     }
 
     /// Changes a multi-disc game's disc (from 1), as when the game asks for the next one.
     async fn set_disc(&self, ctx: &Context<'_>, session_id: ID, disc: u32) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::api::set_disc(state(ctx), &user, &session_id, disc).await.api()?;
+        sovemu_play::sessions::set_disc(&state(ctx).play, &user, &session_id, disc).await.api()?;
         Ok(true)
     }
 
     /// Saves the session's game to a slot (1–9), with a screenshot.
     async fn save_state(&self, ctx: &Context<'_>, session_id: ID, slot: u32) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::api::save_state(state(ctx), &user, &session_id, slot).await.api()?;
+        sovemu_play::sessions::save_state(&state(ctx).play, &user, &session_id, slot)
+            .await
+            .api()?;
         Ok(true)
     }
 
     /// Loads a slot (0 is the auto save) into the session's game.
     async fn load_state(&self, ctx: &Context<'_>, session_id: ID, slot: u32) -> Result<bool> {
         let user = user(ctx).await?;
-        crate::api::load_state(state(ctx), &user, &session_id, slot).await.api()?;
+        sovemu_play::sessions::load_state(&state(ctx).play, &user, &session_id, slot)
+            .await
+            .api()?;
         Ok(true)
     }
 }
