@@ -8,7 +8,7 @@
 --   none        the source was asked (`checked_at`) and has none
 --   queued      a link, waiting to be downloaded (or retried: `attempts` failed so far)
 --   downloaded  `game_metadata.<kind>` is the file
---   gave_up     its download failed 3 times; tried again only when asked
+--   gave_up     its download failed 3 times; tried once a day after that, or when asked
 -- `ref` is the source's own handle for the file (ScreenScraper's URL without credentials), only
 -- ever handed back to that source. `error` says why the last download failed.
 CREATE TABLE game_media (

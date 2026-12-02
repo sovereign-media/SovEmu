@@ -8,7 +8,8 @@
 //! `SovEmu__Artwork__MaxConcurrentDownloads` are fetched at once. A source that is paused or
 //! stopped leaves its files queued, not failed. A file that fails counts an attempt and why
 //! (`error`), and is not tried again in the same run, so tries are spread out; after
-//! [`MAX_ATTEMPTS`] it gives up until an admin asks again. Videos are fetched only with
+//! [`MAX_ATTEMPTS`] it gives up, and is tried once more each day after that
+//! ([`media::retry_daily`]) or when an admin asks. Videos are fetched only with
 //! `SovEmu__Metadata__Videos`. Pictures are asked for at the size they are shown
 //! (`SovEmu__Artwork__MaxPixels`) and kept as lossy WebP.
 
@@ -176,6 +177,12 @@ pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
     // link a lookup found meanwhile is not one of them.
     let mut tried: HashSet<(i64, String, String)> = HashSet::new();
     meta.downloads_again.store(false, Ordering::SeqCst);
+    // What gave up more than a day ago gets one more try.
+    match media::retry_daily(&state.db).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "downloads that gave up: trying them again today"),
+        Err(e) => tracing::warn!(error = %e, "cannot queue the downloads that gave up again"),
+    }
     loop {
         let ready: Vec<&str> = meta
             .providers

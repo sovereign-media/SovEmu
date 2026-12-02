@@ -44,7 +44,7 @@ pub(super) struct MediaCounts {
     pub(super) queued: i32,
     /// Failed, and tried again by the next downloads.
     pub(super) failing: i32,
-    /// Failed 3 times: tried again only when asked.
+    /// Failed 3 times: tried once a day after that, or when asked.
     pub(super) gave_up: i32,
     /// Its source has none for the game.
     pub(super) none: i32,
@@ -176,7 +176,7 @@ pub(super) struct InformationFailure {
     pub(super) reason: String,
     /// Downloads tried so far.
     pub(super) attempts: i32,
-    /// A download that failed 3 times, tried again only when asked.
+    /// A download that failed 3 times: tried once a day after that, or when asked.
     pub(super) gave_up: bool,
     /// When, Unix seconds.
     pub(super) at: f64,

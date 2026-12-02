@@ -1746,7 +1746,7 @@ type InformationFailure {
 	"""
 	attempts: Int!
 	"""
-	A download that failed 3 times, tried again only when asked.
+	A download that failed 3 times: tried once a day after that, or when asked.
 	"""
 	gaveUp: Boolean!
 	"""
@@ -2061,7 +2061,7 @@ type MediaCounts {
 	"""
 	failing: Int!
 	"""
-	Failed 3 times: tried again only when asked.
+	Failed 3 times: tried once a day after that, or when asked.
 	"""
 	gaveUp: Int!
 	"""

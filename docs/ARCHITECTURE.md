@@ -162,8 +162,9 @@ sources' fields win and later ones fill the gaps; each information field remembe
 asks for that game rather than matching the file again. A lookup replaces information only when
 asked for it (or the game had none) and never clears what a source no longer knows. Asked for a
 kind of media again, it queues that download afresh even when the link is the same. A download
-that fails counts an attempt and is not tried again in the same run; after three it gives up
-until an admin asks again. Pictures are asked for at the size they are shown
+that fails counts an attempt and is not tried again in the same run; after three it gives up, and is
+tried once more each day after that (so a small daily quota fills a collection in over time) or
+when an admin asks. Pictures are asked for at the size they are shown
 (`SovEmu__Artwork__MaxPixels`) and kept as lossy WebP; videos only with
 `SovEmu__Metadata__Videos`. The files live in `/sov-data/artwork/games/<game id>/` (`box.webp`, `shot.webp`, `marquee.webp`,
 `video.mp4`), pictures as lossy WebP, and are a game's only

@@ -4,9 +4,11 @@
 //! A kind of media of a game is, in turn: not asked (no row), `none` (its source was asked and
 //! has none), `queued` (a link waiting to be downloaded, `attempts` failed so far), `downloaded`
 //! (`game_metadata.<kind>` is the file) or `gave_up` (its download failed
-//! [`MAX_ATTEMPTS`](super::artwork::MAX_ATTEMPTS) times). A lookup asked for a kind queues its
-//! download again even when the link is the same, so asking again after the cause is fixed (an
-//! account added, a quota reset) is enough. A downloaded file is kept until a new one replaces it.
+//! [`MAX_ATTEMPTS`](super::artwork::MAX_ATTEMPTS) times). A download that gave up is tried once
+//! more each day ([`retry_daily`]), so a small daily quota fills a collection in over time. A
+//! lookup asked for a kind queues its download again even when the link is the same, so asking
+//! again after the cause is fixed (an account added, a quota reset) is enough. A downloaded file
+//! is kept until a new one replaces it.
 
 use sovemu_library::info::{MediaKind, MediaRef};
 use sqlx::SqlitePool;
@@ -371,6 +373,20 @@ pub(crate) async fn failed_lookups(
     .await
 }
 
+/// Queues again, with one try, each download that gave up more than a day ago: one more failure
+/// gives it up for another day. Returns how many.
+pub(crate) async fn retry_daily(db: &SqlitePool) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE game_media SET state = 'queued', attempts = ?1 - 1, updated_at = datetime('now')
+         WHERE state = 'gave_up' AND ref IS NOT NULL
+           AND updated_at < datetime('now', '-1 day')",
+    )
+    .bind(MAX_ATTEMPTS)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
 /// A downloaded file was recorded: the game shows it, and its download is done.
 pub(crate) async fn downloaded(
     db: &SqlitePool,
@@ -491,6 +507,32 @@ mod tests {
         record(&db, 1, MediaKind::Video, &Found::None(SS)).await.unwrap();
         assert_eq!(state(&db, 1, MediaKind::Video).await.0, "none");
         downloaded(&db, 1, MediaKind::BoxArt, "1/box.webp", Some(0.7)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_download_that_gave_up_gets_one_try_a_day() {
+        let db = db("daily").await;
+        record(&db, 1, MediaKind::Video, &Found::Link(MediaRef::new("v1"), SS)).await.unwrap();
+        record(&db, 2, MediaKind::Video, &Found::Link(MediaRef::new("v2"), SS)).await.unwrap();
+        for id in [1, 2] {
+            for _ in 0..MAX_ATTEMPTS {
+                failed(&db, id, MediaKind::Video, "quota").await.unwrap();
+            }
+        }
+        // Game 1 gave up two days ago, game 2 just now.
+        sqlx::query(
+            "UPDATE game_media SET updated_at = datetime('now', '-2 days') WHERE game_id = 1",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        assert_eq!(retry_daily(&db).await.unwrap(), 1);
+        assert_eq!(state(&db, 1, MediaKind::Video).await, ("queued".into(), MAX_ATTEMPTS - 1));
+        assert_eq!(state(&db, 2, MediaKind::Video).await.0, "gave_up", "not yet a day");
+        // Its one try fails: given up for another day, not tried again today.
+        failed(&db, 1, MediaKind::Video, "quota").await.unwrap();
+        assert_eq!(state(&db, 1, MediaKind::Video).await.0, "gave_up");
+        assert_eq!(retry_daily(&db).await.unwrap(), 0);
     }
 
     #[tokio::test]
