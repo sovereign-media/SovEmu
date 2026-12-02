@@ -51,8 +51,8 @@ libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`, and what the release's
 
 - sets `NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility` and runs as uid 1000;
 - keeps its binaries (`sovemu-server`, `sovemu-worker`) in `/opt/sovemu/bin`, the web client in
-  `/opt/sovemu/web`, and the built-in artwork (`sovemu-server --write-artwork`) in
-  `/opt/sovemu/artwork`;
+  `/opt/sovemu/web`, and the built-in artwork (`SovEmu.Backend/artwork`, copied, and the
+  decorations `sovemu-server --write-artwork` draws) in `/opt/sovemu/artwork`;
 - writes every byte to the `/sov-data` volume and reads the library from `/sov-library`
   (read-only); nothing else in the container is written;
 - exposes 8080/tcp (web + API), 50000-50009/udp (one port per game session,

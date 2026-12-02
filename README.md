@@ -606,7 +606,7 @@ server_settings_file`).
 | `SovEmu__Decorations__Directories__<n>` | none | More decoration folders (Batocera layout), one per index, before `/sov-data/artwork/decorations` and the built-in one |
 | `SovEmu__Appearance__Background` | unset (the admin's choice on the Appearance page, else `random`) | The background behind every screen, in every client: `dither`, `lattice`, `screens`, a file's name from the background folders, `random` (a different one each visit) or `none`. Set, it locks the Appearance page |
 | `SovEmu__Appearance__BackgroundDirectories__<n>` | none | More background folders, one per index, before `/sov-data/artwork/backgrounds`: WebP, PNG or JPEG images, offered by file name (`sunset-beach.png` is "Sunset beach"); one named like a built-in one replaces it. System photos of your own go in `/sov-data/artwork/systems/<system id>.webp` |
-| `SovEmu__Paths__Web`, `SovEmu__Paths__Worker`, `SovEmu__Paths__BuiltInArtwork` | set in the image | The built web client; the worker binary; the built-in artwork (`/opt/sovemu/artwork`, laid out as `/sov-data/artwork`) |
+| `SovEmu__Paths__Web`, `SovEmu__Paths__Worker`, `SovEmu__Paths__BuiltInArtwork` | set in the image | The built web client; the worker binary; the built-in artwork (`/opt/sovemu/artwork`, laid out as `/sov-data/artwork`; unset, a server run from a checkout reads `SovEmu.Backend/artwork`) |
 | `RUST_LOG` | `info` | Log filter |
 
 Game workers start with an empty environment, apart from `PATH`, `HOME`, `TMPDIR`, `LANG` and

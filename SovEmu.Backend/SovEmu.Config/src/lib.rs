@@ -80,8 +80,9 @@ pub struct Config {
     pub decorations_dirs: Vec<PathBuf>,
 
     /// The built-in artwork, laid out as `<data>/artwork` (the image sets
-    /// `/opt/sovemu/artwork`): backgrounds, system photos, the `sovemu` decorations and the
-    /// ESRB icons. Unset: written into `<data>/cache/builtin-artwork` at startup.
+    /// `/opt/sovemu/artwork`): backgrounds, system photos, the menus' music, the ESRB icons and
+    /// the `sovemu` decorations, as files (none is compiled in). Unset: the source tree's
+    /// `SovEmu.Backend/artwork`, for a server run from a checkout.
     #[arg(long, env = "SovEmu__Paths__BuiltInArtwork")]
     pub artwork_builtin: Option<PathBuf>,
 
@@ -102,8 +103,8 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Appearance__BackgroundDirectories", value_delimiter = ',')]
     pub backgrounds_dirs: Vec<PathBuf>,
 
-    /// Writes the built-in artwork into this folder and exits (the image's build runs it, into
-    /// `/opt/sovemu/artwork`).
+    /// Draws the built-in `sovemu` decorations into this artwork folder's `decorations/` and
+    /// exits (the image's build runs it, into `/opt/sovemu/artwork`).
     #[arg(long, hide = true)]
     pub write_artwork: Option<PathBuf>,
 
@@ -758,21 +759,26 @@ impl Config {
     }
 
     /// The decoration folders, first wins: the configured ones, `<data>/artwork/decorations`,
-    /// then the built-in one.
+    /// the built-in one, and with no built-in folder set, the `sovemu` set drawn into the cache
+    /// at startup ([`DataPaths::drawn_artwork`]).
     pub fn decoration_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = self.decorations_dirs.clone();
         dirs.push(self.paths().artwork().decorations());
         dirs.push(self.builtin_artwork().decorations());
+        if self.artwork_builtin.is_none() {
+            dirs.push(self.paths().drawn_artwork().decorations());
+        }
         dirs
     }
 
-    /// The built-in artwork folder (`SovEmu__Paths__BuiltInArtwork`, else written into the cache).
+    /// The built-in artwork folder: `SovEmu__Paths__BuiltInArtwork`, else the source tree's
+    /// `SovEmu.Backend/artwork` (a server run from a checkout; the image always sets it).
     pub fn builtin_artwork(&self) -> sovemu_library::layout::ArtworkDir {
         sovemu_library::layout::ArtworkDir::new(
             self.artwork_builtin
                 .clone()
                 .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| self.paths().builtin_artwork()),
+                .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork")),
         )
     }
 

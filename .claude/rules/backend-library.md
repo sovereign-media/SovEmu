@@ -34,6 +34,12 @@ paths:
 - **Artwork layout** is `layout`: the built-in artwork in `/opt/sovemu/artwork` is laid out
   exactly as `/sov-data/artwork`, where a file at the same path replaces the built-in one. A new
   kind of image gets a folder in both. Never ship third-party bezel art.
+- **Built-in artwork is files, never compiled in** (#376): the backgrounds, system photos, menu
+  music and ESRB icons are `SovEmu.Backend/artwork/` (licences in its `README.md`), which the image
+  copies to `/opt/sovemu/artwork` and a checkout's server reads (`SovEmu__Paths__BuiltInArtwork`
+  unset). Never `include_bytes!` one: it would sit in the binary and the image both. Only the
+  `sovemu` decorations are drawn, by `sovemu-server --write-artwork` in the image, or into the
+  cache at startup when no built-in folder is set.
 - **ScreenScraper's developer credentials** are built in at compile time (see
   [container.md](container.md)); a user's own credentials are a setting. Neither is ever in the
   tree.

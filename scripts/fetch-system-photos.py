@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Downloads the system photos from Wikimedia Commons and turns each into a tile.
 
-    python3 scripts/fetch-system-photos.py            # every photo in PHOTOS not yet in assets/systems
+    python3 scripts/fetch-system-photos.py            # every photo in PHOTOS not yet in artwork/systems
     python3 scripts/fetch-system-photos.py lynx ngp   # just these systems (overwrites)
 
 Each tile is a cut-out on transparency, trimmed, 640 px on its longer side, lossy WebP with alpha,
-written to SovEmu.Backend/SovEmu.Server/assets/systems/<system id>.webp. A photo that already has
+written to SovEmu.Backend/artwork/systems/<system id>.webp. A photo that already has
 transparency keeps it; one on a white studio background (Evan-Amos's JPEGs) has the white flood-
 filled away from its edges, so white parts of the console itself stay.
 
-Only public-domain and CC0 files are accepted (assets/README.md): the licence is read from
-Commons and anything else is refused. After a run, list each new file in BUILTIN_PHOTOS
-(SovEmu.Server/src/appearance.rs) and in assets/README.md's table, with the source this prints.
+Only public-domain and CC0 files are accepted (SovEmu.Backend/artwork/README.md): the licence is
+read from Commons and anything else is refused. After a run, list each new file in that README's
+table, with the source this prints; the server serves whatever is in the folder.
 
 Needs Pillow (`pip install pillow`). Downloads 1280 px thumbnails, one at a time, as Wikimedia
 asks of automated clients (https://w.wiki/GHai), and backs off when told to slow down.
@@ -56,7 +56,7 @@ UA = {"User-Agent": "sovemu-asset-check/1.0 (https://github.com/sovereign-media/
 THUMB = 1280
 LONG_SIDE = 640
 WHITE = 236  # a pixel this light on every channel counts as background
-OUT = Path(__file__).resolve().parent.parent / "SovEmu.Backend/SovEmu.Server/assets/systems"
+OUT = Path(__file__).resolve().parent.parent / "SovEmu.Backend/artwork/systems"
 
 
 def fetch(url: str) -> bytes:

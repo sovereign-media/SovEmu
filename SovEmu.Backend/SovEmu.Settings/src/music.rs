@@ -1,7 +1,7 @@
 //! The music every client plays in its menus, served by the server so the web, Android and iOS
-//! clients play the same tracks and none ships its own. The built-in tracks (`assets/music/`) are
-//! written into the built-in artwork folder's `music/` ([`write_builtin`]: the image's
-//! `/opt/sovemu/artwork/music`) and served from there; the admin's own, in
+//! clients play the same tracks and none ships its own. The built-in tracks are the files in the
+//! built-in artwork folder's `music/` (the image's `/opt/sovemu/artwork/music`, copied from
+//! `SovEmu.Backend/artwork/music`; never compiled in); the admin's own, in
 //! `<data>/artwork/music`, are played as well, and one with a built-in track's name replaces it.
 //! Clients get the list from `menuMusic`, the playlist: each track's file name, title, artist and
 //! a signed `/media/music/<id>` URL, served with range requests (the apps' players stream them).
@@ -10,20 +10,6 @@
 use std::path::{Path, PathBuf};
 
 use sovemu_library::layout::ArtworkDir;
-
-/// The built-in tracks: `(file name, bytes)`, written under that name, which gives their title and
-/// artist ([`title_and_artist`]).
-const BUILTIN_TRACKS: &[(&str, &[u8])] = &[
-    ("8-Bit_Sunshine(SovEmu).mp3", include_bytes!("../assets/music/8-Bit_Sunshine(SovEmu).mp3")),
-    (
-        "Cavernous_Breaths(SovEmu).mp3",
-        include_bytes!("../assets/music/Cavernous_Breaths(SovEmu).mp3"),
-    ),
-    ("Guitar_Skanks(SovEmu).mp3", include_bytes!("../assets/music/Guitar_Skanks(SovEmu).mp3")),
-    ("Room_Reverb(SovEmu).mp3", include_bytes!("../assets/music/Room_Reverb(SovEmu).mp3")),
-    ("Rubbery_Stabs(SovEmu).mp3", include_bytes!("../assets/music/Rubbery_Stabs(SovEmu).mp3")),
-    ("Shadowed(SovEmu).mp3", include_bytes!("../assets/music/Shadowed(SovEmu).mp3")),
-];
 
 /// The formats every client plays: MP3, and AAC in an MP4 container.
 const EXTENSIONS: &[&str] = &["mp3", "m4a"];
@@ -124,22 +110,6 @@ fn list(dir: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Writes the built-in tracks into `dir`'s `music/`, under their names, and removes any track
-/// there that SovEmu no longer ships (the folder is SovEmu's own, never the admin's).
-pub fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir.music())?;
-    for (_, path) in list(&dir.music()) {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if !BUILTIN_TRACKS.iter().any(|(builtin, _)| *builtin == name) {
-            std::fs::remove_file(&path)?;
-        }
-    }
-    for (name, bytes) in BUILTIN_TRACKS {
-        std::fs::write(dir.music().join(name), bytes)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,27 +121,30 @@ mod tests {
         d
     }
 
+    /// The tracks SovEmu ships: `SovEmu.Backend/artwork/music`, which the image copies into its
+    /// built-in folder.
+    fn shipped() -> ArtworkDir {
+        ArtworkDir::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork"))
+    }
+
     #[test]
-    fn every_track_in_assets_is_built_in() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music");
-        let on_disk: Vec<String> = list(&assets)
-            .into_iter()
-            .map(|(_, path)| path.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        let mut built_in: Vec<&str> = BUILTIN_TRACKS.iter().map(|(name, _)| *name).collect();
-        built_in.sort_by_key(|name| slug(Path::new(name).file_stem().unwrap().to_str().unwrap()));
-        assert_eq!(on_disk, built_in, "a track in assets/music is missing from BUILTIN_TRACKS");
+    fn the_shipped_tracks_are_sovemus_own() {
+        let tracks = load(&shipped(), &ArtworkDir::new("/nonexistent"));
+        assert!(tracks.len() >= 6, "{tracks:?}");
+        for track in &tracks {
+            assert!(track.builtin && track.artist.as_deref() == Some("SovEmu"), "{track:?}");
+        }
     }
 
     #[test]
     fn the_data_folder_adds_tracks_and_replaces_built_in_ones_by_name() {
         let (builtin, data) = (dir("builtin"), dir("data"));
         let (builtin, data) = (ArtworkDir::new(&builtin), ArtworkDir::new(&data));
-        // A track an older SovEmu shipped is removed when the built-in ones are written.
         std::fs::create_dir_all(builtin.music()).unwrap();
-        std::fs::write(builtin.music().join("007.mp3"), b"no longer shipped").unwrap();
-        write_builtin(&builtin).unwrap();
-        assert!(!builtin.music().join("007.mp3").exists());
+        for entry in std::fs::read_dir(shipped().music()).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::copy(&path, builtin.music().join(path.file_name().unwrap())).unwrap();
+        }
         std::fs::create_dir_all(data.music()).unwrap();
         std::fs::write(data.music().join("title-theme.m4a"), b"m4a").unwrap();
         std::fs::write(data.music().join("notes.txt"), b"not a track").unwrap();

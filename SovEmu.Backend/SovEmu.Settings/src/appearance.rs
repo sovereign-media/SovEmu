@@ -3,15 +3,14 @@
 //! `/media/systems/…`), so the web, Android and iOS show the same, and the admin's choice reaches
 //! them all.
 //!
-//! The built-in images (`assets/`: SovEmu's own backgrounds, public-domain photos, see
-//! `assets/README.md`) are written into the built-in artwork folder ([`write_builtin`]: the
-//! image's `/opt/sovemu/artwork/backgrounds` and `systems`) and served from there, else from the
-//! copies compiled in. The admin's own sit at the same paths in `<data>/artwork` (and
+//! The built-in images (SovEmu's own backgrounds, public-domain photos: `SovEmu.Backend/artwork`,
+//! see its `README.md`) are the files in the built-in artwork folder's `backgrounds/` and
+//! `systems/` (the image's `/opt/sovemu/artwork`), never compiled in. The admin's own sit at the
+//! same paths in `<data>/artwork` (and
 //! `SovEmu__Appearance__BackgroundDirectories`); an image there wins over a built-in one of the same name, and the
 //! folders are listed again after each library scan. One background is shown
 //! to everyone: `SovEmu__Appearance__Background`, else the admin's choice, else a different one each visit.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -27,58 +26,15 @@ pub const RANDOM: &str = "random";
 /// No background: the surface colour alone.
 pub const NONE: &str = "none";
 
-/// The built-in backgrounds: transparent WebP, 1920×1080, laid over the surface colour.
-const BUILTIN_BACKGROUNDS: &[(&str, &str, &[u8])] = &[
-    ("dither", "Dither", include_bytes!("../assets/backgrounds/dither.webp")),
-    ("lattice", "Lattice", include_bytes!("../assets/backgrounds/lattice.webp")),
-    ("screens", "Screens", include_bytes!("../assets/backgrounds/screens.webp")),
-];
-
-/// The built-in system photos, by system id: WebP cut-outs on transparency.
-const BUILTIN_PHOTOS: &[(&str, &[u8])] = &[
-    ("atari2600", include_bytes!("../assets/systems/atari2600.webp")),
-    ("atari7800", include_bytes!("../assets/systems/atari7800.webp")),
-    ("colecovision", include_bytes!("../assets/systems/colecovision.webp")),
-    ("dreamcast", include_bytes!("../assets/systems/dreamcast.webp")),
-    ("fbneo", include_bytes!("../assets/systems/fbneo.webp")),
-    ("gamecube", include_bytes!("../assets/systems/gamecube.webp")),
-    ("gamegear", include_bytes!("../assets/systems/gamegear.webp")),
-    ("gb", include_bytes!("../assets/systems/gb.webp")),
-    ("gba", include_bytes!("../assets/systems/gba.webp")),
-    ("gbc", include_bytes!("../assets/systems/gbc.webp")),
-    ("intellivision", include_bytes!("../assets/systems/intellivision.webp")),
-    ("lynx", include_bytes!("../assets/systems/lynx.webp")),
-    ("mastersystem", include_bytes!("../assets/systems/mastersystem.webp")),
-    ("megadrive", include_bytes!("../assets/systems/megadrive.webp")),
-    ("n64", include_bytes!("../assets/systems/n64.webp")),
-    ("neogeo", include_bytes!("../assets/systems/neogeo.webp")),
-    ("nes", include_bytes!("../assets/systems/nes.webp")),
-    ("ngp", include_bytes!("../assets/systems/ngp.webp")),
-    ("ngpc", include_bytes!("../assets/systems/ngpc.webp")),
-    ("pcengine", include_bytes!("../assets/systems/pcengine.webp")),
-    ("pcenginecd", include_bytes!("../assets/systems/pcenginecd.webp")),
-    ("ps2", include_bytes!("../assets/systems/ps2.webp")),
-    ("psx", include_bytes!("../assets/systems/psx.webp")),
-    ("sega32x", include_bytes!("../assets/systems/sega32x.webp")),
-    ("segacd", include_bytes!("../assets/systems/segacd.webp")),
-    ("sg1000", include_bytes!("../assets/systems/sg1000.webp")),
-    ("snes", include_bytes!("../assets/systems/snes.webp")),
-    ("vectrex", include_bytes!("../assets/systems/vectrex.webp")),
-    ("virtualboy", include_bytes!("../assets/systems/virtualboy.webp")),
-    ("wswan", include_bytes!("../assets/systems/wswan.webp")),
-    ("wswanc", include_bytes!("../assets/systems/wswanc.webp")),
-];
-
 /// The image formats every client can show.
 const EXTENSIONS: &[&str] = &["webp", "png", "jpg", "jpeg"];
 
 /// Where an image comes from.
 #[derive(Debug, Clone)]
 pub enum Source {
-    /// A built-in image as compiled in (the built-in folder does not hold it).
-    Builtin(&'static [u8]),
-    /// A built-in image's file in the built-in artwork folder.
-    BuiltinFile(PathBuf),
+    /// A file in the built-in artwork folder.
+    Builtin(PathBuf),
+    /// A file of the admin's own.
     File(PathBuf),
 }
 
@@ -93,29 +49,28 @@ pub struct Image {
 
 impl Image {
     pub fn builtin(&self) -> bool {
-        matches!(self.source, Source::Builtin(_) | Source::BuiltinFile(_))
+        matches!(self.source, Source::Builtin(_))
     }
 
-    /// Its content type, from its extension (the built-in ones are WebP).
+    /// Its file.
+    pub fn path(&self) -> &Path {
+        match &self.source {
+            Source::Builtin(path) | Source::File(path) => path,
+        }
+    }
+
+    /// Its content type, from its extension.
     pub fn content_type(&self) -> &'static str {
-        match &self.source {
-            Source::Builtin(_) => "image/webp",
-            Source::File(path) | Source::BuiltinFile(path) => match extension(path).as_deref() {
-                Some("png") => "image/png",
-                Some("jpg" | "jpeg") => "image/jpeg",
-                _ => "image/webp",
-            },
+        match extension(self.path()).as_deref() {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            _ => "image/webp",
         }
     }
 
-    /// Its bytes: compiled in, or read from its file.
-    pub async fn bytes(&self) -> std::io::Result<Cow<'static, [u8]>> {
-        match &self.source {
-            Source::Builtin(bytes) => Ok(Cow::Borrowed(bytes)),
-            Source::File(path) | Source::BuiltinFile(path) => {
-                tokio::fs::read(path).await.map(Cow::Owned)
-            }
-        }
+    /// Its bytes, read from its file.
+    pub async fn bytes(&self) -> std::io::Result<Vec<u8>> {
+        tokio::fs::read(self.path()).await
     }
 }
 
@@ -177,18 +132,10 @@ impl Appearance {
         photo_dir: &Path,
         data: &ArtworkDir,
     ) -> Self {
-        // A built-in image from its file in the built-in folder, else as compiled in.
-        let source = |dir: PathBuf, id: &str, bytes: &'static [u8]| {
-            let file = dir.join(format!("{id}.webp"));
-            if file.is_file() { Source::BuiltinFile(file) } else { Source::Builtin(bytes) }
-        };
-        let mut backgrounds: Vec<Image> = BUILTIN_BACKGROUNDS
-            .iter()
-            .map(|(id, name, bytes)| Image {
-                id: (*id).to_owned(),
-                name: (*name).to_owned(),
-                source: source(builtin.backgrounds(), id, bytes),
-            })
+        let mut backgrounds: Vec<Image> = list_images(&builtin.backgrounds())
+            .into_iter()
+            .filter(|(id, _)| id != RANDOM && id != NONE)
+            .map(|(id, path)| Image { name: display_name(&id), id, source: Source::Builtin(path) })
             .collect();
         let mut taken: Vec<String> = Vec::new();
         for dir in background_dirs {
@@ -205,15 +152,10 @@ impl Appearance {
                 taken.push(id);
             }
         }
-        let mut photos: BTreeMap<String, Image> = BUILTIN_PHOTOS
-            .iter()
-            .map(|(id, bytes)| {
-                let image = Image {
-                    id: (*id).to_owned(),
-                    name: (*id).to_owned(),
-                    source: source(builtin.systems(), id, bytes),
-                };
-                ((*id).to_owned(), image)
+        let mut photos: BTreeMap<String, Image> = list_images(&builtin.systems())
+            .into_iter()
+            .map(|(id, path)| {
+                (id.clone(), Image { name: id.clone(), id, source: Source::Builtin(path) })
             })
             .collect();
         for (id, path) in list_images(photo_dir) {
@@ -234,20 +176,6 @@ impl Appearance {
     pub fn photo(&self, system: &str) -> Option<&Image> {
         self.photos.get(system)
     }
-}
-
-/// Writes the built-in backgrounds and system photos into `dir`'s `backgrounds/` and
-/// `systems/`, as `<id>.webp`.
-pub fn write_builtin(dir: &ArtworkDir) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir.backgrounds())?;
-    for (id, _, bytes) in BUILTIN_BACKGROUNDS {
-        std::fs::write(dir.backgrounds().join(format!("{id}.webp")), bytes)?;
-    }
-    std::fs::create_dir_all(dir.systems())?;
-    for (id, bytes) in BUILTIN_PHOTOS {
-        std::fs::write(dir.systems().join(format!("{id}.webp")), bytes)?;
-    }
-    Ok(())
 }
 
 /// The background setting: the environment's, else the admin's, else [`RANDOM`]; and whether
@@ -329,14 +257,19 @@ mod tests {
         d
     }
 
+    /// What SovEmu ships: `SovEmu.Backend/artwork`, which the image copies into its built-in
+    /// folder.
+    fn shipped() -> ArtworkDir {
+        ArtworkDir::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork"))
+    }
+
     #[test]
-    fn every_photo_in_assets_is_built_in() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/systems");
-        let on_disk: Vec<String> = list_images(&assets).into_iter().map(|(id, _)| id).collect();
-        let built_in: Vec<&str> = BUILTIN_PHOTOS.iter().map(|(id, _)| *id).collect();
-        assert_eq!(on_disk, built_in, "a photo in assets/systems is missing from BUILTIN_PHOTOS");
-        for (id, _) in BUILTIN_PHOTOS {
-            assert!(sovemu_library::systems::by_id(id).is_some(), "{id} is not a system");
+    fn every_shipped_photo_is_a_systems() {
+        let photos = list_images(&shipped().systems());
+        assert!(photos.len() >= 31, "{photos:?}");
+        for (id, path) in photos {
+            assert!(sovemu_library::systems::by_id(&id).is_some(), "{id} is not a system");
+            assert_eq!(extension(&path).as_deref(), Some("webp"), "{id}");
         }
     }
 
@@ -353,7 +286,7 @@ mod tests {
         std::fs::write(photos.join("vectrex.webp"), b"a system with no built-in photo").unwrap();
 
         let none = ArtworkDir::new("/nonexistent");
-        let a = Appearance::load(&[first.clone(), second.clone()], &none, &photos, &none);
+        let a = Appearance::load(&[first.clone(), second.clone()], &shipped(), &photos, &none);
         let ids: Vec<&str> = a.backgrounds.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["dither", "lattice", "screens", "sunset-beach"]);
         let lattice = a.background("lattice").unwrap();
@@ -381,33 +314,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn built_in_images_are_served_from_the_binary() {
+    async fn built_in_images_are_served_from_the_built_in_folder() {
         let none = ArtworkDir::new("/nonexistent");
-        let a = Appearance::load(&[], &none, Path::new("/nonexistent"), &none);
-        let bytes = a.background("dither").unwrap().bytes().await.unwrap();
-        assert_eq!(&bytes[..4], b"RIFF", "WebP");
-        assert_eq!(&bytes[8..12], b"WEBP");
+        let a = Appearance::load(&[], &shipped(), Path::new("/nonexistent"), &none);
+        let lattice = a.background("lattice").unwrap();
+        assert!(lattice.builtin());
+        assert_eq!((lattice.name.as_str(), lattice.content_type()), ("Lattice", "image/webp"));
+        assert!(lattice.path().starts_with(shipped().root()));
+        let bytes = lattice.bytes().await.unwrap();
+        assert_eq!((&bytes[..4], &bytes[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+        assert!(a.photo("snes").unwrap().builtin());
     }
 
-    #[tokio::test]
-    async fn built_in_images_are_served_from_the_built_in_folder_when_it_has_them() {
-        let dir = std::env::temp_dir().join(format!("sovemu-builtin-art-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let builtin = ArtworkDir::new(&dir);
-        write_builtin(&builtin).unwrap();
-        assert!(builtin.backgrounds().join("lattice.webp").is_file());
-        assert!(builtin.systems().join("snes.webp").is_file());
-        let a = Appearance::load(
-            &[],
-            &builtin,
-            Path::new("/nonexistent"),
-            &ArtworkDir::new("/nonexistent"),
-        );
-        let lattice = a.background("lattice").unwrap();
-        assert!(lattice.builtin(), "still built in");
-        assert!(matches!(&lattice.source, Source::BuiltinFile(p) if p.starts_with(&dir)));
-        assert!(matches!(&a.photo("snes").unwrap().source, Source::BuiltinFile(_)));
-        assert_eq!(&lattice.bytes().await.unwrap()[8..12], b"WEBP");
-        std::fs::remove_dir_all(dir).ok();
+    #[test]
+    fn without_a_built_in_folder_there_are_no_built_in_images() {
+        let none = ArtworkDir::new("/nonexistent");
+        let a = Appearance::load(&[], &none, Path::new("/nonexistent"), &none);
+        assert!(a.backgrounds.is_empty() && a.photos.is_empty() && a.music.is_empty());
     }
 }
