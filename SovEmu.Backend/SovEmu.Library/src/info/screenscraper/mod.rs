@@ -299,7 +299,7 @@ mod tests {
         settings.credentials.user = Some(("me".into(), "mine".into()));
         settings.delay = Duration::ZERO;
         let mut ss = ScreenScraper::new(settings, reqwest::Client::new());
-        ss.client.gate.policy.waits = vec![Duration::from_millis(5); 3];
+        ss.client.gate.policy.first = Duration::from_millis(5);
         ss
     }
 

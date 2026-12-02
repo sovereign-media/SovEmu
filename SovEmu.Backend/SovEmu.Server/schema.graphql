@@ -297,40 +297,15 @@ type AttentionItem {
 	"""
 	path: String!
 	"""
-	Why it has no information, the tags it shares, the parts missing, why a file was
-	skipped, or where its video or a download stands and why (a line per download).
+	The tags it shares, the parts missing, or why a file was skipped.
 	"""
 	detail: String!
 }
 
 """
-What needs attention.
+A kind of problem the library has.
 """
 enum AttentionKind {
-	"""
-	No game information: never looked up, or not found.
-	"""
-	NO_INFORMATION
-	"""
-	Has information, but is queued to be looked up again (a source stopped before reaching
-	it, or fields were added since); the lookup after each scan asks it.
-	"""
-	AWAITING_LOOKUP
-	"""
-	No box art, beside it or downloaded.
-	"""
-	NO_BOX_ART
-	"""
-	No gameplay video downloaded: none found, not downloaded yet, failing, or given up (the
-	detail says which, and why). Listed only while `SovEmu__Metadata__Videos` is on.
-	"""
-	NO_VIDEO
-	"""
-	A picture or video whose download failed 3 times and is no longer tried: the detail
-	names each, with the reason its last attempt failed. `retryArtworkDownloads` tries
-	them again.
-	"""
-	DOWNLOAD_GAVE_UP
 	"""
 	The same title and tags in two or more files of a system.
 	"""
@@ -2129,13 +2104,9 @@ type MetadataAccount {
 	The user name it signs in as; null for a guest.
 	"""
 	user: String
-	level: Int @deprecated(reason: "In details (level).")
-	contribution: Int @deprecated(reason: "In details (contribution).")
 	maxThreads: Int
 	maxRequestsPerMinute: Int
 	maxRequestsPerDay: Float
-	maxMissesPerDay: Float @deprecated(reason: "In the quota's details (max_misses_per_day).")
-	maxDownloadKbps: Int @deprecated(reason: "In details (max_download_kbps).")
 	"""
 	What else the source says about the account (ScreenScraper: its level and contribution).
 	"""
@@ -2166,43 +2137,6 @@ type MetadataDetail {
 	key: String!
 	label: String!
 	value: String!
-}
-
-"""
-A field of game information, to refresh only some.
-"""
-enum MetadataField {
-	TITLE
-	DESCRIPTION
-	RELEASE_DATE
-	DEVELOPER
-	PUBLISHER
-	GENRE
-	PLAYERS
-	RATING
-	"""
-	The ESRB's age rating.
-	"""
-	ESRB
-	"""
-	Ways to play.
-	"""
-	MODES
-	"""
-	Series and families.
-	"""
-	SERIES
-	THEMES
-	BOX_ART
-	"""
-	A screenshot, shown behind the game.
-	"""
-	SCREENSHOT
-	"""
-	The game's logo.
-	"""
-	MARQUEE
-	VIDEO
 }
 
 enum MetadataOutcome {
@@ -2251,11 +2185,6 @@ A service's own count of today's requests.
 type MetadataQuota {
 	requestsToday: Float!
 	maxRequestsPerDay: Float
-	"""
-	Lookups today that found nothing, which ScreenScraper caps on its own.
-	"""
-	missesToday: Float! @deprecated(reason: "In details (misses_today).")
-	maxMissesPerDay: Float @deprecated(reason: "In details (max_misses_per_day).")
 	"""
 	What else the source says about today's requests.
 	"""
@@ -2535,14 +2464,6 @@ type Mutation {
 	"""
 	syncLibrary: Boolean!
 	"""
-	Admins: starts looking up game information in the background: games missing it, or
-	with `force` every game, or with `staleAfterDays` the games last looked up longer ago;
-	one system, or all. `fields`: information fields refresh the information, media fields
-	where those media are (empty: both). `sources` asks only those sources. What a game has
-	is never cleared by a source that finds nothing.
-	"""
-	fetchMetadata(system: ID, force: Boolean! = false, fields: [MetadataField!]! = [], sources: [String!]! = [], staleAfterDays: Int): MetadataStatus! @deprecated(reason: "Use lookUpInformation and lookUpMedia.")
-	"""
 	Plays a game with one of its soft patches from now on (`Game.patches`), or the original
 	(`patchId` null). Its next session loads it so; a patched game keeps its own saves.
 	Admins: deletes the game cache's copies (mode `cache`), but those of games being played;
@@ -2611,19 +2532,6 @@ type Mutation {
 	"""
 	reportClientEvents(client: String!, events: [ClientEventInput!]!): Int!
 	"""
-	Admins: looks one game up again (its game information and box art), as a background
-	job (`METADATA`), whether or not it has information already. `CONFLICT` while a lookup
-	runs.
-	"""
-	lookUpGame(gameId: Int!): MetadataStatus!
-	"""
-	Admins: tries again the pictures and videos whose downloads gave up
-	(`DOWNLOAD_GAVE_UP`), one system's or all: their attempts start again and the
-	downloads start in the background, unless they are running (the next round takes
-	them). Returns how many downloads were queued again.
-	"""
-	retryArtworkDownloads(system: ID): Int! @deprecated(reason: "Use downloadMedia(scope: FAILED) or retryFailures.")
-	"""
 	Admins: looks up game information in the background, one system's or all: the games
 	missing it, or every game, or (with `staleAfterDays`) also those last looked up longer
 	ago. Where their media are comes too, for kinds not asked yet. `CONFLICT` while a lookup
@@ -2643,6 +2551,11 @@ type Mutation {
 	every one again. Returns how many are queued.
 	"""
 	downloadMedia(system: ID, kinds: [ArtworkKind!]! = [], scope: DownloadScope! = MISSING): Int!
+	"""
+	Admins: looks one game up again (its information and where its media are), as a
+	background job, whether or not it has them already. `CONFLICT` while a lookup runs.
+	"""
+	lookUpGame(gameId: Int!): MetadataStatus!
 	"""
 	Admins: tries the failures again, one system's or all, of one step or both, of one kind of
 	media or all, or only `gameIds`': a failed lookup is asked again (in the background,

@@ -436,6 +436,27 @@ impl InformationMutation {
         Ok(queued as i32)
     }
 
+    /// Admins: looks one game up again (its information and where its media are), as a
+    /// background job, whether or not it has them already. `CONFLICT` while a lookup runs.
+    async fn look_up_game(&self, ctx: &Context<'_>, game_id: i64) -> Result<MetadataStatus> {
+        let me = admin(ctx).await?;
+        let state = state(ctx);
+        crate::api::require_game(state, game_id).await.api()?;
+        let scope = Scope { games: vec![game_id], which: Which::All, ..Scope::default() };
+        let status = crate::admin::metadata_fetch(state, scope).api()?;
+        let title: Option<String> = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
+            .bind(game_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+        let entry = Entry::new(Activity::JobRun)
+            .about(crate::jobs::Job::Metadata.label())
+            .detail(title.unwrap_or_else(|| format!("game {game_id}")));
+        record(ctx, &me, entry);
+        Ok(status.into())
+    }
+
     /// Admins: tries the failures again, one system's or all, of one step or both, of one kind of
     /// media or all, or only `gameIds`': a failed lookup is asked again (in the background,
     /// unless a lookup runs), a failed download is queued from its first attempt. Returns how

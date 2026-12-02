@@ -2,6 +2,8 @@
 //! [`GameInfo`] with its media as [`MediaRef`]s (their URLs without credentials), and the
 //! account's [`Account`] and [`Quota`] with ScreenScraper's own extras as details.
 
+use serde::Deserialize;
+
 use super::client::strip_credentials;
 use crate::info::{Account, Detail, GameInfo, MediaRef, Quota};
 
@@ -48,19 +50,151 @@ pub(crate) fn system_id(system: &str) -> Option<u32> {
 pub(crate) const DEFAULT_REGIONS: &[&str] = &["us", "wor", "eu", "ss", "uk", "jp"];
 pub(crate) const DEFAULT_LANGUAGES: &[&str] = &["en", "wor"];
 
-fn pick<'a, S: AsRef<str>>(
-    nodes: impl Iterator<Item = roxmltree::Node<'a, 'a>>,
-    attr: &str,
+/// A `jeuInfos.php` or `ssuserInfos.php` answer: the parts SovEmu reads (quick-xml ignores the
+/// rest). A game comes as `<Data><jeu>`, or in a list as `<Data><jeux><jeu>`.
+#[derive(Debug, Default, Deserialize)]
+struct Answer {
+    #[serde(default)]
+    ssuser: Option<User>,
+    #[serde(default)]
+    jeu: Option<Game>,
+    #[serde(default)]
+    jeux: Option<Games>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Games {
+    #[serde(default)]
+    jeu: Vec<Game>,
+}
+
+/// An element's text and the attributes SovEmu reads: `<nom region="us">…</nom>`,
+/// `<genre id="1" langue="en">…</genre>`, `<media type="box-2D" region="us">…</media>`. Some
+/// list entries name themselves inside instead (`<theme id="9"><noms><nom langue="en">…`).
+#[derive(Debug, Default, Deserialize)]
+struct Entry {
+    #[serde(rename = "@id", default)]
+    id: Option<String>,
+    #[serde(rename = "@region", default)]
+    region: Option<String>,
+    #[serde(rename = "@langue", default)]
+    language: Option<String>,
+    #[serde(rename = "@type", default)]
+    kind: Option<String>,
+    #[serde(rename = "$text", default)]
+    text: Option<String>,
+    #[serde(default)]
+    noms: Option<List>,
+}
+
+impl Entry {
+    fn text(&self) -> Option<&str> {
+        self.text.as_deref().map(str::trim).filter(|t| !t.is_empty())
+    }
+}
+
+/// A list element's entries, whatever they are called (`<noms><nom>`, `<medias><media>`).
+#[derive(Debug, Default, Deserialize)]
+struct List {
+    #[serde(rename = "$value", default)]
+    entries: Vec<Entry>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Game {
+    #[serde(rename = "@id", default)]
+    id: Option<String>,
+    #[serde(default)]
+    noms: Option<List>,
+    #[serde(default)]
+    synopsis: Option<List>,
+    #[serde(default)]
+    dates: Option<List>,
+    #[serde(default)]
+    genres: Option<List>,
+    #[serde(default)]
+    modes: Option<List>,
+    #[serde(default)]
+    familles: Option<List>,
+    #[serde(default)]
+    themes: Option<List>,
+    #[serde(default)]
+    classifications: Option<List>,
+    #[serde(default)]
+    medias: Option<List>,
+    #[serde(default)]
+    editeur: Option<Entry>,
+    #[serde(default)]
+    developpeur: Option<Entry>,
+    #[serde(default)]
+    joueurs: Option<Entry>,
+    #[serde(default)]
+    note: Option<Entry>,
+}
+
+/// The account, as every answer carries it (`<ssuser>`).
+#[derive(Debug, Default, Deserialize)]
+struct User {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    niveau: Option<u64>,
+    #[serde(default)]
+    contribution: Option<u64>,
+    #[serde(default)]
+    maxthreads: Option<u64>,
+    #[serde(default)]
+    maxdownloadspeed: Option<u64>,
+    #[serde(default)]
+    requeststoday: Option<u64>,
+    #[serde(default)]
+    requestskotoday: Option<u64>,
+    #[serde(default)]
+    maxrequestspermin: Option<u64>,
+    /// The doc spells it this way too.
+    #[serde(default)]
+    maxrequestsperdmin: Option<u64>,
+    #[serde(default)]
+    maxrequestsperday: Option<u64>,
+    #[serde(default)]
+    maxrequestskoperday: Option<u64>,
+}
+
+fn read(xml: &str) -> Option<Answer> {
+    quick_xml::de::from_str(xml).ok()
+}
+
+impl Answer {
+    fn game(self) -> Option<Game> {
+        self.jeu.or_else(|| self.jeux.and_then(|j| j.jeu.into_iter().next()))
+    }
+}
+
+fn region(e: &Entry) -> Option<&str> {
+    e.region.as_deref()
+}
+
+fn language(e: &Entry) -> Option<&str> {
+    e.language.as_deref()
+}
+
+fn entries(list: &Option<List>) -> &[Entry] {
+    list.as_ref().map_or(&[], |l| &l.entries)
+}
+
+/// The text of the entry whose `attr` comes first in `prefs`, else the first entry's.
+fn pick<S: AsRef<str>>(
+    entries: &[Entry],
+    attr: fn(&Entry) -> Option<&str>,
     prefs: &[S],
 ) -> Option<String> {
-    let all: Vec<_> =
-        nodes.filter_map(|n| Some((n.attribute(attr).unwrap_or(""), n.text()?.trim()))).collect();
+    let all: Vec<(&str, &str)> =
+        entries.iter().filter_map(|e| Some((attr(e).unwrap_or(""), e.text()?))).collect();
     prefs
         .iter()
         .find_map(|p| all.iter().find(|(a, _)| *a == p.as_ref()))
         .or_else(|| all.first())
         .map(|(_, t)| (*t).to_owned())
-        .filter(|t| !t.is_empty())
 }
 
 /// The names of a list's entries (genres, modes, families, themes), comma-separated, in order,
@@ -68,19 +202,17 @@ fn pick<'a, S: AsRef<str>>(
 /// langue="en">Platform</genre>` or with its names inside (`<noms><nom langue="en">`): it is
 /// given in the most preferred language it has, else without one, else as it first comes.
 /// Entries without an id are kept in the most preferred language any of them has.
-fn names<'a, S: AsRef<str>>(
-    nodes: impl Iterator<Item = roxmltree::Node<'a, 'a>>,
-    languages: &[S],
-) -> Option<String> {
+fn names<S: AsRef<str>>(list: &[Entry], languages: &[S]) -> Option<String> {
     // (entry, language, name), the entry being its id or, without one, none.
     let mut all: Vec<(Option<&str>, &str, &str)> = Vec::new();
-    for node in nodes {
-        let id = node.attribute("id");
-        let inner: Vec<_> = node.descendants().filter(|d| d.has_tag_name("nom")).collect();
-        let named = if inner.is_empty() { vec![node] } else { inner };
+    for entry in list {
+        let id = entry.id.as_deref();
+        let inner = entries(&entry.noms);
+        let named: Vec<&Entry> =
+            if inner.is_empty() { vec![entry] } else { inner.iter().collect() };
         for n in named {
-            if let Some(text) = n.text().map(str::trim).filter(|t| !t.is_empty()) {
-                all.push((id, n.attribute("langue").unwrap_or(""), text));
+            if let Some(text) = n.text() {
+                all.push((id, n.language.as_deref().unwrap_or(""), text));
             }
         }
     }
@@ -93,30 +225,24 @@ fn names<'a, S: AsRef<str>>(
             .or_else(|| of.first().map(|e| e.1.to_owned()))
     };
     let mut out: Vec<&str> = Vec::new();
-    let mut push = |name: &'a str| {
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    };
     let unnamed: Vec<_> = all.iter().filter(|e| e.0.is_none()).collect();
     let unnamed_language = best(&unnamed);
     let mut seen: Vec<&str> = Vec::new();
     for entry in &all {
-        match entry.0 {
-            None => {
-                if Some(entry.1) == unnamed_language.as_deref() {
-                    push(entry.2);
-                }
-            }
+        let name = match entry.0 {
+            None if Some(entry.1) == unnamed_language.as_deref() => Some(entry.2),
             Some(id) if !seen.contains(&id) => {
                 seen.push(id);
                 let same: Vec<_> = all.iter().filter(|e| e.0 == Some(id)).collect();
                 let language = best(&same);
-                if let Some(e) = same.iter().find(|e| Some(e.1) == language.as_deref()) {
-                    push(e.2);
-                }
+                same.iter().find(|e| Some(e.1) == language.as_deref()).map(|e| e.2)
             }
-            Some(_) => {}
+            _ => None,
+        };
+        if let Some(name) = name
+            && !out.contains(&name)
+        {
+            out.push(name);
         }
     }
     (!out.is_empty()).then(|| out.join(", "))
@@ -131,38 +257,18 @@ pub(crate) fn parse(xml: &str) -> Option<GameInfo> {
 
 /// The game's ScreenScraper id (`<jeu id="…">`).
 pub(crate) fn game_id(xml: &str) -> Option<String> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
-    let jeu = doc.descendants().find(|n| n.has_tag_name("jeu"))?;
-    jeu.attribute("id").filter(|id| !id.is_empty() && *id != "0").map(str::to_owned)
-}
-
-/// The `ssuser` block's numbers and texts.
-fn ssuser(xml: &str) -> Option<Vec<(String, String)>> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
-    let user = doc.descendants().find(|n| n.has_tag_name("ssuser"))?;
-    Some(
-        user.children()
-            .filter(|c| c.is_element())
-            .filter_map(|c| {
-                let text = c.text()?.trim();
-                (!text.is_empty()).then(|| (c.tag_name().name().to_owned(), text.to_owned()))
-            })
-            .collect(),
-    )
+    read(xml)?.game()?.id.filter(|id| !id.is_empty() && id != "0")
 }
 
 /// The account's quota from an answer's `ssuser` block.
 pub(crate) fn quota(xml: &str) -> Option<Quota> {
-    let fields = ssuser(xml)?;
-    let number =
-        |tag: &str| fields.iter().find(|(k, _)| k == tag).and_then(|(_, v)| v.parse::<u64>().ok());
-    let requests_today = number("requeststoday")?;
+    let user = read(xml)?.ssuser?;
     let mut details = vec![Detail {
         key: "misses_today",
         label: "Not found today",
-        value: number("requestskotoday").unwrap_or(0).to_string(),
+        value: user.requestskotoday.unwrap_or(0).to_string(),
     }];
-    if let Some(max) = number("maxrequestskoperday").filter(|n| *n > 0) {
+    if let Some(max) = user.maxrequestskoperday.filter(|n| *n > 0) {
         details.push(Detail {
             key: "max_misses_per_day",
             label: "Not found a day, at most",
@@ -170,42 +276,34 @@ pub(crate) fn quota(xml: &str) -> Option<Quota> {
         });
     }
     Some(Quota {
-        requests_today,
-        max_requests_per_day: number("maxrequestsperday").filter(|n| *n > 0),
+        requests_today: user.requeststoday?,
+        max_requests_per_day: user.maxrequestsperday.filter(|n| *n > 0),
         details,
     })
 }
 
 /// The account from an answer's `ssuser` block: what every source has, and ScreenScraper's own
-/// level, contribution and limits as details.
+/// level, contribution and download speed as details.
 pub(crate) fn account(xml: &str) -> Option<Account> {
-    let fields = ssuser(xml)?;
-    let text = |tag: &str| fields.iter().find(|(k, _)| k == tag).map(|(_, v)| v.as_str());
-    let number = |tag: &str| text(tag).and_then(|t| t.parse::<u64>().ok());
-    let positive = |tag: &str| number(tag).filter(|n| *n > 0);
+    let user = read(xml)?.ssuser?;
+    let positive = |n: Option<u64>| n.filter(|n| *n > 0);
     let mut details = Vec::new();
-    for (key, label, tag) in
-        [("level", "Level", "niveau"), ("contribution", "Contribution", "contribution")]
-    {
-        if let Some(n) = number(tag) {
+    for (key, label, value) in [
+        ("level", "Level", user.niveau),
+        ("contribution", "Contribution", user.contribution),
+        ("max_download_kbps", "Download speed, KB/s", positive(user.maxdownloadspeed)),
+    ] {
+        if let Some(n) = value {
             details.push(Detail { key, label, value: n.to_string() });
         }
     }
-    if let Some(n) = positive("maxdownloadspeed") {
-        details.push(Detail {
-            key: "max_download_kbps",
-            label: "Download speed, KB/s",
-            value: n.to_string(),
-        });
-    }
     Some(Account {
-        user: text("id").map(str::to_owned),
-        threads: positive("maxthreads").map(|n| n as u32),
-        // The doc spells it both ways.
-        requests_per_minute: positive("maxrequestspermin")
-            .or_else(|| positive("maxrequestsperdmin"))
+        user: user.id.map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()),
+        threads: positive(user.maxthreads).map(|n| n as u32),
+        requests_per_minute: positive(user.maxrequestspermin)
+            .or(positive(user.maxrequestsperdmin))
             .map(|n| n as u32),
-        requests_per_day: positive("maxrequestsperday"),
+        requests_per_day: positive(user.maxrequestsperday),
         details,
     })
 }
@@ -216,40 +314,30 @@ pub(crate) fn parse_with<S: AsRef<str>>(
     regions: &[S],
     languages: &[S],
 ) -> Option<GameInfo> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
-    let jeu = doc.descendants().find(|n| {
-        n.has_tag_name("jeu")
-            && n.parent().is_some_and(|p| p.has_tag_name("Data") || p.has_tag_name("jeux"))
-    })?;
-    let child = |tag: &str| jeu.children().find(|c| c.has_tag_name(tag));
-    let text = |tag: &str| {
-        child(tag).and_then(|c| c.text()).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
-    };
-    let list = |outer: &str, inner: &'static str| {
-        child(outer)
-            .into_iter()
-            .flat_map(move |o| o.children().filter(move |c| c.has_tag_name(inner)))
-    };
+    let game = read(xml)?.game()?;
+    let text = |e: &Option<Entry>| e.as_ref().and_then(Entry::text).map(str::to_owned);
 
-    let title = pick(list("noms", "nom"), "region", regions).map(|t| t.replace("&nbsp;", " "));
+    let title = pick(entries(&game.noms), region, regions).map(|t| t.replace("&nbsp;", " "));
     if title.as_deref().is_some_and(|t| t.starts_with("ZZZ(notgame)")) {
         return None;
     }
-    let genre = names(list("genres", "genre"), languages);
-    let esrb = list("classifications", "classification")
-        .filter(|c| c.attribute("type").is_some_and(|t| t.eq_ignore_ascii_case("ESRB")))
+    let esrb = entries(&game.classifications)
+        .iter()
+        .filter(|c| c.kind.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("ESRB")))
         .find_map(|c| crate::info::Esrb::parse(c.text()?))
         .map(|r| r.code().to_owned());
     let rating =
-        text("note").and_then(|n| n.parse::<f64>().ok()).map(|n| (n / 20.0).clamp(0.0, 1.0));
+        text(&game.note).and_then(|n| n.parse::<f64>().ok()).map(|n| (n / 20.0).clamp(0.0, 1.0));
+    let medias = entries(&game.medias);
+    let url = |m: &Entry| Some(m.text()?.replace(' ', "%20"));
     // An image of one of `kinds`: the preferred region first (a logo's words are the region's),
     // then the earlier kind; any region when none is preferred.
     let image = |kinds: &[&str]| {
-        let found = list("medias", "media")
+        let found = medias
+            .iter()
             .filter_map(|m| {
-                let kind = kinds.iter().position(|k| m.attribute("type") == Some(*k))?;
-                let url = m.text()?.trim().replace(' ', "%20");
-                Some((kind, m.attribute("region").unwrap_or(""), url))
+                let kind = kinds.iter().position(|k| m.kind.as_deref() == Some(*k))?;
+                Some((kind, m.region.as_deref().unwrap_or(""), url(m)?))
             })
             .collect::<Vec<_>>();
         regions
@@ -258,35 +346,32 @@ pub(crate) fn parse_with<S: AsRef<str>>(
             .or_else(|| found.iter().min_by_key(|h| h.0))
             .map(|(_, _, url)| MediaRef::new(strip_credentials(url)))
     };
-    let box_art = image(&["box-2D"]);
-    // In play, else the title screen: shown behind the game, as a library's `-image` is.
-    let screenshot = image(&["ss", "sstitle"]);
-    let marquee = image(&["wheel-hd", "wheel"]);
     // The normalised video (smaller, one encoding) where there is one, else the original.
     let video = ["video-normalized", "video"].iter().find_map(|kind| {
-        list("medias", "media")
-            .filter(|m| m.attribute("type") == Some(*kind))
-            .filter_map(|m| m.text())
-            .map(|t| MediaRef::new(strip_credentials(&t.trim().replace(' ', "%20"))))
-            .next()
+        medias
+            .iter()
+            .filter(|m| m.kind.as_deref() == Some(*kind))
+            .find_map(url)
+            .map(|u| MediaRef::new(strip_credentials(&u)))
     });
 
     Some(GameInfo {
         title,
-        description: pick(list("synopsis", "synopsis"), "langue", languages),
-        release_date: pick(list("dates", "date"), "region", regions),
-        developer: text("developpeur"),
-        publisher: text("editeur"),
-        genre,
-        players: text("joueurs"),
+        description: pick(entries(&game.synopsis), language, languages),
+        release_date: pick(entries(&game.dates), region, regions),
+        developer: text(&game.developpeur),
+        publisher: text(&game.editeur),
+        genre: names(entries(&game.genres), languages),
+        players: text(&game.joueurs),
         rating,
         esrb,
-        modes: names(list("modes", "mode"), languages),
-        series: names(list("familles", "famille"), languages),
-        themes: names(list("themes", "theme"), languages),
-        box_art,
-        screenshot,
-        marquee,
+        modes: names(entries(&game.modes), languages),
+        series: names(entries(&game.familles), languages),
+        themes: names(entries(&game.themes), languages),
+        box_art: image(&["box-2D"]),
+        // In play, else the title screen: shown behind the game, as a library's `-image` is.
+        screenshot: image(&["ss", "sstitle"]),
+        marquee: image(&["wheel-hd", "wheel"]),
         video,
     })
 }

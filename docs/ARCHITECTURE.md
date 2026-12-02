@@ -134,14 +134,15 @@ credentials, its account's limits, how it fails, and how its media are fetched
 (`fetch_media`). The server builds the sources `SovEmu__Metadata__Sources` names through
 `info::build` and names none of them, so a source can be replaced by changing only the library.
 FBNeo's DATs name arcade and Neo Geo sets; ScreenScraper matches every other file by MD5, size
-and name (hashes find hacks, translations and homebrew a name search misses). LaunchBox's dump
+and name (hashes find hacks, translations and homebrew a name search misses). Both answer in XML,
+read with `quick-xml` into typed structs. LaunchBox's dump
 and TheGamesDB were sources once and were removed.
 
 Every request a source makes, lookups and downloads alike, goes through its own gate
-(`info/resilience.rs`): at most its account's threads at once, their starts spaced by its
-per-minute limit (a download holds its slot until its body is read); transient failures (no
-answer, a timeout, a 5xx, a busy or thread-limit answer) retried after a growing, jittered wait
-or the server's `Retry-After`; and a circuit breaker that pauses the source after five requests
+(`info/resilience.rs`): at most its account's threads at once (a semaphore), their starts spaced
+by its per-minute limit (`governor`), a download holding its slot until its body is read;
+transient failures (no answer, a timeout, a 5xx, a busy or thread-limit answer) retried after a
+growing, jittered wait or the server's `Retry-After` (`backon`); and a circuit breaker that pauses the source after five requests
 in a row fail even after their retries, for a cooldown that doubles each time, then lets one
 request test it. A used-up quota pauses it until midnight UTC; refused developer credentials stop
 it until the server restarts. What waits for a paused source is not counted as failed.

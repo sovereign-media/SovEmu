@@ -164,6 +164,8 @@ pub struct Metadata {
     pub artwork_quality: f32,
     /// Whether gameplay videos are downloaded (`SovEmu__Metadata__Videos`).
     pub videos: bool,
+    /// Downloads were queued while a run was going: it looks at the queue again before it ends.
+    pub(crate) downloads_again: std::sync::atomic::AtomicBool,
     /// When the running lookup started, for its ETA.
     started: Mutex<Option<Instant>>,
 }
@@ -199,6 +201,7 @@ impl Metadata {
             artwork_max_px: (artwork_max_px > 0).then_some(artwork_max_px),
             artwork_quality: f32::from(artwork_quality),
             videos,
+            downloads_again: std::sync::atomic::AtomicBool::new(false),
             started: Mutex::new(None),
         })
     }

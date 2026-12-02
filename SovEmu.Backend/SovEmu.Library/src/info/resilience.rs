@@ -1,35 +1,54 @@
 //! How a source's requests are made safely: one [`Gate`] per source, which every lookup and
 //! every media download goes through.
 //!
-//! - **Bulkhead** ([`Limiter`]): at most the account's threads open at once, their starts spaced
-//!   by its per-minute limit. A download holds its slot until its body is read, so lookups and
-//!   downloads together stay within the account.
-//! - **Retry** ([`RetryPolicy`]): a transient failure (no answer, a timeout, a 5xx, a busy or
-//!   thread-limit answer) is tried again after a growing, jittered wait, or after the wait the
-//!   service asked for. Nothing else is retried.
+//! - **Bulkhead** ([`Limiter`]): at most the account's threads open at once (a semaphore resized
+//!   as the account is learnt), their starts spaced by its per-minute limit (`governor`). A
+//!   download holds its slot until its body is read, so lookups and downloads together stay
+//!   within the account.
+//! - **Retry** ([`RetryPolicy`], `backon`): a transient failure (no answer, a timeout, a 5xx, a
+//!   busy or thread-limit answer) is tried again after an exponential, jittered wait, or after
+//!   the wait the service asked for (`Retry-After`). Nothing else is retried.
 //! - **Circuit breaker** ([`Breaker`]): after [`Breaker::THRESHOLD`] requests in a row fail even
 //!   after their retries, the source is paused for a cooldown that doubles each time, then one
 //!   request is let through to test it; a success closes it again. A quota that is used up
 //!   pauses it until the service's daily reset, and refused credentials stop it for good.
 //!
-//! Waits use Tokio's clock, so tests run them with paused time.
+//! Retries' waits use Tokio's clock, so tests run them with paused time.
 
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use backon::{ExponentialBuilder, Retryable};
+use governor::{DefaultDirectRateLimiter, Quota as Rate, RateLimiter};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use super::SourceState;
 
 /// Requests open at once and the pause between their starts, resized as the account is learnt.
-#[derive(Debug)]
 pub(crate) struct Limiter {
     slots: Arc<Semaphore>,
     count: AtomicUsize,
-    next_start: tokio::sync::Mutex<Option<Instant>>,
     interval: Mutex<Duration>,
+    /// One start per `interval`; none while it is zero.
+    pacing: Mutex<Option<Arc<DefaultDirectRateLimiter>>>,
+}
+
+impl std::fmt::Debug for Limiter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Limiter")
+            .field("threads", &self.count.load(Ordering::SeqCst))
+            .field("interval", &self.interval())
+            .finish()
+    }
+}
+
+/// A limiter that lets one request start per `interval`, without a burst.
+fn pacing(interval: Duration) -> Option<Arc<DefaultDirectRateLimiter>> {
+    let rate = Rate::with_period(interval)?.allow_burst(NonZeroU32::MIN);
+    Some(Arc::new(RateLimiter::direct(rate)))
 }
 
 impl Limiter {
@@ -38,8 +57,8 @@ impl Limiter {
         Self {
             slots: Arc::new(Semaphore::new(threads)),
             count: AtomicUsize::new(threads),
-            next_start: tokio::sync::Mutex::new(None),
             interval: Mutex::new(interval),
+            pacing: Mutex::new(pacing(interval)),
         }
     }
 
@@ -59,8 +78,13 @@ impl Limiter {
         *self.interval.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Spaces request starts `interval` apart from now on.
     pub(crate) fn set_interval(&self, interval: Duration) {
-        *self.interval.lock().unwrap_or_else(|e| e.into_inner()) = interval;
+        let mut current = self.interval.lock().unwrap_or_else(|e| e.into_inner());
+        if *current != interval {
+            *current = interval;
+            *self.pacing.lock().unwrap_or_else(|e| e.into_inner()) = pacing(interval);
+        }
     }
 
     /// Resizes the pool. Slots in use are not taken back: it shrinks as they are returned.
@@ -74,9 +98,9 @@ impl Limiter {
             if gone < have - want {
                 // In use now: forgotten when they come back.
                 let slots = self.slots.clone();
-                let owed = have - want - gone;
+                let owed = (have - want - gone) as u32;
                 tokio::spawn(async move {
-                    if let Ok(p) = slots.acquire_many_owned(owed as u32).await {
+                    if let Ok(p) = slots.acquire_many_owned(owed).await {
                         p.forget();
                     }
                 });
@@ -87,52 +111,40 @@ impl Limiter {
     /// A slot, held until the permit is dropped, taken no sooner than the pacing allows.
     pub(crate) async fn acquire(&self) -> OwnedSemaphorePermit {
         let permit = self.slots.clone().acquire_owned().await.expect("the pool is never closed");
-        // Reserve a start, then wait for it outside the lock, so slots wait for turns together.
-        let start = {
-            let mut next = self.next_start.lock().await;
-            let now = Instant::now();
-            let start = next.map_or(now, |t| t.max(now));
-            *next = Some(start + self.interval());
-            start
-        };
-        tokio::time::sleep_until(start).await;
+        let pacing = self.pacing.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(pacing) = pacing {
+            pacing.until_ready().await;
+        }
         permit
     }
 }
 
-/// How a transient failure is retried: the waits before each new try.
+/// How a transient failure is retried: waits growing fourfold from `first`, each up to twice as
+/// long at random (so failures that came together are not retried together), `tries` times.
 #[derive(Debug, Clone)]
 pub(crate) struct RetryPolicy {
-    pub(crate) waits: Vec<Duration>,
-    /// The longest wait a service's own `Retry-After` is followed for.
+    pub(crate) first: Duration,
+    pub(crate) tries: usize,
+    /// The longest wait, the service's own `Retry-After` included.
     pub(crate) max_wait: Duration,
 }
 
 impl Default for RetryPolicy {
     fn default() -> Self {
-        Self {
-            waits: vec![Duration::from_secs(2), Duration::from_secs(8), Duration::from_secs(30)],
-            max_wait: Duration::from_secs(120),
-        }
+        // 2 to 4 s, 8 to 16 s, then 32 s up to the 2 min ceiling.
+        Self { first: Duration::from_secs(2), tries: 3, max_wait: Duration::from_secs(120) }
     }
 }
 
 impl RetryPolicy {
-    /// The wait before try `n + 1` (after the `n`th failed), or none when the tries are used up:
-    /// the service's own wait when it gave one, else the policy's, give or take a quarter.
-    pub(crate) fn wait(&self, n: usize, asked: Option<Duration>) -> Option<Duration> {
-        let base = self.waits.get(n)?;
-        Some(match asked {
-            Some(a) => a.min(self.max_wait),
-            None => jitter(*base),
-        })
+    fn backoff(&self) -> ExponentialBuilder {
+        ExponentialBuilder::default()
+            .with_min_delay(self.first)
+            .with_factor(4.0)
+            .with_max_delay(self.max_wait)
+            .with_max_times(self.tries)
+            .with_jitter()
     }
-}
-
-/// `d` give or take a quarter, so requests that failed together do not retry together.
-fn jitter(d: Duration) -> Duration {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.subsec_nanos());
-    d.mul_f64(0.75 + f64::from(nanos % 1000) / 2000.0)
 }
 
 /// Why a source is not asked now.
@@ -297,6 +309,20 @@ pub(crate) enum Ended<T> {
     Refused(Refused),
 }
 
+/// Why a try did not answer, as the retry sees it.
+#[derive(Debug)]
+enum Missed {
+    Transient {
+        reason: String,
+        after: Option<Duration>,
+    },
+    Final(String),
+    Quota(String),
+    Refused(String),
+    /// The breaker would not let it go.
+    Open(Refused),
+}
+
 /// A source's bulkhead, retry policy and circuit breaker together.
 #[derive(Debug)]
 pub(crate) struct Gate {
@@ -315,55 +341,61 @@ impl Gate {
     }
 
     /// Makes a request: `attempt` is one try, run in a slot. The slot comes back with the
-    /// answer, so a download keeps it while its body is read. `waiting` is told when it waits.
-    pub(crate) async fn run<T, F, Fut>(
-        &self,
-        mut attempt: F,
-        waiting: &(dyn Fn() + Sync),
-    ) -> Ended<T>
+    /// answer, so a download keeps it while its body is read. `waiting` is told when it waits
+    /// to try again.
+    pub(crate) async fn run<T, F, Fut>(&self, attempt: F, waiting: &(dyn Fn() + Sync)) -> Ended<T>
     where
-        F: FnMut() -> Fut,
+        F: Fn() -> Fut,
         Fut: std::future::Future<Output = Try<T>>,
     {
-        let mut tries = 0;
-        loop {
-            if let Err(r) = self.breaker.allow() {
-                return Ended::Refused(r);
-            }
-            let permit = self.limiter.acquire().await;
+        let once = || async {
+            self.breaker.allow().map_err(Missed::Open)?;
+            let slot = self.limiter.acquire().await;
             match attempt().await {
-                Try::Done(value) => {
-                    self.breaker.success();
-                    return Ended::Done(value, permit);
-                }
-                Try::Final(reason) => {
-                    self.breaker.success();
-                    return Ended::Failed(reason);
-                }
-                Try::Quota(reason) => {
-                    return Ended::Refused(
-                        self.breaker.pause_until(next_midnight_utc(SystemTime::now()), &reason),
-                    );
-                }
-                Try::Refused(reason) => return Ended::Refused(self.breaker.stop(&reason)),
-                Try::Transient { reason, after } => {
-                    drop(permit);
-                    match self.policy.wait(tries, after) {
-                        Some(wait) => {
-                            tracing::debug!(wait_s = wait.as_secs_f64(), reason = %reason, "retrying");
-                            waiting();
-                            tokio::time::sleep(wait).await;
-                            tries += 1;
-                        }
-                        None => {
-                            return match self.breaker.failure(&reason) {
-                                Some(paused) => Ended::Refused(paused),
-                                None => Ended::Failed(reason),
-                            };
-                        }
-                    }
-                }
+                Try::Done(value) => Ok((value, slot)),
+                Try::Transient { reason, after } => Err(Missed::Transient { reason, after }),
+                Try::Final(reason) => Err(Missed::Final(reason)),
+                Try::Quota(reason) => Err(Missed::Quota(reason)),
+                Try::Refused(reason) => Err(Missed::Refused(reason)),
             }
+        };
+        let max_wait = self.policy.max_wait;
+        let answer = once
+            .retry(self.policy.backoff())
+            .sleep(tokio::time::sleep)
+            .when(|e| matches!(e, Missed::Transient { .. }))
+            // The service's own wait, while there are tries left.
+            .adjust(|e, wait| match (e, wait) {
+                (Missed::Transient { after: Some(asked), .. }, Some(_)) => {
+                    Some((*asked).min(max_wait))
+                }
+                _ => wait,
+            })
+            .notify(|e, wait| {
+                if let Missed::Transient { reason, .. } = e {
+                    tracing::debug!(wait_s = wait.as_secs_f64(), reason = %reason, "retrying");
+                }
+                waiting();
+            })
+            .await;
+        match answer {
+            Ok((value, slot)) => {
+                self.breaker.success();
+                Ended::Done(value, slot)
+            }
+            Err(Missed::Final(reason)) => {
+                self.breaker.success();
+                Ended::Failed(reason)
+            }
+            Err(Missed::Transient { reason, .. }) => match self.breaker.failure(&reason) {
+                Some(paused) => Ended::Refused(paused),
+                None => Ended::Failed(reason),
+            },
+            Err(Missed::Quota(reason)) => Ended::Refused(
+                self.breaker.pause_until(next_midnight_utc(SystemTime::now()), &reason),
+            ),
+            Err(Missed::Refused(reason)) => Ended::Refused(self.breaker.stop(&reason)),
+            Err(Missed::Open(refused)) => Ended::Refused(refused),
         }
     }
 }
@@ -402,18 +434,56 @@ mod tests {
             )
             .await;
         assert!(matches!(ended, Ended::Done(2, _)));
-        // 2 s and 8 s, give or take a quarter.
+        // 2 to 4 s, then 8 to 16 s.
         let waited = start.elapsed();
-        assert!(waited >= Duration::from_millis(7500) && waited <= Duration::from_millis(12500));
+        assert!(
+            waited >= Duration::from_secs(10) && waited <= Duration::from_secs(20),
+            "{waited:?}"
+        );
         assert_eq!(gate.breaker.state(), SourceState::Ready);
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_services_own_wait_is_followed_up_to_a_limit() {
-        let policy = RetryPolicy::default();
-        assert_eq!(policy.wait(0, Some(Duration::from_secs(5))), Some(Duration::from_secs(5)));
-        assert_eq!(policy.wait(0, Some(Duration::from_secs(900))), Some(Duration::from_secs(120)));
-        assert_eq!(policy.wait(3, None), None, "three retries, then it gives up");
+        let gate = Gate::new(1, Duration::ZERO);
+        let tries = AtomicU32::new(0);
+        let start = Instant::now();
+        let busy =
+            |secs| Try::Transient { reason: "busy".into(), after: Some(Duration::from_secs(secs)) };
+        let ended = gate
+            .run(
+                || {
+                    let n = tries.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        match n {
+                            0 => busy(5),
+                            1 => busy(900),
+                            _ => Try::Done(()),
+                        }
+                    }
+                },
+                &quiet,
+            )
+            .await;
+        assert!(matches!(ended, Ended::Done((), _)));
+        assert_eq!(start.elapsed(), Duration::from_secs(5 + 120), "5 s, then at most 2 min");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_retries_then_it_gives_up() {
+        let gate = Gate::new(1, Duration::ZERO);
+        let tries = AtomicU32::new(0);
+        let ended = gate
+            .run(
+                || {
+                    tries.fetch_add(1, Ordering::SeqCst);
+                    async { Try::<()>::Transient { reason: "no answer".into(), after: None } }
+                },
+                &quiet,
+            )
+            .await;
+        assert!(matches!(ended, Ended::Failed(r) if r == "no answer"));
+        assert_eq!(tries.load(Ordering::SeqCst), 4, "the first try and three more");
     }
 
     #[tokio::test(start_paused = true)]
@@ -515,14 +585,22 @@ mod tests {
         assert_eq!(limiter.threads(), 1);
     }
 
-    #[tokio::test(start_paused = true)]
+    // Real time: the pacing keeps its own clock.
+    #[tokio::test]
     async fn the_limiter_spaces_request_starts() {
-        let limiter = Limiter::new(4, Duration::from_secs(1));
-        let start = Instant::now();
+        let limiter = Limiter::new(4, Duration::from_millis(60));
+        let start = std::time::Instant::now();
         for _ in 0..3 {
             drop(limiter.acquire().await);
         }
-        assert_eq!(start.elapsed(), Duration::from_secs(2), "starts at 0, 1 and 2 s");
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(110), "starts at 0, 60 and 120 ms: {took:?}");
+        limiter.set_interval(Duration::ZERO);
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            drop(limiter.acquire().await);
+        }
+        assert!(start.elapsed() < Duration::from_millis(50), "no pacing at zero");
     }
 
     #[test]

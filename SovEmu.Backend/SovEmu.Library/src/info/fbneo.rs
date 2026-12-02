@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use tokio::sync::OnceCell;
 
 use super::{BoxFuture, Found, GameInfo, LookupInput, MetaError, Progress, Provider};
@@ -33,33 +34,39 @@ pub struct FbNeoDats {
     neogeo: OnceCell<Dat>,
 }
 
-/// Parses a ClrMame Pro XML DAT into set name → entry.
+/// A ClrMame Pro XML DAT: its sets (quick-xml ignores the rest, the header and the ROMs).
+#[derive(Debug, Default, Deserialize)]
+struct Datafile {
+    #[serde(rename = "game", default)]
+    games: Vec<DatGame>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DatGame {
+    #[serde(rename = "@name")]
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    year: Option<String>,
+    #[serde(default)]
+    manufacturer: Option<String>,
+}
+
+/// Parses a ClrMame Pro XML DAT into set name → entry. Sets without a description are skipped.
 pub fn parse(xml: &str) -> Dat {
-    let Ok(doc) = roxmltree::Document::parse_with_options(
-        xml,
-        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
-    ) else {
-        return Dat::new();
-    };
-    let text = |node: roxmltree::Node, tag: &str| {
-        node.children()
-            .find(|c| c.has_tag_name(tag))
-            .and_then(|c| c.text())
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty())
-    };
-    doc.root_element()
-        .children()
-        .filter(|n| n.has_tag_name("game"))
+    let Ok(dat) = quick_xml::de::from_str::<Datafile>(xml) else { return Dat::new() };
+    let clean = |t: Option<String>| t.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    dat.games
+        .into_iter()
         .filter_map(|game| {
-            let name = game.attribute("name")?.to_owned();
-            let description = text(game, "description")?;
+            let description = clean(game.description)?;
             Some((
-                name,
+                game.name,
                 Entry {
                     description,
-                    year: text(game, "year"),
-                    manufacturer: text(game, "manufacturer"),
+                    year: clean(game.year),
+                    manufacturer: clean(game.manufacturer),
                 },
             ))
         })

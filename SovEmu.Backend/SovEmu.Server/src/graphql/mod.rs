@@ -340,7 +340,6 @@ pub(crate) struct Mutation(
     appearance::AppearanceMutation,
     streaming::StreamingMutation,
     client_events::ClientEventsMutation,
-    attention::AttentionMutation,
     information::InformationMutation,
     backups::BackupsMutation,
     collections_admin::CollectionsAdminMutation,

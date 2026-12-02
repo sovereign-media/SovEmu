@@ -14,6 +14,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use sovemu_library::info::{MediaError, MediaKind, MediaRef, MediaStream, Provider, SourceState};
@@ -171,8 +172,10 @@ pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
     // Never more at once than the setting, nor than the busiest source takes.
     let allowed = meta.providers.iter().map(|p| p.threads()).max().unwrap_or(1);
     let slots = Arc::new(Semaphore::new(meta.artwork_downloads.min(allowed).max(1)));
-    // Tried in this run: a failure waits for the next run, so tries are spread out.
-    let mut tried: HashSet<(i64, String)> = HashSet::new();
+    // Links tried in this run: a failure waits for the next run, so tries are spread out. A new
+    // link a lookup found meanwhile is not one of them.
+    let mut tried: HashSet<(i64, String, String)> = HashSet::new();
+    meta.downloads_again.store(false, Ordering::SeqCst);
     loop {
         let ready: Vec<&str> = meta
             .providers
@@ -183,10 +186,14 @@ pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
         let queue: Vec<(MediaKind, Wanted)> = wanted(&state, &ready)
             .await
             .into_iter()
-            .filter(|w| !tried.contains(&(w.game_id, w.kind.clone())))
+            .filter(|w| !tried.contains(&(w.game_id, w.kind.clone(), w.reference.clone())))
             .filter_map(|w| Some((MediaKind::from_key(&w.kind)?, w)))
             .collect();
         if queue.is_empty() {
+            // Something queued while this run went (a lookup that ended meanwhile): look again.
+            if meta.downloads_again.swap(false, Ordering::SeqCst) {
+                continue;
+            }
             break;
         }
         tracing::info!(count = queue.len(), "artwork download started");
@@ -198,7 +205,7 @@ pub(crate) async fn run(state: AppState) -> anyhow::Result<String> {
         });
         let mut tasks = tokio::task::JoinSet::new();
         for (kind, item) in queue {
-            tried.insert((item.game_id, item.kind.clone()));
+            tried.insert((item.game_id, item.kind.clone(), item.reference.clone()));
             let Some(provider) = meta.provider(&item.source).cloned() else { continue };
             let permit = slots.clone().acquire_owned().await.expect("never closed");
             let state = state.clone();

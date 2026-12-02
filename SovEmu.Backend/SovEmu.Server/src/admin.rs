@@ -107,7 +107,11 @@ fn start_downloads(state: &AppState, trigger: Trigger) {
     // idle (the run itself clears it when it ends).
     running(true);
     match state.jobs.start(Job::Downloads, trigger, metadata::artwork::run(state.clone())) {
-        Ok(_) | Err(JobError::Running) => {}
+        Ok(_) => {}
+        // The running one looks at the queue again before it ends.
+        Err(JobError::Running) => {
+            state.metadata.downloads_again.store(true, std::sync::atomic::Ordering::SeqCst)
+        }
         Err(_) => running(false),
     }
 }

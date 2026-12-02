@@ -203,11 +203,6 @@ pub(super) struct MetadataSystemProgress {
 pub(super) struct MetadataQuota {
     pub(super) requests_today: f64,
     pub(super) max_requests_per_day: Option<f64>,
-    /// Lookups today that found nothing, which ScreenScraper caps on its own.
-    #[graphql(deprecation = "In details (misses_today).")]
-    pub(super) misses_today: f64,
-    #[graphql(deprecation = "In details (max_misses_per_day).")]
-    pub(super) max_misses_per_day: Option<f64>,
     /// What else the source says about today's requests.
     pub(super) details: Vec<MetadataDetail>,
 }
@@ -281,43 +276,23 @@ pub(super) fn source_state(
 pub(super) struct MetadataAccount {
     /// The user name it signs in as; null for a guest.
     pub(super) user: Option<String>,
-    #[graphql(deprecation = "In details (level).")]
-    pub(super) level: Option<i32>,
-    #[graphql(deprecation = "In details (contribution).")]
-    pub(super) contribution: Option<i32>,
     pub(super) max_threads: Option<i32>,
     pub(super) max_requests_per_minute: Option<i32>,
     pub(super) max_requests_per_day: Option<f64>,
-    #[graphql(deprecation = "In the quota's details (max_misses_per_day).")]
-    pub(super) max_misses_per_day: Option<f64>,
-    #[graphql(deprecation = "In details (max_download_kbps).")]
-    pub(super) max_download_kbps: Option<i32>,
     /// What else the source says about the account (ScreenScraper: its level and contribution).
     pub(super) details: Vec<MetadataDetail>,
 }
 
-impl MetadataAccount {
-    pub(super) fn of(
-        a: &sovemu_library::info::Account,
-        q: Option<&sovemu_library::info::Quota>,
-    ) -> Self {
-        let n = |key: &str| a.detail(key).and_then(|v| v.parse::<i32>().ok());
+impl From<&sovemu_library::info::Account> for MetadataAccount {
+    fn from(a: &sovemu_library::info::Account) -> Self {
         Self {
             user: a.user.clone(),
-            level: n("level"),
-            contribution: n("contribution"),
             max_threads: a.threads.map(|n| n as i32),
             max_requests_per_minute: a.requests_per_minute.map(|n| n as i32),
             max_requests_per_day: a.requests_per_day.map(|n| n as f64),
-            max_misses_per_day: q.and_then(|q| quota_detail(q, "max_misses_per_day")),
-            max_download_kbps: n("max_download_kbps"),
             details: a.details.iter().map(Into::into).collect(),
         }
     }
-}
-
-fn quota_detail(q: &sovemu_library::info::Quota, key: &str) -> Option<f64> {
-    q.details.iter().find(|d| d.key == key).and_then(|d| d.value.parse().ok())
 }
 
 impl From<&sovemu_library::info::Quota> for MetadataQuota {
@@ -325,8 +300,6 @@ impl From<&sovemu_library::info::Quota> for MetadataQuota {
         Self {
             requests_today: q.requests_today as f64,
             max_requests_per_day: q.max_requests_per_day.map(|n| n as f64),
-            misses_today: quota_detail(q, "misses_today").unwrap_or(0.0),
-            max_misses_per_day: quota_detail(q, "max_misses_per_day"),
             details: q.details.iter().map(Into::into).collect(),
         }
     }
@@ -352,46 +325,6 @@ pub(super) struct MetadataRecent {
     pub(super) sources: Vec<String>,
     /// Why it failed, if it did.
     pub(super) detail: Option<String>,
-}
-
-/// A field of game information, to refresh only some.
-#[derive(Enum, Copy, Clone, Eq, PartialEq)]
-pub(super) enum MetadataField {
-    Title,
-    Description,
-    ReleaseDate,
-    Developer,
-    Publisher,
-    Genre,
-    Players,
-    Rating,
-    /// The ESRB's age rating.
-    Esrb,
-    /// Ways to play.
-    Modes,
-    /// Series and families.
-    Series,
-    Themes,
-    BoxArt,
-    /// A screenshot, shown behind the game.
-    Screenshot,
-    /// The game's logo.
-    Marquee,
-    Video,
-}
-
-impl MetadataField {
-    /// The kind of media it is, if it is one.
-    pub(super) fn media(self) -> Option<sovemu_library::info::MediaKind> {
-        use sovemu_library::info::MediaKind;
-        match self {
-            Self::BoxArt => Some(MediaKind::BoxArt),
-            Self::Screenshot => Some(MediaKind::Screenshot),
-            Self::Marquee => Some(MediaKind::Marquee),
-            Self::Video => Some(MediaKind::Video),
-            _ => None,
-        }
-    }
 }
 
 /// Artwork (box art, screenshots, logos) and videos being downloaded after a lookup.
@@ -548,10 +481,7 @@ impl From<crate::metadata::JobStatus> for MetadataStatus {
                         found: p.found as i64,
                         not_found: p.not_found as i64,
                         errors: p.errors as i64,
-                        account: p
-                            .account
-                            .as_ref()
-                            .map(|a| MetadataAccount::of(a, p.quota.as_ref())),
+                        account: p.account.as_ref().map(Into::into),
                         quota: p.quota.as_ref().map(Into::into),
                         threads: p.threads as i32,
                         state,
@@ -665,64 +595,6 @@ impl LibraryAdminMutation {
         crate::admin::library_sync(state(ctx)).api()?;
         record(ctx, &me, Entry::new(Kind::JobRun).about(crate::jobs::Job::MirrorSync.label()));
         Ok(true)
-    }
-
-    /// Admins: starts looking up game information in the background: games missing it, or
-    /// with `force` every game, or with `staleAfterDays` the games last looked up longer ago;
-    /// one system, or all. `fields`: information fields refresh the information, media fields
-    /// where those media are (empty: both). `sources` asks only those sources. What a game has
-    /// is never cleared by a source that finds nothing.
-    #[graphql(deprecation = "Use lookUpInformation and lookUpMedia.")]
-    async fn fetch_metadata(
-        &self,
-        ctx: &Context<'_>,
-        system: Option<ID>,
-        #[graphql(default)] force: bool,
-        #[graphql(default)] fields: Vec<MetadataField>,
-        #[graphql(default)] sources: Vec<String>,
-        stale_after_days: Option<i32>,
-    ) -> Result<MetadataStatus> {
-        let me = admin(ctx).await?;
-        let on =
-            system.as_ref().map_or_else(|| "every system".to_owned(), |s| s.as_str().to_owned());
-        let stale_after_days = match stale_after_days {
-            Some(d) if d < 1 => {
-                return Err(ApiError::bad_request("staleAfterDays must be 1 or more")).api();
-            }
-            d => d.map(|d| d as u32),
-        };
-        let media: Vec<_> = fields.iter().filter_map(|f| f.media()).collect();
-        let scope = crate::metadata::Scope {
-            system: system.map(|s| s.to_string()),
-            which: if force {
-                crate::metadata::Which::All
-            } else {
-                crate::metadata::Which::Missing { stale_after_days }
-            },
-            information: fields.is_empty() || fields.iter().any(|f| f.media().is_none()),
-            media: if fields.is_empty() {
-                sovemu_library::info::MediaKind::ALL.to_vec()
-            } else {
-                media
-            },
-            providers: sources,
-            ..crate::metadata::Scope::default()
-        };
-        let status = crate::admin::metadata_fetch(state(ctx), scope).api()?;
-        let mut detail = on;
-        if force {
-            detail.push_str(", every game again");
-        }
-        if let Some(d) = stale_after_days {
-            detail.push_str(&format!(", older than {d} days"));
-        }
-        if !fields.is_empty() {
-            detail.push_str(&format!(", {} fields", fields.len()));
-        }
-        let entry =
-            Entry::new(Kind::JobRun).about(crate::jobs::Job::Metadata.label()).detail(detail);
-        record(ctx, &me, entry);
-        Ok(status.into())
     }
 
     /// Plays a game with one of its soft patches from now on (`Game.patches`), or the original

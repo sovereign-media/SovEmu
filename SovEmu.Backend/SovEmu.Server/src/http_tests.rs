@@ -361,7 +361,7 @@ const METADATA: &str = "{ metadataStatus { running total done found failed sourc
                           kinds { kind total downloaded failed } failures { kind reason count } } \
                         working { title } finishedAt systems { system total done } \
                         providers { id asked found notFound errors quota { requestsToday } \
-                        threads account { level maxThreads maxRequestsPerMinute } } \
+                        threads account { maxThreads maxRequestsPerMinute details { key value } } } \
                         recent { title outcome sources } } }";
 const LIBRARY: &str = "{ libraryStatus { mode games cacheBytes mirror { running filesDone } } }";
 
@@ -947,7 +947,7 @@ async fn wait_for_job(h: &mut Harness) -> Value {
     panic!("the metadata job did not finish");
 }
 
-const FETCH: &str = "mutation($s: ID) { fetchMetadata(system: $s) { running } }";
+const FETCH: &str = "mutation($s: ID) { lookUpInformation(system: $s) { running } }";
 
 /// Sends `mutation` and waits for the job it starts to finish (not for one that finished
 /// before it).
@@ -1076,21 +1076,6 @@ async fn a_failing_video_download_says_why_and_gives_up_until_retried() {
                 "attempts": 3, "gaveUp": true}])
     );
 
-    // Needs attention keeps it, and why (until the web client moves to the new page).
-    let of = "query ($kind: AttentionKind!) {
-        gamesNeedingAttention(kind: $kind) { title detail } }";
-    let detail = format!("gave up: {reason}");
-    let items = h.ok(of, json!({"kind": "NO_VIDEO"})).await["gamesNeedingAttention"].clone();
-    assert!(
-        // Needs attention names files as the library does.
-        items.as_array().unwrap().contains(&json!({"title": "Other", "detail": detail})),
-        "{items}"
-    );
-    assert_eq!(
-        h.ok(of, json!({"kind": "DOWNLOAD_GAVE_UP"})).await["gamesNeedingAttention"],
-        json!([{"title": "Other", "detail": format!("video: {reason}")}])
-    );
-
     // Retried, one system's: from its first attempt again.
     let retry = "mutation ($s: ID) { retryFailures(system: $s, step: DOWNLOAD) }";
     assert_eq!(h.ok(retry, json!({"s": "nes"})).await["retryFailures"], 0, "not NES");
@@ -1106,7 +1091,8 @@ async fn a_failing_video_download_says_why_and_gives_up_until_retried() {
     fetch_and_wait(&mut h, video).await;
     let (file, state): (Option<String>, String) = sqlx::query_as(
         "SELECT m.video, gm.state FROM game_metadata m
-         JOIN game_media gm ON gm.game_id = m.game_id AND gm.kind = 'video'",
+         JOIN game_media gm ON gm.game_id = m.game_id AND gm.kind = 'video'
+         JOIN games g ON g.id = m.game_id WHERE g.system = 'gba'",
     )
     .fetch_one(&h.state.db)
     .await
@@ -1170,7 +1156,8 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
              "threads": 1, "account": null},
             {"id": "screenscraper", "asked": 2, "found": 2, "notFound": 0, "errors": 0,
              "quota": {"requestsToday": 3.0}, "threads": 2,
-             "account": {"level": 1, "maxThreads": 2, "maxRequestsPerMinute": 600}},
+             "account": {"maxThreads": 2, "maxRequestsPerMinute": 600,
+                         "details": [{"key": "level", "value": "1"}]}},
         ])
     );
     // Looked up two at a time (the account allows two), so in either order.
@@ -1269,7 +1256,11 @@ async fn a_guest_looks_games_up_without_a_user_account() {
     );
     assert!(calls.lock().unwrap().iter().all(|q| !q.contains_key("ssid")), "as a guest");
     // The guest's limits come with the answers.
-    assert_eq!(status["providers"][1]["account"]["level"], 1, "{status}");
+    assert_eq!(
+        status["providers"][1]["account"]["details"][0],
+        json!({"key": "level", "value": "1"}),
+        "{status}"
+    );
 }
 
 #[tokio::test]
@@ -1318,14 +1309,10 @@ async fn a_partial_refresh_asks_by_game_id_and_keeps_other_fields() {
     let last = calls.lock().unwrap().last().cloned().unwrap();
     assert_eq!(last["gameid"], "1234", "asked by the id the first lookup found");
     // The information, asked for: replaced.
-    let refresh = "mutation { fetchMetadata(system: \"nes\", force: true, fields: [DESCRIPTION], \
-                   sources: [\"screenscraper\"]) { running } }";
+    let refresh = "mutation { lookUpInformation(system: \"nes\", scope: ALL) { running } }";
     fetch_and_wait(&mut h, refresh).await;
     let nes = h.games("nes").await;
     assert_eq!(nes[0]["description"], "Simon Belmont sets out to defeat Dracula.");
-
-    let bad = "mutation { fetchMetadata(sources: [\"launchbox\"]) { running } }";
-    assert_eq!(h.err(bad, json!({})).await.0, "BAD_REQUEST");
 }
 
 #[tokio::test]
@@ -3218,7 +3205,11 @@ const ADMIN_ONLY: &[&str] = &[
     "mutation { endSignIn(id: \"x\") }",
     "mutation { scanLibrary { found } }",
     "mutation { syncLibrary }",
-    "mutation { fetchMetadata { __typename } }",
+    "mutation { lookUpInformation { __typename } }",
+    "mutation { lookUpMedia(kinds: [VIDEO]) { __typename } }",
+    "mutation { downloadMedia(scope: FAILED) }",
+    "{ gameInformation { videos } }",
+    "{ informationFailures { title } }",
     "mutation { runJob(job: MAINTENANCE) { __typename } }",
     "mutation { changeEmulatorSettings(system: \"nes\", changes: []) { __typename } }",
     "mutation { setRunAhead(system: \"nes\", frames: 1) { __typename } }",
@@ -3236,7 +3227,7 @@ const ADMIN_ONLY: &[&str] = &[
     "{ gamesNeedingAttention(kind: DUPLICATE) { path } }",
     "{ attentionCounts { count } }",
     "mutation { lookUpGame(gameId: 1) { running } }",
-    "mutation { retryArtworkDownloads }",
+    "mutation { retryFailures }",
     "{ backups { dir } }",
     "{ thirdPartyNotices { server { id } } }",
     "mutation { deleteBackup(name: \"x\") }",
@@ -3279,6 +3270,7 @@ async fn viewers_and_strangers_are_refused_every_admin_resolver() {
         include_str!("graphql/statistics.rs"),
         include_str!("graphql/logs.rs"),
         include_str!("graphql/attention.rs"),
+        include_str!("graphql/information.rs"),
         include_str!("graphql/backups.rs"),
         include_str!("graphql/collections_admin.rs"),
     ]
@@ -4116,12 +4108,6 @@ async fn admins_see_the_games_needing_attention_and_look_one_up_again() {
         (skipped[0]["path"].as_str(), skipped[0]["gameId"].is_null()),
         (Some("nes/notes.abc"), true)
     );
-    // The artwork beside the ROM does not count: only what was downloaded.
-    let no_art = items(h.ok(of, json!({"kind": "NO_BOX_ART", "system": "nes"})).await);
-    assert_eq!(no_art[0]["path"], "nes/Test Game (USA).nes");
-    h.give_box_art(&[0u8; 16]).await;
-    let no_art = items(h.ok(of, json!({"kind": "NO_BOX_ART", "system": "nes"})).await);
-    assert!(no_art.is_empty(), "the NES game has box art now: {no_art:?}");
 
     let counts = h.ok("{ attentionCounts { kind system count } }", json!({})).await;
     assert!(
