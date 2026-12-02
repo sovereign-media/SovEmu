@@ -291,7 +291,9 @@ pub struct Config {
     pub video_min_kbps: u32,
 
     /// The highest video bitrate a stream adapts up to, kbit/s (never below the starting rate).
-    #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 20000)]
+    /// A Fire TV Stick's decoder fell behind and lagged as a 3D game climbed toward 20000;
+    /// 12500 plays on it, and a server whose players have more can raise it.
+    #[arg(long, env = "SovEmu__Streaming__Video__MaxKbps", default_value_t = 12500)]
     pub video_max_kbps: u32,
 
     /// VP9's speed (libvpx's `cpu_used`): real time runs 5 to 9, faster the higher. On SovEmu's
