@@ -80,8 +80,8 @@ arguments CI passes through `docker-bake.hcl` (`SOVEMU_BUILT`, `SOVEMU_REVISION`
 `SOVEMU_VERSION`, `SOVEMU_WEB_RELEASE`), empty in a local build. The `LABEL` stays after the
 last `RUN`: a label adds no layer, and nothing cached may depend on a per-build value. CI's Build
 stamp step works out the stamp once (the commit's time, `yyyymmddHHMMSS`; a run by hand's own
-time) and the version: the tag's for a release, else the workspace's with the stamp
-(`0.1.0-bleeding.<stamp>`), the same stamp as its `bleeding-<stamp>` or `rc-<stamp>` tag. The
+time) and the version: the tag's for a release, else the latest release's with the stamp
+(`0.1.0-bleeding.<stamp>`; the workspace's before there is a release), the same stamp as its `bleeding-<stamp>` or `rc-<stamp>` tag. The
 smoke test fails a build whose labels are not this build's.
 
 **GHCR's package page reads the index's annotations, never the labels.** A tag made by
@@ -110,14 +110,23 @@ of CI on `main`, which builds (never retags) and publishes.
 A `v*` tag builds a server release (#312): `vX.Y.Z-rc.N` publishes `X.Y.Z-rc.N`, `rc` and
 `rc-<UTC stamp>`; `vX.Y.Z` publishes `X.Y.Z`. No `latest`, `X` or `X.Y`, and `sha-<commit>` stays
 the merge queue's. It takes the web client `versions.json` pins, never `bleeding`. CI refuses,
-before building, a tag of any other shape, one whose X.Y.Z is not the workspace's version
-(`SovEmu.Backend/Cargo.toml`), a commit not on `main`, a `vX.Y.Z` on a commit without a
-`vX.Y.Z-rc.N`, and a pin that is not a release. The smoke test checks `--version` and the image's
-web label against them. Cutting one, in order:
+before building, a tag of any other shape, a commit not on `main`, a `vX.Y.Z` on a commit without
+a `vX.Y.Z-rc.N`, and a pin that is not a release.
+
+**The tag is the only place a release's version is set.** It reaches the server through
+`build.json` (`SOVEMU_VERSION`), which `--version`, `buildInfo` (the About page), telemetry and
+backups read at run time (`sovemu_ops::about::stamp`); nothing is compiled in, and the
+workspace's version (`SovEmu.Backend/Cargo.toml`) is only a local build's and is never bumped for
+a release. The smoke test checks `--version` is exactly the tag's and the image's web label the
+pin. Once the image is published, the `release` job creates the GitHub release
+(`release-publish.yml`): `docker pull` and the web client above notes GitHub generates from the
+merged pull requests since the previous `vX.Y.Z` (filtered by `.github/release.yml`); an rc is a
+prerelease. `release-tag.yml` and `release-publish.yml` are reusable: SovEmu.Android's releases
+call them too (each repository versions on its own). Cutting one, in order:
 
 1. Tag the web client (`sovereign-media/SovEmu.Web`) and wait for its release.
-2. On a branch: `scripts/pin-web.sh vX.Y.Z` (its tag and SHA-256 into `versions.json`), and the
-   workspace version if it moves; merge the pull request.
+2. On a branch: `scripts/pin-web.sh vX.Y.Z` (its tag and SHA-256 into `versions.json`); merge the
+   pull request.
 3. Tag the merged commit `vX.Y.Z-rc.N`; once it has been run, tag the same commit `vX.Y.Z`. `v*`
    tags are never moved: a bad candidate is fixed by `-rc.N+1`.
 

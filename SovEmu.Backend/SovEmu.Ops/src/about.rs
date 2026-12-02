@@ -31,7 +31,9 @@ pub const BUILD: BuildInfo = BuildInfo {
 #[derive(Debug, Default, Deserialize, PartialEq)]
 pub struct Stamp {
     /// The version CI published the image as (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`,
-    /// `0.1.0`), which names the channel too; the crate's own version stands in without one.
+    /// `0.1.0`), which names the channel too. A release's is its tag's, and the tag is the only
+    /// place a release's version is set: the crate's own version stands in only without a stamp
+    /// (a local build), and is never bumped for a release.
     pub version: Option<String>,
     /// The commit it was built from.
     pub revision: Option<String>,

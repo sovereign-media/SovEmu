@@ -604,7 +604,9 @@ const JOBS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(
 fn main() -> Result<()> {
     sovemu_ops::about::started();
     normalize_environment();
-    let config = Config::parse_with_sources(std::env::args_os());
+    // `--version` names the release the image was published as (build.json), else the crate's.
+    let config =
+        Config::parse_as_version(sovemu_ops::about::stamp().version(), std::env::args_os());
     if let Some(dir) = &config.write_artwork {
         let art = sovemu_library::layout::ArtworkDir::new(dir);
         draw_builtin_artwork(&art).with_context(|| format!("writing {}", dir.display()))?;

@@ -1,0 +1,78 @@
+name: Release tag
+
+# Checks a release tag before anything is built, for every SovEmu repository that releases by
+# tag: called by SovEmu.Android's release.yml (`uses: sovereign-media/SovEmu/.github/workflows/
+# release-tag.yml@<sha>`). The server checks its own tag inline in ci.yml's image job, with the
+# web client pin besides; the rules are the same:
+#
+#   vX.Y.Z-rc.N  a release candidate: a prerelease
+#   vX.Y.Z       a release, on a commit that already carries a vX.Y.Z-rc.* tag (what was tested)
+#
+# Every tag sits on main or a release/* branch (a hotfix); any other shape (v1.2.3-beta.1, 1.2.3)
+# is refused with nothing built. Each repository has its own versions: the tag is the only place
+# a release's version is set, and the build takes it from `version` below.
+
+on:
+  workflow_call:
+    outputs:
+      kind:
+        description: "rc or release"
+        value: ${{ jobs.tag.outputs.kind }}
+      version:
+        description: "The tag without its v: 1.2.3-rc.1, 1.2.3"
+        value: ${{ jobs.tag.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.check.outputs.kind }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Ancestry against main and release/*, and the commit's other tags.
+          fetch-depth: 0
+
+      - name: Check the tag
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::$GITHUB_REF is not a tag: a release is cut by pushing vX.Y.Z-rc.N or vX.Y.Z."
+            exit 1
+          fi
+          if [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9]+$ ]]; then
+            kind=rc
+          elif [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            kind=release
+          else
+            echo "::error::$TAG is neither vX.Y.Z-rc.N nor vX.Y.Z. Nothing was built."
+            exit 1
+          fi
+          ver="${BASH_REMATCH[1]}"
+
+          on_branch=
+          for branch in $(git branch -r --format='%(refname:short)' --list 'origin/main' 'origin/release/*'); do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$branch"; then on_branch=$branch; break; fi
+          done
+          if [ -z "$on_branch" ]; then
+            echo "::error::$TAG points at $GITHUB_SHA, which is on neither main nor a release/* branch. Tag a merged commit. Nothing was built."
+            exit 1
+          fi
+
+          if [ "$kind" = release ] && [ -z "$(git tag --points-at "$GITHUB_SHA" --list "v${ver}-rc.*")" ]; then
+            echo "::error::$TAG points at $GITHUB_SHA, which carries no v${ver}-rc.* tag. A release goes on the commit a release candidate proved: tag v${ver}-rc.N there first. Nothing was built."
+            exit 1
+          fi
+
+          {
+            echo "kind=$kind"
+            echo "version=${TAG#v}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release $kind \`$TAG\` ($GITHUB_SHA, on $on_branch)" >> "$GITHUB_STEP_SUMMARY"

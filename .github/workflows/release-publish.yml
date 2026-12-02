@@ -1,0 +1,90 @@
+name: Release publish
+
+# Creates the GitHub release for a tag that release-tag.yml (or the server's own check) accepted,
+# after what it ships was built and published: called by this repository's ci.yml and by
+# SovEmu.Android's release.yml. The caller's job grants `contents: write`.
+#
+# The notes are GitHub's, generated from the merged pull requests and filtered by the calling
+# repository's .github/release.yml, and always start at the previous *release* (vX.Y.Z) before
+# this tag: a release's notes would otherwise compare it with its own rc, on the same commit, and
+# come out empty, and an rc's cover everything since the last release, not only since the last rc.
+# No earlier release: the whole history. `notes` goes above them (what to install, and how).
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag to release (vX.Y.Z-rc.N or vX.Y.Z).
+        type: string
+        required: true
+      prerelease:
+        description: "An rc: a prerelease, never marked Latest."
+        type: boolean
+        required: true
+      notes:
+        description: Markdown above the generated notes.
+        type: string
+        default: ""
+      artifacts:
+        description: >-
+          A pattern naming artifacts of the calling run whose files are attached (apk-*). Empty:
+          a release with no files, as the server's is (its image is the artifact).
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        if: inputs.artifacts != ''
+        with:
+          pattern: ${{ inputs.artifacts }}
+          path: assets
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          # The release before this tag in its history: vX.Y.Z only, never an rc, never itself.
+          start=$(git tag --merged "$TAG" --list 'v*' --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$TAG" | head -1 || true)
+          printf '%s\n' "$NOTES" > notes.md
+
+          files=()
+          if [ -d assets ]; then
+            (cd assets && sha256sum -- * > SHA256SUMS)
+            mapfile -t files < <(find assets -type f | sort)
+          fi
+
+          # A run again (a re-run after a failed upload) replaces the assets of the release it
+          # already made, never makes a second.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            [ ${#files[@]} -eq 0 ] || gh release upload "$TAG" --clobber "${files[@]}"
+            echo "Release \`$TAG\` existed: its assets were replaced" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          args=(--title "$TAG" --verify-tag --generate-notes --notes-file notes.md)
+          [ -z "$start" ] || args+=(--notes-start-tag "$start")
+          if [ "$PRERELEASE" = true ]; then
+            args+=(--prerelease --latest=false)
+          else
+            args+=(--latest)
+          fi
+          gh release create "$TAG" "${args[@]}" "${files[@]}"
+          echo "Released \`$TAG\`, notes since ${start:-the beginning}" >> "$GITHUB_STEP_SUMMARY"
