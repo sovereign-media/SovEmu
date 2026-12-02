@@ -7,7 +7,7 @@
 //!   pictures and video (its folder, `artwork/games/<id>/`), and its copies at each width
 //!   (`cache/artwork/games/<id>/`);
 //! - a downloaded file that has gone (deleted by hand, a volume restored without it) is forgotten,
-//!   so the download job fetches it again;
+//!   and its link queued again, so the download job fetches it again;
 //! - a downloaded picture whose shape is not known (stored before shapes were kept, or not
 //!   readable when it came) is measured from its header, and each system's box shape is worked
 //!   out again ([`BoxShapes`](crate::library::BoxShapes));
@@ -53,30 +53,22 @@ impl std::fmt::Display for Report {
     }
 }
 
-/// The columns that name a downloaded file, and the statement that forgets one (its attempts
-/// start again) so the download job fetches it again.
+/// The columns that name a downloaded file, and the statement that forgets one so the download
+/// job fetches it again (its link is queued afresh in `game_media`).
 const FILE_COLUMNS: [(&str, &str); 4] = [
-    (
-        "box_art",
-        "UPDATE game_metadata SET box_art = NULL, box_art_attempts = 0
-         WHERE game_id = ? AND box_art = ?",
-    ),
+    ("box_art", "UPDATE game_metadata SET box_art = NULL WHERE game_id = ? AND box_art = ?"),
     (
         "screenshot",
-        "UPDATE game_metadata SET screenshot = NULL, screenshot_attempts = 0
-         WHERE game_id = ? AND screenshot = ?",
+        "UPDATE game_metadata SET screenshot = NULL WHERE game_id = ? AND screenshot = ?",
     ),
-    (
-        "marquee",
-        "UPDATE game_metadata SET marquee = NULL, marquee_attempts = 0
-         WHERE game_id = ? AND marquee = ?",
-    ),
-    (
-        "video",
-        "UPDATE game_metadata SET video = NULL, video_attempts = 0
-         WHERE game_id = ? AND video = ?",
-    ),
+    ("marquee", "UPDATE game_metadata SET marquee = NULL WHERE game_id = ? AND marquee = ?"),
+    ("video", "UPDATE game_metadata SET video = NULL WHERE game_id = ? AND video = ?"),
 ];
+
+/// Queues a gone file's link again.
+const REQUEUE: &str = "UPDATE game_media SET state = 'queued', attempts = 0, error = NULL,
+       updated_at = datetime('now')
+     WHERE game_id = ? AND kind = ? AND ref IS NOT NULL";
 
 type FileRow = (i64, Option<String>, Option<String>, Option<String>, Option<String>);
 
@@ -115,12 +107,13 @@ pub(crate) async fn reconcile(state: &AppState) -> anyhow::Result<Report> {
     if !missing.is_empty() {
         let mut tx = crate::db::write_tx(db).await?;
         for (id, column, name) in &missing {
-            report.missing += sqlx::query(FILE_COLUMNS[*column].1)
-                .bind(id)
-                .bind(name)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+            let (kind, forget) = FILE_COLUMNS[*column];
+            let forgotten =
+                sqlx::query(forget).bind(id).bind(name).execute(&mut *tx).await?.rows_affected();
+            if forgotten > 0 {
+                sqlx::query(REQUEUE).bind(id).bind(kind).execute(&mut *tx).await?;
+            }
+            report.missing += forgotten;
         }
         tx.commit().await?;
     }
@@ -247,7 +240,11 @@ mod tests {
     #[test]
     fn every_file_column_has_its_statement() {
         for (column, sql) in FILE_COLUMNS {
-            assert!(sql.contains(&format!("SET {column} = NULL, {column}_attempts = 0")), "{sql}");
+            assert!(
+                sql.contains(&format!("SET {column} = NULL WHERE game_id = ? AND {column} = ?")),
+                "{sql}"
+            );
+            assert!(sovemu_library::info::MediaKind::from_key(column).is_some(), "{column}");
         }
     }
 }

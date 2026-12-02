@@ -1,0 +1,59 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<Data>
+<ssuser>
+	<id>someone</id>
+	<niveau>1</niveau>
+	<contribution>0</contribution>
+	<maxthreads>1</maxthreads>
+	<requeststoday>1</requeststoday>
+	<maxrequestsperday>20000</maxrequestsperday>
+	</ssuser>
+<jeu id="1245" notgame="false">
+	<noms>
+		<nom region="ss">Super Mario Bros.</nom>
+		<nom region="us">Super Mario Bros.</nom>
+		<nom region="jp">Super Mario Bros.</nom>
+		<nom region="eu">Super Mario Bros.</nom>
+	</noms>
+	<systeme id="3">NES</systeme>
+	<editeur id="286">Nintendo</editeur>
+	<developpeur id="286">Nintendo</developpeur>
+	<joueurs>1-2</joueurs>
+	<topstaff>0</topstaff>
+	<rotation>0</rotation>
+	<dates>
+		<date region="us">1985-11-17</date>
+		<date region="jp">1985-09-13</date>
+		<date region="eu">1987-05-15</date>
+	</dates>
+	<genres>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="en">Platform</genre>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="fr">Plateforme</genre>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="de">Plattform</genre>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="es">Plataformas</genre>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="it">Piattaforma</genre>
+			<genre id="7" nomcourt="0101" principale="1" parentid="0" langue="pt">Plataforma</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="en">Platform / Run &amp; Jump</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="fr">Plateforme / Run &amp; Jump</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="de">Plattform / Jump 'n' Run</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="es">Plataformas / Corre y Salta</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="it">Piattaforma / Corri e Salta</genre>
+			<genre id="2915" nomcourt="0101" principale="0" parentid="7" langue="pt">Plataforma / Corre e Pula</genre>
+	</genres>
+	<medias>
+		<media parent="jeu" type="sstitle" region="wor" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=sstitle(wor)</media>
+		<media parent="jeu" type="ss" region="wor" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=ss(wor)</media>
+		<media parent="jeu" type="video" format="mp4">https://neoclone.screenscraper.fr/api2/mediaVideoJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=video</media>
+		<media parent="jeu" type="video-normalized" format="mp4">https://neoclone.screenscraper.fr/api2/mediaVideoJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=video-normalized</media>
+		<media parent="jeu" type="wheel" region="eu" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=wheel(eu)</media>
+		<media parent="jeu" type="wheel" region="fr" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=wheel(fr)</media>
+		<media parent="jeu" type="wheel" region="us" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=wheel(us)</media>
+		<media parent="jeu" type="wheel-hd" region="jp" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=wheel-hd(jp)</media>
+		<media parent="jeu" type="box-2D" region="de" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=box-2D(de)</media>
+		<media parent="jeu" type="box-2D" region="eu" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=box-2D(eu)</media>
+		<media parent="jeu" type="box-2D" region="jp" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=box-2D(jp)</media>
+		<media parent="jeu" type="box-2D" region="ss" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=box-2D(ss)</media>
+		<media parent="jeu" type="box-2D" region="us" format="png">https://neoclone.screenscraper.fr/api2/mediaJeu.php?softname=SovEmu&amp;systemeid=3&amp;jeuid=1245&amp;media=box-2D(us)</media>
+		</medias>
+	<synopsis><synopsis langue="en">(The description is left out of this fixture.)</synopsis></synopsis></jeu>
+</Data>

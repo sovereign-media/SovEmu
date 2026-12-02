@@ -157,8 +157,8 @@ impl AttentionMutation {
         let state = state(ctx);
         crate::api::require_game(state, game_id).await.api()?;
         let scope = crate::metadata::Scope {
-            game: Some(game_id),
-            force: true,
+            games: vec![game_id],
+            which: crate::metadata::Which::All,
             ..crate::metadata::Scope::default()
         };
         let status = crate::admin::metadata_fetch(state, scope).api()?;
@@ -179,11 +179,34 @@ impl AttentionMutation {
     /// (`DOWNLOAD_GAVE_UP`), one system's or all: their attempts start again and the
     /// downloads start in the background, unless they are running (the next round takes
     /// them). Returns how many downloads were queued again.
+    #[graphql(deprecation = "Use downloadMedia(scope: FAILED) or retryFailures.")]
     async fn retry_artwork_downloads(&self, ctx: &Context<'_>, system: Option<ID>) -> Result<i32> {
         let me = admin(ctx).await?;
         let state = state(ctx);
         let system = system.as_ref().map(|s| s.as_str());
-        let queued = crate::admin::retry_downloads(state, system).await.api()?;
+        let before = crate::metadata::media::failures(
+            &state.db,
+            system,
+            Some(crate::metadata::media::Step::Download),
+            None,
+            100_000,
+        )
+        .await
+        .map_err(ApiError::from)
+        .api()?
+        .iter()
+        .filter(|f| f.gave_up)
+        .count() as u64;
+        crate::admin::queue_downloads(
+            state,
+            system,
+            &[],
+            &[],
+            crate::metadata::media::Downloads::Failed,
+        )
+        .await
+        .api()?;
+        let queued = before;
         let entry = Entry::new(Activity::JobRun).about("Artwork downloads").detail(format!(
             "{queued} given up, tried again{}",
             match system {

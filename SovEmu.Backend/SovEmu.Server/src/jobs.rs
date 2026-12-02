@@ -58,6 +58,8 @@ pub(crate) enum Job {
     Maintenance,
     Backup,
     Reconcile,
+    /// Downloads the pictures and videos lookups found.
+    Downloads,
 }
 
 /// Jobs that must not run at the same time share a lane, and wait for each other in it.
@@ -69,8 +71,15 @@ enum Lane {
 }
 
 impl Job {
-    pub(crate) const ALL: [Job; 6] =
-        [Job::Scan, Job::MirrorSync, Job::Reconcile, Job::Metadata, Job::Maintenance, Job::Backup];
+    pub(crate) const ALL: [Job; 7] = [
+        Job::Scan,
+        Job::MirrorSync,
+        Job::Reconcile,
+        Job::Metadata,
+        Job::Downloads,
+        Job::Maintenance,
+        Job::Backup,
+    ];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -80,6 +89,7 @@ impl Job {
             Job::Maintenance => "maintenance",
             Job::Backup => "backup",
             Job::Reconcile => "reconcile",
+            Job::Downloads => "downloads",
         }
     }
 
@@ -92,6 +102,7 @@ impl Job {
             Job::Maintenance => "Database upkeep",
             Job::Backup => "Backup",
             Job::Reconcile => "Library check",
+            Job::Downloads => "Artwork and videos",
         }
     }
 
@@ -107,7 +118,12 @@ impl Job {
             Job::MirrorSync => {
                 "Copies the library's source into the local mirror, then rescans it."
             }
-            Job::Metadata => "Looks up game information and box art for games that have none yet.",
+            Job::Metadata => {
+                "Looks up game information, and where its artwork and video are, for games missing them."
+            }
+            Job::Downloads => {
+                "Downloads the box art, screenshots, logos and videos lookups found, from the source that found each."
+            }
             Job::Maintenance => {
                 "Deletes expired sign-ins and old job history, and keeps the database compact and its query plans current."
             }
@@ -123,7 +139,7 @@ impl Job {
     fn lane(self) -> Option<Lane> {
         match self {
             Job::Scan | Job::MirrorSync | Job::Reconcile => Some(Lane::Library),
-            Job::Metadata | Job::Maintenance | Job::Backup => None,
+            Job::Metadata | Job::Downloads | Job::Maintenance | Job::Backup => None,
         }
     }
 
@@ -138,7 +154,7 @@ impl Job {
             Job::Scan => state.config.scan_interval_minutes,
             Job::MirrorSync => state.config.mirror_interval_minutes,
             // Follow each scan rather than keeping a clock of their own.
-            Job::Metadata | Job::Reconcile => 0,
+            Job::Metadata | Job::Reconcile | Job::Downloads => 0,
             Job::Maintenance => state.config.maintenance_interval_minutes,
             Job::Backup => state.config.backup_interval_hours.saturating_mul(60),
         };
@@ -734,6 +750,9 @@ pub(crate) fn start_by_admin(state: &AppState, job: Job) -> Result<(), JobError>
                 admin::lookup(s.clone(), crate::metadata::Scope::automatic(&s.config)),
             )
             .map(drop),
+        Job::Downloads => {
+            jobs.start(Job::Downloads, Trigger::Admin, crate::metadata::artwork::run(s)).map(drop)
+        }
         Job::Maintenance => jobs.start(Job::Maintenance, Trigger::Admin, maintain(s)).map(drop),
         Job::Backup => jobs.start(Job::Backup, Trigger::Admin, admin::back_up(s)).map(drop),
         Job::Reconcile => jobs

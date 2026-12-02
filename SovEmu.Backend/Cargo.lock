@@ -3802,6 +3802,7 @@ name = "sovemu-library"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "fast_image_resize",
  "hex",
  "image",

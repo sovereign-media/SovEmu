@@ -25,7 +25,7 @@ pub(crate) enum Kind {
     NoVideo,
     /// A picture or video whose download failed
     /// [`MAX_ATTEMPTS`](crate::metadata::artwork::MAX_ATTEMPTS) times, and is no longer tried
-    /// (until `retryArtworkDownloads`).
+    /// (until it is queued again).
     DownloadGaveUp,
     /// The same title with the same tags in two or more files of one system.
     Duplicate,
@@ -71,50 +71,29 @@ impl Kind {
                  WHERE m.box_art IS NULL AND (?1 IS NULL OR g.system = ?1)
                  ORDER BY g.system, g.title LIMIT ?2"
             }
-            // The attempts are artwork::MAX_ATTEMPTS (a test keeps them alike).
             Self::NoVideo => {
                 "SELECT g.id AS game_id, g.system, g.title, g.path,
-                        CASE WHEN m.video_url IS NULL THEN 'none found'
-                             WHEN m.video_attempts >= 3
-                               THEN 'gave up: ' || COALESCE(m.video_error, 'failed')
-                             WHEN m.video_error IS NOT NULL
-                               THEN 'failing: ' || m.video_error
+                        CASE WHEN v.state IS NULL THEN 'not looked up'
+                             WHEN v.state = 'none' THEN 'none found'
+                             WHEN v.state = 'gave_up'
+                               THEN 'gave up: ' || COALESCE(v.error, 'failed')
+                             WHEN v.attempts > 0
+                               THEN 'failing: ' || COALESCE(v.error, 'failed')
                              ELSE 'not downloaded yet' END AS detail
                  FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id
+                 LEFT JOIN game_media v ON v.game_id = g.id AND v.kind = 'video'
                  WHERE m.video IS NULL AND (?1 IS NULL OR g.system = ?1)
                  ORDER BY g.system, g.title LIMIT ?2"
             }
             Self::DownloadGaveUp => {
                 "SELECT g.id AS game_id, g.system, g.title, g.path,
-                        RTRIM(
-                          CASE WHEN m.box_art IS NULL AND m.box_art_url IS NOT NULL
-                                 AND m.box_art_attempts >= 3
-                               THEN 'box art: ' || COALESCE(m.box_art_error, 'failed') || char(10)
-                               ELSE '' END
-                          || CASE WHEN m.screenshot IS NULL AND m.screenshot_url IS NOT NULL
-                                   AND m.screenshot_attempts >= 3
-                                 THEN 'screenshot: ' || COALESCE(m.screenshot_error, 'failed')
-                                      || char(10)
-                                 ELSE '' END
-                          || CASE WHEN m.marquee IS NULL AND m.marquee_url IS NOT NULL
-                                   AND m.marquee_attempts >= 3
-                                 THEN 'logo: ' || COALESCE(m.marquee_error, 'failed') || char(10)
-                                 ELSE '' END
-                          || CASE WHEN m.video IS NULL AND m.video_url IS NOT NULL
-                                   AND m.video_attempts >= 3
-                                 THEN 'video: ' || COALESCE(m.video_error, 'failed') || char(10)
-                                 ELSE '' END,
-                          char(10)) AS detail
-                 FROM games g JOIN game_metadata m ON m.game_id = g.id
-                 WHERE ((m.box_art IS NULL AND m.box_art_url IS NOT NULL
-                         AND m.box_art_attempts >= 3)
-                     OR (m.screenshot IS NULL AND m.screenshot_url IS NOT NULL
-                         AND m.screenshot_attempts >= 3)
-                     OR (m.marquee IS NULL AND m.marquee_url IS NOT NULL
-                         AND m.marquee_attempts >= 3)
-                     OR (m.video IS NULL AND m.video_url IS NOT NULL AND m.video_attempts >= 3))
-                   AND (?1 IS NULL OR g.system = ?1)
-                 ORDER BY g.system, g.title LIMIT ?2"
+                        group_concat(
+                          CASE gm.kind WHEN 'box_art' THEN 'box art' WHEN 'marquee' THEN 'logo'
+                                       ELSE gm.kind END
+                          || ': ' || COALESCE(gm.error, 'failed'), char(10)) AS detail
+                 FROM games g JOIN game_media gm ON gm.game_id = g.id
+                 WHERE gm.state = 'gave_up' AND (?1 IS NULL OR g.system = ?1)
+                 GROUP BY g.id ORDER BY g.system, g.title LIMIT ?2"
             }
             Self::Duplicate => {
                 "SELECT g.id AS game_id, g.system, g.title, g.path, g.tags AS detail
@@ -274,55 +253,48 @@ mod tests {
         assert!(counts.contains(&(Kind::Unrecognised, "psx".into(), 1)));
     }
 
-    #[test]
-    fn gave_up_is_the_download_jobs_attempts() {
-        assert_eq!(crate::metadata::artwork::MAX_ATTEMPTS, 3, "the attention queries say 3");
-    }
-
     #[tokio::test]
     async fn videos_and_downloads_that_gave_up_say_why() {
         let db = db("downloads").await;
-        let none = game(&db, "psx/A.chd", "A", "", "").await;
+        let unasked = game(&db, "psx/A.chd", "A", "", "").await;
         let waiting = game(&db, "psx/B.chd", "B", "", "").await;
         let failing = game(&db, "psx/C.chd", "C", "", "").await;
         let gave_up = game(&db, "psx/D.chd", "D", "", "").await;
         let has = game(&db, "psx/E.chd", "E", "", "").await;
-        for (id, url, attempts, error, file) in [
-            (none, None, 0, None, None),
-            (waiting, Some("v"), 0, None, None),
-            (failing, Some("v"), 1, Some("refused (HTTP 430): quota"), None),
-            (gave_up, Some("v"), 3, Some("not an MP4 video: over quota"), None),
-            (has, Some("v"), 0, None, Some("5/video.mp4")),
+        let none = game(&db, "psx/F.chd", "F", "", "").await;
+        for id in [unasked, waiting, failing, gave_up, has, none] {
+            sqlx::query("INSERT INTO game_metadata (game_id, status) VALUES (?, 'found')")
+                .bind(id)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE game_metadata SET video = '5/video.mp4' WHERE game_id = ?")
+            .bind(has)
+            .execute(&db)
+            .await
+            .unwrap();
+        for (id, kind, state, attempts, error) in [
+            (waiting, "video", "queued", 0, None),
+            (failing, "video", "queued", 1, Some("refused (HTTP 430): quota")),
+            (gave_up, "video", "gave_up", 3, Some("not an MP4 video: over quota")),
+            (gave_up, "box_art", "gave_up", 3, Some("no answer (timed out)")),
+            (has, "video", "downloaded", 0, None),
+            (none, "video", "none", 0, None),
         ] {
             sqlx::query(
-                "INSERT INTO game_metadata (game_id, status, video_url, video_attempts,
-                   video_error, video) VALUES (?, 'found', ?, ?, ?, ?)",
+                "INSERT INTO game_media (game_id, kind, source, ref, state, attempts, error)
+                 VALUES (?, ?, 'screenscraper', 'r', ?, ?, ?)",
             )
             .bind(id)
-            .bind(url)
+            .bind(kind)
+            .bind(state)
             .bind(attempts)
             .bind(error)
-            .bind(file)
             .execute(&db)
             .await
             .unwrap();
         }
-        // D's box art gave up too; A's has attempts left.
-        sqlx::query(
-            "UPDATE game_metadata SET box_art_url = 'b', box_art_attempts = 3,
-               box_art_error = 'no answer (timed out)' WHERE game_id = ?",
-        )
-        .bind(gave_up)
-        .execute(&db)
-        .await
-        .unwrap();
-        sqlx::query(
-            "UPDATE game_metadata SET box_art_url = 'b', box_art_attempts = 2 WHERE game_id = ?",
-        )
-        .bind(none)
-        .execute(&db)
-        .await
-        .unwrap();
 
         let of = |kind, videos| items(&db, kind, Some("psx"), 50, videos);
         let details =
@@ -330,11 +302,12 @@ mod tests {
         assert_eq!(
             details(of(Kind::NoVideo, true).await.unwrap()),
             [
-                ("A".into(), "none found".into()),
+                ("A".into(), "not looked up".into()),
                 ("B".into(), "not downloaded yet".into()),
                 ("C".into(), "failing: refused (HTTP 430): quota".into()),
                 ("D".into(), "gave up: not an MP4 video: over quota".into()),
-            ] as [(String, String); 4]
+                ("F".into(), "none found".into()),
+            ] as [(String, String); 5]
         );
         assert!(of(Kind::NoVideo, false).await.unwrap().is_empty(), "videos off: not listed");
         assert_eq!(

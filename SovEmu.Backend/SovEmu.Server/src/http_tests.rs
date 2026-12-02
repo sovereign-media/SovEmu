@@ -888,7 +888,7 @@ async fn mock_services(
         // A refusal sent as text with a 200, as ScreenScraper sends some.
         .route(
             "/api2/refused.mp4",
-            get(|| async { (StatusCode::OK, "API closed for non-members\n") }),
+            get(|| async { (StatusCode::OK, "This video cannot be sent\n") }),
         )
         .route(
             "/api2/mediaVideoJeu.php",
@@ -976,7 +976,13 @@ async fn asks_again_about_games_not_found_once_a_service_is_added() {
     let mut h = Harness::new_with("metadata-retry", false, metadata_args(&base)).await;
     h.sign_up_admin().await;
     sqlx::query(
-        "INSERT INTO game_metadata (game_id, status, sources, tried) SELECT id, 'not_found', '', 'fbneo' FROM games",
+        "INSERT INTO game_metadata (game_id, status, sources) SELECT id, 'not_found', '' FROM games",
+    )
+    .execute(&h.state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO game_lookups (game_id, source, state) SELECT id, 'fbneo', 'not_found' FROM games",
     )
     .execute(&h.state.db)
     .await
@@ -993,13 +999,29 @@ async fn asks_again_about_games_not_found_once_a_service_is_added() {
     assert_eq!(h.games("nes").await[0]["title"], "Castlevania");
 
     // Once every configured service has been asked, a game is not asked again.
-    sqlx::query("UPDATE game_metadata SET status = 'not_found', tried = 'fbneo,screenscraper'")
+    sqlx::query("UPDATE game_metadata SET status = 'not_found'")
         .execute(&h.state.db)
         .await
         .unwrap();
+    sqlx::query("UPDATE game_lookups SET state = 'not_found'").execute(&h.state.db).await.unwrap();
     h.ok(FETCH, json!({})).await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(h.ok(METADATA, json!({})).await["metadataStatus"]["total"], 0);
+}
+
+/// Runs the downloads as an admin asks, and waits for the run to end: the downloads' progress.
+async fn run_downloads(h: &mut Harness) -> Value {
+    let runs = "{ jobRuns(job: DOWNLOADS) { id outcome } }";
+    let before = h.ok(runs, json!({})).await["jobRuns"].as_array().map_or(0, Vec::len);
+    h.ok("mutation { runJob(job: DOWNLOADS) { name } }", json!({})).await;
+    for _ in 0..200 {
+        let all = h.ok(runs, json!({})).await["jobRuns"].clone();
+        if all.as_array().map_or(0, Vec::len) > before && all[0]["outcome"] != "RUNNING" {
+            return h.ok(METADATA, json!({})).await["metadataStatus"]["artwork"].clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the downloads did not finish");
 }
 
 #[tokio::test]
@@ -1010,33 +1032,57 @@ async fn a_failing_video_download_says_why_and_gives_up_until_retried() {
     h.ok(FETCH, json!({})).await;
     wait_for_job(&mut h).await;
 
-    // The GBA game's video now comes from a source that answers with a refusal, as text.
-    sqlx::query(
-        "UPDATE game_metadata SET video = NULL, video_url = ?, video_source = NULL
-         WHERE video IS NOT NULL",
-    )
-    .bind(format!("{base}/api2/refused.mp4"))
-    .execute(&h.state.db)
-    .await
-    .unwrap();
-    let reason = "not an MP4 video: API closed for non-members";
+    // The GBA game's video now comes from a link that answers with text, not a video.
+    sqlx::query("UPDATE game_metadata SET video = NULL").execute(&h.state.db).await.unwrap();
+    sqlx::query("UPDATE game_media SET ref = ?, state = 'queued' WHERE kind = 'video' AND state = 'downloaded'")
+        .bind(format!("{base}/api2/refused.mp4"))
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    let reason = "Unexpected answer (HTTP 200): This video cannot be sent";
 
-    // The next lookup's downloads try it until it gives up, and say why.
-    let status = fetch_and_wait(&mut h, FETCH).await;
-    let artwork = &status["artwork"];
+    // Each run tries it once (a failure waits for the next run); the third gives up.
+    for attempt in 1..=3 {
+        let artwork = run_downloads(&mut h).await;
+        assert_eq!(
+            artwork["kinds"][3],
+            json!({"kind": "VIDEO", "total": 1, "downloaded": 0, "failed": 1}),
+            "attempt {attempt}: {artwork}"
+        );
+        assert_eq!(artwork["failures"], json!([{"kind": "VIDEO", "reason": reason, "count": 1}]));
+    }
+    assert_eq!(run_downloads(&mut h).await["total"], 0, "given up: not tried again");
+
+    // The page's counts and failures say so, per system.
+    let info = h
+        .ok(
+            "{ gameInformation { all { errors } systems { system errors media { kind gaveUp } } } \
+               informationFailures { title step kind reason attempts gaveUp } }",
+            json!({}),
+        )
+        .await;
+    assert_eq!(info["gameInformation"]["all"]["errors"], 1);
+    let gba = info["gameInformation"]["systems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["system"] == "gba")
+        .unwrap()
+        .clone();
+    assert_eq!((gba["errors"].clone(), gba["media"][3]["gaveUp"].clone()), (json!(1), json!(1)));
     assert_eq!(
-        artwork["kinds"][3],
-        json!({"kind": "VIDEO", "total": 3, "downloaded": 0, "failed": 3}),
-        "{artwork}"
+        info["informationFailures"],
+        json!([{"title": "Other Game", "step": "DOWNLOAD", "kind": "VIDEO", "reason": reason,
+                "attempts": 3, "gaveUp": true}])
     );
-    assert_eq!(artwork["failures"], json!([{"kind": "VIDEO", "reason": reason, "count": 3}]));
 
-    // Needs attention keeps it, and why, from the table (a restart keeps it too).
+    // Needs attention keeps it, and why (until the web client moves to the new page).
     let of = "query ($kind: AttentionKind!) {
         gamesNeedingAttention(kind: $kind) { title detail } }";
-    let items = h.ok(of, json!({"kind": "NO_VIDEO"})).await["gamesNeedingAttention"].clone();
     let detail = format!("gave up: {reason}");
+    let items = h.ok(of, json!({"kind": "NO_VIDEO"})).await["gamesNeedingAttention"].clone();
     assert!(
+        // Needs attention names files as the library does.
         items.as_array().unwrap().contains(&json!({"title": "Other", "detail": detail})),
         "{items}"
     );
@@ -1044,28 +1090,28 @@ async fn a_failing_video_download_says_why_and_gives_up_until_retried() {
         h.ok(of, json!({"kind": "DOWNLOAD_GAVE_UP"})).await["gamesNeedingAttention"],
         json!([{"title": "Other", "detail": format!("video: {reason}")}])
     );
-    let counts = h.ok("{ attentionCounts { kind count } }", json!({})).await;
-    assert!(
-        counts["attentionCounts"]
-            .as_array()
-            .unwrap()
-            .contains(&json!({"kind": "DOWNLOAD_GAVE_UP", "count": 1})),
-        "{counts}"
-    );
 
-    // Retried: its attempts start again, and the downloads with them.
-    let retry = "mutation ($s: ID) { retryArtworkDownloads(system: $s) }";
-    assert_eq!(h.ok(retry, json!({"s": "nes"})).await["retryArtworkDownloads"], 0, "not NES");
-    assert_eq!(h.ok(retry, json!({})).await["retryArtworkDownloads"], 1);
-    for _ in 0..200 {
-        let a = h.ok(METADATA, json!({})).await["metadataStatus"]["artwork"].clone();
-        if a["running"] == false && a["done"] == 3 {
-            assert_eq!(a["failures"][0]["reason"], reason);
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    panic!("the retried downloads did not run");
+    // Retried, one system's: from its first attempt again.
+    let retry = "mutation ($s: ID) { retryFailures(system: $s, step: DOWNLOAD) }";
+    assert_eq!(h.ok(retry, json!({"s": "nes"})).await["retryFailures"], 0, "not NES");
+    assert_eq!(h.ok(retry, json!({"s": "gba"})).await["retryFailures"], 1);
+    let attempts: i64 = sqlx::query_scalar("SELECT attempts FROM game_media WHERE kind = 'video'")
+        .fetch_one(&h.state.db)
+        .await
+        .unwrap();
+    assert!(attempts <= 1, "started again ({attempts})");
+
+    // Looking its video up again finds the source's own link, which downloads (#362).
+    let video = "mutation { lookUpMedia(kinds: [VIDEO], scope: ALL) { running } }";
+    fetch_and_wait(&mut h, video).await;
+    let (file, state): (Option<String>, String) = sqlx::query_as(
+        "SELECT m.video, gm.state FROM game_metadata m
+         JOIN game_media gm ON gm.game_id = m.game_id AND gm.kind = 'video'",
+    )
+    .fetch_one(&h.state.db)
+    .await
+    .unwrap();
+    assert_eq!((file.is_some(), state.as_str()), (true, "downloaded"));
 }
 
 #[tokio::test]
@@ -1098,12 +1144,16 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
                ],
                "failures": []})
     );
-    let stored: String =
-        sqlx::query_scalar("SELECT box_art_url FROM game_metadata WHERE box_art_url IS NOT NULL")
-            .fetch_one(&h.state.db)
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT ref FROM game_media WHERE ref IS NOT NULL")
+            .fetch_all(&h.state.db)
             .await
             .unwrap();
-    assert!(!stored.contains("devpassword"), "{stored}");
+    assert_eq!(stored.len(), 7);
+    assert!(
+        stored.iter().all(|r| !r.contains("devpassword") && !r.contains("devid")),
+        "{stored:?}"
+    );
 
     // The progress: per system, per provider (with the quota ScreenScraper last reported), and
     // the games just looked up, most recent first.
@@ -1256,14 +1306,23 @@ async fn a_partial_refresh_asks_by_game_id_and_keeps_other_fields() {
         .execute(&h.state.db)
         .await
         .unwrap();
+    // Media only: the information is kept as it is.
+    let media =
+        "mutation { lookUpMedia(system: \"nes\", kinds: [BOX_ART], scope: ALL) { running } }";
+    fetch_and_wait(&mut h, media).await;
+    let nes = h.games("nes").await;
+    assert_eq!(
+        (nes[0]["title"].as_str(), nes[0]["description"].as_str()),
+        (Some("Kept"), Some("Edited"))
+    );
+    let last = calls.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last["gameid"], "1234", "asked by the id the first lookup found");
+    // The information, asked for: replaced.
     let refresh = "mutation { fetchMetadata(system: \"nes\", force: true, fields: [DESCRIPTION], \
                    sources: [\"screenscraper\"]) { running } }";
     fetch_and_wait(&mut h, refresh).await;
     let nes = h.games("nes").await;
-    assert_eq!(nes[0]["title"], "Kept", "a field not asked for is kept");
     assert_eq!(nes[0]["description"], "Simon Belmont sets out to defeat Dracula.");
-    let last = calls.lock().unwrap().last().cloned().unwrap();
-    assert_eq!(last["gameid"], "1234", "asked by the id the first lookup found");
 
     let bad = "mutation { fetchMetadata(sources: [\"launchbox\"]) { running } }";
     assert_eq!(h.err(bad, json!({})).await.0, "BAD_REQUEST");
@@ -1400,11 +1459,16 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
         .await
         .unwrap();
     // The kept game's screenshot is named, but its file has gone.
+    sqlx::query("UPDATE game_metadata SET screenshot = ? WHERE game_id = ?")
+        .bind(format!("{nes}/shot.webp"))
+        .bind(nes)
+        .execute(&h.state.db)
+        .await
+        .unwrap();
     sqlx::query(
-        "UPDATE game_metadata SET screenshot = ?, screenshot_url = 'https://x.invalid/ss.png',
-           screenshot_attempts = 3 WHERE game_id = ?",
+        "INSERT INTO game_media (game_id, kind, source, ref, state)
+         VALUES (?, 'screenshot', 'screenscraper', 'https://x.invalid/ss.png', 'downloaded')",
     )
-    .bind(format!("{nes}/shot.webp"))
     .bind(nes)
     .execute(&h.state.db)
     .await
@@ -1446,14 +1510,20 @@ async fn reconciling_deletes_what_removed_games_left_and_fetches_missing_files_a
     assert!(kept.exists(), "a kept game's art stays");
     assert!(widths.join(format!("{nes}/thumb/w160.webp")).exists(), "and its copies");
     assert!(media.join(format!("{gone}/notes.txt")).exists(), "nothing else is touched");
-    let (shot, attempts): (Option<String>, i64) = sqlx::query_as(
-        "SELECT screenshot, screenshot_attempts FROM game_metadata WHERE game_id = ?",
+    let (shot, queued): (Option<String>, String) = sqlx::query_as(
+        "SELECT m.screenshot, gm.state FROM game_metadata m
+         JOIN game_media gm ON gm.game_id = m.game_id AND gm.kind = 'screenshot'
+         WHERE m.game_id = ?",
     )
     .bind(nes)
     .fetch_one(&h.state.db)
     .await
     .unwrap();
-    assert_eq!((shot, attempts), (None, 0), "the missing screenshot is downloaded again");
+    assert_eq!(
+        (shot, queued.as_str()),
+        (None, "queued"),
+        "the missing screenshot is downloaded again"
+    );
     let again = crate::metadata::reconcile::reconcile(&h.state).await.unwrap();
     assert_eq!((again.files, again.copies, again.missing), (0, 0, 0), "nothing more to do");
 
@@ -1556,7 +1626,7 @@ async fn admins_see_the_jobs_and_start_them() {
         jobs.as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["SCAN", "RECONCILE", "METADATA", "MAINTENANCE", "BACKUP"],
+        ["SCAN", "RECONCILE", "METADATA", "DOWNLOADS", "MAINTENANCE", "BACKUP"],
         "no mirror sync outside mirror mode"
     );
     assert_eq!(jobs[0]["intervalMinutes"], 60.0);
@@ -1566,7 +1636,7 @@ async fn admins_see_the_jobs_and_start_them() {
     h.ok("mutation { runJob(job: MAINTENANCE) { name } }", json!({})).await;
     let mut last = Value::Null;
     for _ in 0..200 {
-        last = h.ok(JOBS, json!({})).await["jobs"][3]["lastRun"].clone();
+        last = h.ok(JOBS, json!({})).await["jobs"][4]["lastRun"].clone();
         if last["outcome"] != "RUNNING" && !last.is_null() {
             break;
         }
