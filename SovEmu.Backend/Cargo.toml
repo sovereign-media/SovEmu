@@ -58,6 +58,34 @@ debug = "line-tables-only"
 # The server waits on the network and SQLite, not the CPU: one codegen unit made its release
 # build ~2.5x slower (CI: 3m 25s of a 3m 45s build) for no difference anyone sees. The worker,
 # whose frame loop it is, keeps one; splitting it saved ~1.5 s. Dependencies keep one too (they
-# come from the cache).
+# come from the cache). Every crate that is only the server's splits its own (#373).
 [profile.release.package.sovemu-server]
 codegen-units = 16
+
+[profile.release.package.sovemu-api]
+codegen-units = 16
+
+[profile.release.package.sovemu-ops]
+codegen-units = 16
+
+[profile.release.package.sovemu-play]
+codegen-units = 16
+
+[profile.release.package.sovemu-catalog]
+codegen-units = 16
+
+[profile.release.package.sovemu-settings]
+codegen-units = 16
+
+[profile.release.package.sovemu-jobs]
+codegen-units = 16
+
+[profile.release.package.sovemu-db]
+codegen-units = 16
+
+[profile.release.package.sovemu-config]
+codegen-units = 16
+
+[profile.release.package.sovemu-controllers]
+codegen-units = 16
+
