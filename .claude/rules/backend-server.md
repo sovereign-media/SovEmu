@@ -2,6 +2,7 @@
 paths:
   - "SovEmu.Backend/SovEmu.Server/**"
   - "SovEmu.Backend/SovEmu.Sessions/**"
+  - "SovEmu.Backend/SovEmu.Ipc/**"
   - "SovEmu.Backend/SovEmu.Identity/**"
   - "SovEmu.Backend/SovEmu.Assets/**"
 ---

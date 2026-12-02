@@ -307,9 +307,50 @@ pub(crate) async fn start_session(
     }
     let result = launch(state, user, game_id, start_id.clone()).await;
     if let Some(id) = &start_id {
-        starts.finish(id, result.as_ref().err().map(|e| e.message.clone()), Instant::now());
+        match &result {
+            Ok(session) => starts.ready(id, &session.id, Instant::now()),
+            Err(e) => starts.finish(id, Some(e.message.clone()), Instant::now()),
+        }
     }
     result
+}
+
+/// Starts `game_id` for `user` and returns at once (`beginSession`, `docs/GAMEPLAY.md`): the
+/// client follows it with `start_progress(start_id)`, which names the session once ready. With
+/// `slot`, that save is loaded before the start is reported ready, so a client never connects
+/// to a fresh boot of a game it continues. `started` is called with the session once it is.
+pub(crate) fn begin_session(
+    state: &AppState,
+    user: &User,
+    game_id: i64,
+    start_id: &str,
+    slot: Option<u32>,
+    started: impl FnOnce(&SessionInfo) + Send + 'static,
+) -> ApiResult<()> {
+    if !sovemu_sessions::starts::valid_id(start_id) {
+        return Err(ApiError::bad_request("start_id: 8 to 64 letters, digits, - or _"));
+    }
+    if let Some(slot) = slot {
+        check_slot(slot)?;
+    }
+    state.workers.starts.begin(start_id, user.id, Instant::now());
+    let (state, user, start_id) = (state.clone(), user.clone(), start_id.to_owned());
+    tokio::spawn(async move {
+        let starts = &state.workers.starts;
+        match launch(&state, &user, game_id, Some(start_id.clone())).await {
+            Ok(session) => {
+                if let Some(slot) = slot
+                    && let Err(e) = load_state(&state, &user, &session.id, slot).await
+                {
+                    tracing::warn!(session = %session.id, slot, error = %e.message, "could not continue from a save");
+                }
+                starts.ready(&start_id, &session.id, Instant::now());
+                started(&session);
+            }
+            Err(e) => starts.finish(&start_id, Some(e.message), Instant::now()),
+        }
+    });
+    Ok(())
 }
 
 /// How far the start `start_id` has got (see [`sovemu_sessions::starts`]).
@@ -432,8 +473,7 @@ async fn launch(
     }
     let codes = crate::cheats::enabled_codes(&state, user.id, game.id).await?;
     if !codes.is_empty()
-        && let Err(e) =
-            session.request(|id| sovemu_protocol::ipc::Request::SetCheats { id, codes }).await
+        && let Err(e) = session.request(|id| sovemu_ipc::Request::SetCheats { id, codes }).await
     {
         tracing::warn!(error = %format!("{e:#}"), "could not apply cheats");
     }
@@ -506,7 +546,7 @@ pub(crate) async fn set_disc(state: &AppState, user: &User, id: &str, disc: u32)
     if disc == 0 || disc > count {
         return Err(ApiError::bad_request(format!("disc: 1 to {count}")));
     }
-    session_request(state, user.id, id, |rid| sovemu_protocol::ipc::Request::SetDisc {
+    session_request(state, user.id, id, |rid| sovemu_ipc::Request::SetDisc {
         id: rid,
         disc: disc - 1,
     })
@@ -637,7 +677,7 @@ pub(crate) async fn offer(
 pub(crate) async fn reset(state: &AppState, user: &User, id: &str) -> ApiResult<()> {
     let session = owned_session(state, user.id, id)?;
     session
-        .request(|id| sovemu_protocol::ipc::Request::Reset { id })
+        .request(|id| sovemu_ipc::Request::Reset { id })
         .await
         .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, format!("{e:#}")))?;
     Ok(())
@@ -757,7 +797,7 @@ async fn session_request(
     state: &AppState,
     user_id: i64,
     id: &str,
-    make: impl FnOnce(u64) -> sovemu_protocol::ipc::Request,
+    make: impl FnOnce(u64) -> sovemu_ipc::Request,
 ) -> ApiResult<()> {
     let session = owned_session(state, user_id, id)?;
     session.request(make).await.map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
@@ -790,11 +830,8 @@ pub(crate) async fn save_state(
     slot: u32,
 ) -> ApiResult<()> {
     check_save_slot(slot)?;
-    session_request(state, user.id, id, |rid| sovemu_protocol::ipc::Request::SaveState {
-        id: rid,
-        slot,
-    })
-    .await
+    session_request(state, user.id, id, |rid| sovemu_ipc::Request::SaveState { id: rid, slot })
+        .await
 }
 
 pub(crate) async fn load_state(
@@ -804,11 +841,8 @@ pub(crate) async fn load_state(
     slot: u32,
 ) -> ApiResult<()> {
     check_slot(slot)?;
-    session_request(state, user.id, id, |rid| sovemu_protocol::ipc::Request::LoadState {
-        id: rid,
-        slot,
-    })
-    .await
+    session_request(state, user.id, id, |rid| sovemu_ipc::Request::LoadState { id: rid, slot })
+        .await
 }
 
 /// A decoration's image (`/media/decorations/<set>/<path>`, the signed URL `Game.decoration`

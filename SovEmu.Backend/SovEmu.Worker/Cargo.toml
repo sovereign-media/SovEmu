@@ -23,6 +23,7 @@ socket2 = { version = "0.6", features = ["all"] }
 # (udp.rs) and its timer slack (pacing.rs). All without unsafe.
 rustix = { version = "1", default-features = false, features = ["event", "param", "process", "std", "thread"] }
 sovemu-media = { version = "0.1.0", path = "../SovEmu.Media" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
 sovemu-protocol = { version = "0.1.0", path = "../SovEmu.Protocol" }
 sovemu-retro-host = { path = "../SovEmu.RetroHost" }
 str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }
@@ -40,5 +41,6 @@ serde_json = "1.0.154"
 # Random STUN transaction ids (stun.rs).
 getrandom = "0.3"
 sovemu-media = { path = "../SovEmu.Media" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
 sovemu-protocol = { path = "../SovEmu.Protocol" }
 str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }

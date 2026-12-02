@@ -6,7 +6,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use sovemu_protocol::ipc::{ExitReason, LoadPhase, Reply, Request};
+use sovemu_ipc::{ExitReason, LoadPhase, Reply, Request};
 
 #[path = "../../SovEmu.TestCore/locate.rs"]
 mod locate;

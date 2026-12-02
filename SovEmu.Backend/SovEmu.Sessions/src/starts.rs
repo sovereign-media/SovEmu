@@ -1,8 +1,9 @@
 //! How far each game start has got, for the player's loading bar.
 //!
-//! The `startSession` mutation answers once the game is ready, which on a slow library can
-//! take a minute. A client that wants progress sends a `startId` of its own with it and polls
-//! the `startProgress(startId)` query while it waits. The phases come from the server
+//! A game can take a minute to start on a slow library. A client starts it with
+//! `beginSession(startId)`, which answers at once, and polls `startProgress(startId)` until it is
+//! ready, when the status names the session (`docs/GAMEPLAY.md`). The older `startSession`
+//! answers once the game is ready, and is followed the same way meanwhile. The phases come from the server
 //! (saving the previous session, starting the worker) and from the worker's `progress` lines
 //! (opening the core, reading the game). Entries are dropped a minute after they finish.
 
@@ -11,7 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sovemu_protocol::ipc::LoadPhase;
+use sovemu_ipc::LoadPhase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +50,8 @@ pub struct StartStatus {
     pub elapsed_ms: u64,
     pub phase_ms: u64,
     pub error: Option<String>,
+    /// The session's id, once ready.
+    pub session: Option<String>,
 }
 
 #[derive(Debug)]
@@ -60,6 +63,7 @@ struct Start {
     began: Instant,
     phase_began: Instant,
     error: Option<String>,
+    session: Option<String>,
     finished: Option<Instant>,
 }
 
@@ -99,6 +103,7 @@ impl Starts {
                 began: now,
                 phase_began: now,
                 error: None,
+                session: None,
                 finished: None,
             },
         );
@@ -120,6 +125,14 @@ impl Starts {
             s.read = read;
             s.total = total;
         }
+    }
+
+    /// The start is ready, as session `session`.
+    pub fn ready(&self, id: &str, session: &str, now: Instant) {
+        if let Some(s) = self.map().get_mut(id) {
+            s.session = Some(session.to_owned());
+        }
+        self.finish(id, None, now);
     }
 
     pub fn finish(&self, id: &str, error: Option<String>, now: Instant) {
@@ -145,6 +158,7 @@ impl Starts {
             elapsed_ms: ms(s.began),
             phase_ms: ms(s.phase_began),
             error: s.error.clone(),
+            session: s.session.clone(),
         })
     }
 }
@@ -181,6 +195,17 @@ mod tests {
         starts.finish("start-0001", Some("no core".into()), t1);
         let s = starts.get("start-0001", 7, t1).unwrap();
         assert_eq!((s.phase, s.error.as_deref()), (Phase::Failed, Some("no core")));
+    }
+
+    #[test]
+    fn a_ready_start_names_its_session() {
+        let starts = Starts::default();
+        let t0 = Instant::now();
+        starts.begin("start-0002", 7, t0);
+        assert_eq!(starts.get("start-0002", 7, t0).unwrap().session, None);
+        starts.ready("start-0002", "session-9", t0);
+        let s = starts.get("start-0002", 7, t0).unwrap();
+        assert_eq!((s.phase, s.session.as_deref()), (Phase::Ready, Some("session-9")));
     }
 
     #[test]

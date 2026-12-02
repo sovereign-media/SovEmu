@@ -13,14 +13,14 @@
 //! timeout is a high-resolution timer, where a socket's read timeout is rounded up to the
 //! kernel's tick (4 ms at the usual 250 Hz) and ended every frame's wait milliseconds late.
 //!
-//! [`advertised_addr`]: sovemu_protocol::net::advertised_addr
+//! [`advertised_addr`]: sovemu_ipc::net::advertised_addr
 
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec};
-use sovemu_protocol::net::Ipv6Advertise;
+use sovemu_ipc::net::Ipv6Advertise;
 
 /// The longest a read may block on a socket `ppoll` said was readable: Linux can say so of a
 /// datagram it then drops for a bad checksum, and the read must not then hang the stream.
@@ -50,7 +50,7 @@ impl Udp {
     /// with one line in the log.
     pub(crate) fn with_ipv6(mut self, setting: Ipv6Advertise, dscp: u8) -> io::Result<Self> {
         let bound = self.primary.local_addr()?;
-        let Some(addr) = setting.resolve(bound, sovemu_protocol::net::primary_ipv6) else {
+        let Some(addr) = setting.resolve(bound, sovemu_ipc::net::primary_ipv6) else {
             if setting == Ipv6Advertise::Auto && bound.ip().is_unspecified() {
                 tracing::info!("no global IPv6 address: sessions are offered over IPv4 only");
             }

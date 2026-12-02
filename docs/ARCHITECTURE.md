@@ -70,7 +70,8 @@ SovEmu/
     SovEmu.TestCore/         deterministic cdylib core for tests                     [Phase 0]
     SovEmu.Worker/           per-session binary (headless now, WebRTC later)         [Phase 0]
     SovEmu.Media/            pixels→I420/I444, VP9 (libvpx), Opus, resampling        [Phase 1]
-    SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
+    SovEmu.Protocol/         the gameplay contract: DataChannel messages, signalling [Phase 1]
+    SovEmu.Ipc/              server ↔ worker messages, advertised addresses
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
   SovEmu.Web/                submodule: Vite + React + TanStack Router (Radix UI), static; the image
                              takes its release (versions.json, scripts/fetch-web.sh)
@@ -108,7 +109,7 @@ the SQLite database, scans the library, and runs game sessions. Each session is 
 an id) and reads replies and events from its stdout: replies `answer`, `done` and `error`; while
 it loads, `progress`, `options`, then `ready` or `failed`; while it plays, `client_connected`,
 `client_disconnected`, `pipeline`, `health` and `client_stats`; and `exiting` as it leaves
-(`SovEmu.Protocol/src/ipc.rs`). The worker exits when stdin closes, so a crashed server never leaves
+(`SovEmu.Ipc`). The worker exits when stdin closes, so a crashed server never leaves
 orphans. It also exits on `shutdown` or after the idle timeout. A user has at most one session.
 Each session gets one UDP port from a fixed range, so the container publishes that range.
 
@@ -260,11 +261,16 @@ process that serves `/graphql` serves those files (`index.html` for any page pat
 and the API share one origin. That
 process is `sovemu-server`; `sovemu-worker serve` does the same standalone for development.
 
+How a client plays a game, from starting it to the messages on its two DataChannels, is the
+gameplay contract, [GAMEPLAY.md](GAMEPLAY.md); this section is why it is built so.
+
 Signalling is a single request. The browser gathers all its ICE candidates, then sends the
 complete offer's SDP with the `sessionOffer` mutation, which the server relays to that session's
 worker and which returns the answer. The answer carries the server's
-candidates: its IPv4 address, its IPv6 one where it has one, and the public address STUN found. The worker runs full ICE and uses one UDP port number for everything in its session (on IPv4 and IPv6 alike). The client offers receive-only video and audio plus the `input` DataChannel
-(unordered, no retransmits).
+candidates: its IPv4 address, its IPv6 one where it has one, and the public address STUN found. The worker runs full ICE and uses one UDP port number for everything in its session (on IPv4 and IPv6 alike). The client offers receive-only video and audio plus two DataChannels: `input`
+(unordered, no retransmits) for the controllers' state, where a lost packet is replaced by the
+next and must hold nothing up, and `control` (ordered, reliable) for what must arrive, once:
+pause, the client's stats, the link check and the pipeline.
 
 With the offer a client sends its **capabilities**: one complete, versioned document of what it
 can decode and show (a row for each video codec: decoded in hardware or not, with a low-latency

@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use sovemu_protocol::ipc::SessionHealth;
+use sovemu_ipc::SessionHealth;
 
 /// What one interval (or the whole session) added up to.
 #[derive(Debug, Default, Clone, PartialEq)]

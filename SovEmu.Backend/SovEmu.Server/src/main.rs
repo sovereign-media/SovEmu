@@ -166,7 +166,7 @@ pub struct Config {
     /// (the host's global IPv6 address, when the session ports bind every address and there is
     /// one), `off`, or the address to offer.
     #[arg(long, env = "SovEmu__Streaming__AdvertiseAddressV6", default_value = "auto")]
-    pub advertise_ipv6: sovemu_protocol::net::Ipv6Advertise,
+    pub advertise_ipv6: sovemu_ipc::net::Ipv6Advertise,
 
     /// Ask the home router (UPnP or NAT-PMP) to forward the session ports and the relay's port
     /// to this server, so players away from home reach it with nothing set up on the router.

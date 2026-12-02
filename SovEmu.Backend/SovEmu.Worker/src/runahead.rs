@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use sovemu_retro_host::{Core, JoypadButtons, Keep, VideoFrame};
 
-use sovemu_protocol::ipc::MAX_RUN_AHEAD as MAX_FRAMES;
+use sovemu_ipc::MAX_RUN_AHEAD as MAX_FRAMES;
 
 /// Ticks in a row over budget before running one frame fewer ahead: long enough that one slow
 /// frame (a level loading) does not count, short enough that a slow core stops stuttering soon.

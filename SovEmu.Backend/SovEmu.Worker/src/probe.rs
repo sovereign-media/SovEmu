@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use sovemu_protocol::ipc::{CoreCategory, CoreOption};
+use sovemu_ipc::{CoreCategory, CoreOption};
 use sovemu_retro_host::{Core, CoreOptions};
 
 use crate::ProbeArgs;

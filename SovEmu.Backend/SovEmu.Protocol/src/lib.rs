@@ -1,29 +1,47 @@
-//! Wire formats shared by the SovEmu worker, server and clients.
+//! The gameplay contract (`docs/GAMEPLAY.md`): what a client and a session's worker exchange,
+//! and nothing else. Every client (web, Android, iOS, and any other) implements these formats,
+//! so this crate is the reference: change one here, in `vectors.json` and in every client
+//! together. What the server and its workers say to each other is `sovemu-ipc`.
 //!
-//! Every client (web, Android, iOS) implements these byte-for-byte, so this crate is the
-//! reference: change a format here and in every client in the same release, and bump
-//! [`INPUT_VERSION`] if old clients would misread it.
-//!
-//! - [`input`]: the binary messages on the `input` WebRTC DataChannel.
-//! - [`signal`]: the JSON session descriptions exchanged to set up the peer connection.
-//! - [`ipc`]: the JSON lines the server and a session's worker exchange over stdin/stdout.
-//! - [`net`]: the addresses clients send a session's media to (IPv4, and IPv6 where there is one).
+//! - [`controller`]: the `input` DataChannel, unordered and lossy: the controller state and
+//!   its ack.
+//! - [`control`]: the `control` DataChannel, ordered and reliable: JSON text messages.
+//! - [`signal`]: the session descriptions of the offer and the answer.
 
-pub mod input;
-pub mod ipc;
-pub mod net;
+use std::fmt;
+
+pub mod control;
+pub mod controller;
 pub mod signal;
+#[cfg(test)]
+mod vectors;
 
-pub use input::{
-    Analog, AnalogPacket, AudioPath, ClientMessage, ClientStats, DecodeError, Fallback, Hotkeys,
-    InputAck, InputPacket, Link, MAX_PORTS, Pipeline, VideoPath, seq_is_newer,
+pub use control::{
+    AudioPath, CONTROL_CHANNEL, ClientFacts, ClientStats, ControlIn, ControlOut, Fallback, Link,
+    Pipeline, VideoPath,
 };
+pub use controller::{Analog, ControllerState, INPUT_CHANNEL, MAX_PORTS, StateAck, seq_is_newer};
 pub use signal::{SdpKind, SessionDescription};
 
-/// The version byte of the input channel's messages.
-pub const INPUT_VERSION: u8 = 1;
+/// Why a message could not be decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodeError {
+    TooShort,
+    WrongType(u8),
+    BadPortCount(u8),
+    /// A control message that is not a JSON object of a known shape, or too long.
+    BadControl(String),
+}
 
-/// The label of the DataChannel carrying input and acks. Clients open it unordered with no
-/// retransmits: each packet carries the whole controller state, so a lost one is corrected by
-/// the next.
-pub const INPUT_CHANNEL: &str = "input";
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort => f.write_str("message too short"),
+            Self::WrongType(t) => write!(f, "unexpected message type {t:#04x}"),
+            Self::BadPortCount(n) => write!(f, "invalid port count {n}"),
+            Self::BadControl(e) => write!(f, "invalid control message: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "SovEmu.Assets",
     "SovEmu.Identity",
+    "SovEmu.Ipc",
     "SovEmu.LibretroFfi",
     "SovEmu.PortMapping",
     "SovEmu.Library",

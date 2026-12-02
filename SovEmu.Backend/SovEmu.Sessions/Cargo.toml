@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 sovemu-library = { path = "../SovEmu.Library" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
 sovemu-protocol = { path = "../SovEmu.Protocol" }
 getrandom = "0.3"
 hex = "0.4"

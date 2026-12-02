@@ -1,5 +1,5 @@
 //! Game sessions: one `sovemu-worker session` process per game, started, spoken to over JSON
-//! lines on its stdin and stdout (`sovemu_protocol::ipc`), and stopped so its saves are written.
+//! lines on its stdin and stdout (`sovemu_ipc`), and stopped so its saves are written.
 //!
 //! - [`workers`]: the running sessions, their UDP ports and the worker processes, with the
 //!   allow-listed environment they get (no secrets).

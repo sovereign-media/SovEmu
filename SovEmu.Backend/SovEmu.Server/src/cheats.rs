@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use serde::Serialize;
-use sovemu_protocol::ipc::Request;
+use sovemu_ipc::Request;
 
 use crate::AppState;
 use crate::auth::User;

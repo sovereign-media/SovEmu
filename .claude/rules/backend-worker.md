@@ -5,6 +5,7 @@ paths:
   - "SovEmu.Backend/SovEmu.TestCore/**"
   - "SovEmu.Backend/SovEmu.Media/**"
   - "SovEmu.Backend/SovEmu.Worker/**"
+  - "SovEmu.Backend/SovEmu.Ipc/**"
 ---
 
 # Cores, encoding and the worker
@@ -65,7 +66,7 @@ encoder test's `Candidate` and the server's `codec.rs` (`ENCODED`, `session_enco
 ## The worker
 
 Subcommands: `session` (one game driven by the server over JSON lines on stdin/stdout,
-`SovEmu.Protocol::ipc`, streaming over WebRTC with str0m on one UDP port), `serve` (the same loop
+`SovEmu.Ipc`, streaming over WebRTC with str0m on one UDP port), `serve` (the same loop
 with its own HTTP, for development and tests), `headless` (PNG frames, a WAV, a timing summary),
 `probe` (cores' info as JSON), `gpu`, `encoders` (times every video encoder, the server's startup
 test) and `connection-test` (answers one browser's offer and echoes its data channel).
