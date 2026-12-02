@@ -26,12 +26,12 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
 
 ```
  Web / Android / iOS client
-        │  HTTPS + WebSocket (auth, library, signaling)
+        │  HTTPS: GraphQL (sign-in, library, sessions, the SDP offer and answer)
         ▼
  ┌──────────────────────── sovemu-server (axum/tokio) ────────────────────────┐
  │ GraphQL API · auth · ROM library · SQLite · session orchestrator · signal │
  └──────────────┬─────────────────────────────────────────────────────────────┘
-                │ spawn + IPC (Unix socket, framed messages)
+                │ spawn + IPC (JSON lines on the worker's stdin/stdout)
                 ▼
  ┌──────── sovemu-worker (1 per session) ────────┐
  │ libretro core (dlopen via libloading)         │
@@ -42,7 +42,7 @@ The v1 design and the decisions behind it, agreed in sovereign-media/SovEmu#1 (2
  └───────────────────────────────────────────────┘
 ```
 
-- The worker owns the WebRTC peer ([`str0m`](https://github.com/algesten/str0m), sans-IO). The server only relays SDP offers/answers and ICE candidates over WebSocket, so it never handles media.
+- The worker owns the WebRTC peer ([`str0m`](https://github.com/algesten/str0m), sans-IO). The server only relays the client's SDP offer and the worker's answer, in one `sessionOffer` mutation: signalling is non-trickle, so every candidate is in them and none follows. It never handles media.
 - Frames are encoded at native resolution (e.g. 256×224). Clients scale up through the display filter the player chose for the system, one shader pass on the client's GPU ([DISPLAY_FILTERS.md](DISPLAY_FILTERS.md)).
 - The run loop must not assume one emulated frame per tick, so that fast-forward (run N frames, encode the last) and rewind (ring buffer of compressed state deltas) can be added later.
 - NAT traversal: each worker asks STUN servers (Cloudflare's and Google's free ones) for its socket's public address and offers it as a server-reflexive candidate beside its host one. It runs full ICE, not ICE-lite, so it sends its own connectivity checks: with the client's, they open both routers (hole punching), so most players away from home connect with nothing forwarded. Clients get the same STUN servers. For the rest (symmetric or carrier-grade NAT, blocked UDP) a TURN relay is built into the server (`SovEmu.Relay`, always on, on port 3478), the only TURN server SovEmu uses. Neither has a setting, so there is nothing to misconfigure. It mints each signed-in player's short-lived credentials itself and relays only to the server's own game sessions, over loopback.
@@ -104,9 +104,11 @@ subscriptions.
 (`/graphql`; files the API points to under `/media/`), owns
 the SQLite database, scans the library, and runs game sessions. Each session is a
 `sovemu-worker session` child process. The server sends it JSON-line requests on stdin
-(`offer`, `reset`, `save_state`, `load_state`, `shutdown`, each with an id) and reads replies and
-events from its stdout (`ready`, `answer`, `done`, `error`, `client_connected`,
-`client_disconnected`). The worker exits when stdin closes, so a crashed server never leaves
+(`offer`, `save_state`, `load_state`, `reset`, `set_disc`, `set_cheats`, `shutdown`, each with
+an id) and reads replies and events from its stdout: replies `answer`, `done` and `error`; while
+it loads, `progress`, `options`, then `ready` or `failed`; while it plays, `client_connected`,
+`client_disconnected`, `pipeline`, `health` and `client_stats`; and `exiting` as it leaves
+(`SovEmu.Protocol/src/ipc.rs`). The worker exits when stdin closes, so a crashed server never leaves
 orphans. It also exits on `shutdown` or after the idle timeout. A user has at most one session.
 Each session gets one UDP port from a fixed range, so the container publishes that range.
 

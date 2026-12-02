@@ -2,10 +2,10 @@
 //! (`{"type": "offer", "sdp": "..."}`), so a web client can post `pc.localDescription` as is.
 //!
 //! Signalling is non-trickle: the client gathers all its ICE candidates before sending the
-//! offer, and the answer carries all of the worker's. One request, one response.
-//!
-//! Phase 1: the client `POST`s its offer to the worker's `/api/offer` and receives the answer.
-//! Phase 2 moves this behind the server, which relays it to the session's worker.
+//! offer, and the answer carries all of the worker's. One request, one response: the
+//! `sessionOffer` mutation, which the server relays to the session's worker
+//! (`ipc::Request::Offer`) and which returns the worker's answer. The standalone development
+//! worker (`sovemu-worker serve`) takes the same JSON on `POST /api/offer` instead.
 
 use serde::{Deserialize, Serialize};
 

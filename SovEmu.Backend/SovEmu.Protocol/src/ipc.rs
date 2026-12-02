@@ -158,8 +158,8 @@ pub enum Reply {
     Health {
         health: SessionHealth,
     },
-    /// What the client's stats panel shows, passed on as it arrives (once a second while the
-    /// panel is open).
+    /// What the client's stats panel shows, passed on as it arrives (once a second, whether or
+    /// not the panel is open).
     ClientStats {
         stats: ClientStats,
     },
