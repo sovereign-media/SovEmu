@@ -1809,7 +1809,7 @@ A scalar that can represent any JSON value.
 scalar JSON
 
 """
-A background job (`jobs.rs`).
+A background job (`sovemu_jobs`).
 """
 enum JobName {
 	"""

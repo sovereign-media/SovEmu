@@ -34,28 +34,31 @@ fn reconfigure(state: &mut AppState, config: Config) {
     state.ops.play = state.play.clone();
 }
 
+#[path = "../../SovEmu.TestCore/locate.rs"]
+mod locate;
+
 /// Builds the worker and the test core once; returns (worker binary, test core library).
+///
+/// The core comes from `locate.rs`, as every other test that loads it: built behind the
+/// workspace's lock with the workspace's features, and a copy that cargo never relinks. Copying
+/// `target/debug`'s own file raced another test process's build relinking it (NotFound, #374).
 fn binaries() -> &'static (PathBuf, PathBuf) {
     static BINS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     BINS.get_or_init(|| {
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let status = Command::new(cargo)
-            .args(["build", "--quiet", "-p", "sovemu-worker", "-p", "sovemu-test-core"])
+            .args(["build", "--quiet", "-p", "sovemu-worker"])
             .current_dir(&workspace)
             .status()
             .expect("run cargo");
-        assert!(status.success(), "building the worker and test core failed");
+        assert!(status.success(), "building the worker failed");
         let target = std::env::var_os("CARGO_TARGET_DIR")
             .map_or_else(|| workspace.join("target"), PathBuf::from)
             .join("debug");
         (
             target.join(format!("sovemu-worker{}", std::env::consts::EXE_SUFFIX)),
-            target.join(format!(
-                "{}sovemu_test_core{}",
-                std::env::consts::DLL_PREFIX,
-                std::env::consts::DLL_SUFFIX
-            )),
+            locate::test_core().to_path_buf(),
         )
     })
 }
