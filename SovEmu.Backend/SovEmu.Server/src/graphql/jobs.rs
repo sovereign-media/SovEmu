@@ -19,6 +19,8 @@ pub(super) enum JobName {
     /// After each scan: removed games' information and artwork deleted, missing files fetched
     /// again.
     Reconcile,
+    /// Downloads the box art, screenshots, logos and videos lookups found.
+    Downloads,
 }
 
 impl From<crate::jobs::Job> for JobName {
@@ -31,6 +33,7 @@ impl From<crate::jobs::Job> for JobName {
             Job::Maintenance => Self::Maintenance,
             Job::Backup => Self::Backup,
             Job::Reconcile => Self::Reconcile,
+            Job::Downloads => Self::Downloads,
         }
     }
 }
@@ -44,6 +47,7 @@ impl From<JobName> for crate::jobs::Job {
             JobName::Maintenance => Self::Maintenance,
             JobName::Backup => Self::Backup,
             JobName::Reconcile => Self::Reconcile,
+            JobName::Downloads => Self::Downloads,
         }
     }
 }

@@ -129,24 +129,44 @@ by path, so game ids (and with them play history and saves) survive a rescan.
 ### Game information
 
 `SovEmu.Library`'s `info/` holds one client per source (FBNeo DATs, ScreenScraper), each a
-`Provider`: it turns a lookup into a `GameInfo` and, where the service has one, its own id for
-the game. The server's `metadata/` asks the providers `SovEmu__Metadata__Sources` names, in that
-order, and stores what they find; it names none of them, so a source can be replaced without
-touching it. FBNeo's DATs name arcade and Neo Geo sets; ScreenScraper matches every other file
-by MD5, size and name (hashes find hacks, translations and homebrew a name search misses), paces
-its own requests, backs off a busy server and reports its quota with every answer. LaunchBox's
-dump and TheGamesDB were sources once and were removed (migration `0030` cleared what they had
-found). A background job, started by an admin or after a scan, tries the sources in order.
-Earlier sources' fields win, and later ones fill the gaps. The result goes into `game_metadata`,
-one row per game, found or not, so the next job skips it. Each row remembers which source filled
-each field (`field_sources`) and each source's id for the game (`provider_ids`); a lookup merges
-into the row, replacing only the fields it was asked to refresh and never clearing one a source
-no longer knows. A lookup that failed is not stored, so it's retried next time. A source that
-rejects credentials, runs out of quota or is closed is skipped for the rest of the job. A lookup stores pictures (box art, a screenshot, the logo) and a video only as URLs, with their source, never with
-credentials (ScreenScraper's are stripped, and added again when downloading). When the lookup
-ends, a second background job (`metadata/artwork.rs`) downloads them, `SovEmu__Artwork__MaxConcurrentDownloads`
-at a time, giving up on a URL after three failures. Its queue is the table, so a restart resumes
-it. The files live in `/sov-data/artwork/games/<game id>/` (`box.webp`, `shot.webp`, `marquee.webp`,
+`Provider`, and everything specific to a source stays behind it: how it is asked, its
+credentials, its account's limits, how it fails, and how its media are fetched
+(`fetch_media`). The server builds the sources `SovEmu__Metadata__Sources` names through
+`info::build` and names none of them, so a source can be replaced by changing only the library.
+FBNeo's DATs name arcade and Neo Geo sets; ScreenScraper matches every other file by MD5, size
+and name (hashes find hacks, translations and homebrew a name search misses). Both answer in XML,
+read with `quick-xml` into typed structs. LaunchBox's dump
+and TheGamesDB were sources once and were removed.
+
+Every request a source makes, lookups and downloads alike, goes through its own gate
+(`info/resilience.rs`): at most its account's threads at once (a semaphore), their starts spaced
+by its per-minute limit (`governor`), a download holding its slot until its body is read;
+transient failures (no answer, a timeout, a 5xx, a busy or thread-limit answer) retried after a
+growing, jittered wait or the server's `Retry-After` (`backon`); and a circuit breaker that pauses the source after five requests
+in a row fail even after their retries, for a cooldown that doubles each time, then lets one
+request test it. A used-up quota pauses it until midnight UTC; refused developer credentials stop
+it until the server restarts. What waits for a paused source is not counted as failed.
+
+Game information comes in two steps, each asked for on its own, for one system or all (the Game
+information admin page, or after each scan): **lookups** (`metadata/mod.rs`) ask the sources
+about games, for their information, where their media are, or both, and **downloads**
+(`metadata/artwork.rs`, the `downloads` job) fetch those media, by the source that gave each
+link, spending no lookup. A lookup asks a source only while it could add something asked for.
+Information goes into `game_metadata`; each source's answer (found, not found, or failed and
+why) into `game_lookups`, so failed lookups are counted per system and asked again; and each kind
+of media (box art, a screenshot, the logo, the video) into `game_media`: not asked, `none` (the
+source has none), `queued`, `downloaded` or `gave_up`, with its link as the source's opaque
+handle (ScreenScraper's URL without credentials, which are added again only to fetch it). Earlier
+sources' fields win and later ones fill the gaps; each information field remembers its source
+(`field_sources`), and each source's id for the game is kept (`provider_ids`), so a later lookup
+asks for that game rather than matching the file again. A lookup replaces information only when
+asked for it (or the game had none) and never clears what a source no longer knows. Asked for a
+kind of media again, it queues that download afresh even when the link is the same. A download
+that fails counts an attempt and is not tried again in the same run; after three it gives up, and is
+tried once more each day after that (so a small daily quota fills a collection in over time) or
+when an admin asks. Pictures are asked for at the size they are shown
+(`SovEmu__Artwork__MaxPixels`) and kept as lossy WebP; videos only with
+`SovEmu__Metadata__Videos`. The files live in `/sov-data/artwork/games/<game id>/` (`box.webp`, `shot.webp`, `marquee.webp`,
 `video.mp4`), pictures as lossy WebP, and are a game's only
 artwork: the scan reads ROMs alone, never the artwork folders a Batocera library keeps beside them
 (`images/`, `videos/`). The API's artwork

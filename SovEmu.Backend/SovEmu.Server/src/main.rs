@@ -1096,63 +1096,40 @@ fn screenscraper_developer(
 }
 
 /// The game-information providers `SovEmu__Metadata__Sources` names, in its order, and a note for
-/// each one named but not usable (ScreenScraper without its developer credentials).
+/// each one named but not usable (ScreenScraper without its developer credentials). The library
+/// builds them ([`sovemu_library::info::build`]); this only gathers their settings.
 fn metadata_providers(
     config: &Config,
     paths: &paths::DataPaths,
 ) -> Result<(Vec<metadata::SharedProvider>, Vec<String>)> {
-    use sovemu_library::info::{fbneo, screenscraper};
-    const KNOWN: &[&str] = &["fbneo", "screenscraper"];
-    let http = sovemu_library::info::http_client();
-    let mut providers: Vec<metadata::SharedProvider> = Vec::new();
-    let mut notes = Vec::new();
-    for id in config.metadata_sources.iter().map(|s| s.trim().to_lowercase()) {
-        if providers.iter().any(|p| p.id() == id) {
-            continue;
-        }
-        match id.as_str() {
-            "" => {}
-            "fbneo" => {
-                providers.push(Arc::new(fbneo::FbNeoDats::new(paths.fbneo_dats(), http.clone())))
+    use sovemu_library::info::{self, screenscraper};
+    let screenscraper = screenscraper_developer(config, builtin_screenscraper()).map(
+        |((dev_id, dev_password), from)| {
+            tracing::info!(developer_credentials = from, "ScreenScraper");
+            screenscraper::Settings {
+                base: config.screenscraper_url.clone(),
+                credentials: screenscraper::Credentials {
+                    dev_id,
+                    dev_password,
+                    user: config
+                        .screenscraper_user
+                        .clone()
+                        .filter(|u| !u.is_empty())
+                        .zip(config.screenscraper_password.clone()),
+                },
+                regions: config.metadata_regions.clone(),
+                languages: config.metadata_languages.clone(),
+                delay: std::time::Duration::from_millis(config.screenscraper_delay_ms),
+                threads: config.screenscraper_threads,
             }
-            "screenscraper" => match screenscraper_developer(config, builtin_screenscraper()) {
-                Some(((dev_id, dev_password), from)) => {
-                    tracing::info!(developer_credentials = from, "ScreenScraper");
-                    let credentials = screenscraper::Credentials {
-                        dev_id: dev_id.clone(),
-                        dev_password: dev_password.clone(),
-                        user: config
-                            .screenscraper_user
-                            .clone()
-                            .filter(|u| !u.is_empty())
-                            .zip(config.screenscraper_password.clone()),
-                    };
-                    let ss = screenscraper::ScreenScraper::new(
-                        config.screenscraper_url.clone(),
-                        credentials,
-                        http.clone(),
-                    )
-                    .with_preferences(
-                        config.metadata_regions.clone(),
-                        config.metadata_languages.clone(),
-                    )
-                    .with_delay(std::time::Duration::from_millis(config.screenscraper_delay_ms))
-                    .with_threads(config.screenscraper_threads);
-                    providers.push(Arc::new(ss));
-                }
-                None => notes.push(
-                    "ScreenScraper: this build has no developer credentials of its own \
-                         (release images do), and SovEmu__Metadata__ScreenScraper__DevId and \
-                         SovEmu__Metadata__ScreenScraper__DevPassword are not set, so it is not asked"
-                        .to_owned(),
-                ),
-            },
-            other => anyhow::bail!(
-                "SovEmu__Metadata__Sources: unknown source {other:?} (known: {})",
-                KNOWN.join(", ")
-            ),
-        }
-    }
+        },
+    );
+    let (providers, notes) = info::build(info::Sources {
+        ids: config.metadata_sources.clone(),
+        fbneo_dir: paths.fbneo_dats(),
+        screenscraper,
+    })
+    .map_err(anyhow::Error::msg)?;
     for note in &notes {
         tracing::warn!(note = %note, "game information");
     }
@@ -1739,8 +1716,8 @@ mod tests {
         let (providers, _) = metadata_providers(&config, &paths).unwrap();
         let ss = providers.iter().find(|p| p.id() == "screenscraper").unwrap();
         ss.prepare().await.unwrap();
-        assert_eq!(ss.account().unwrap().max_threads, Some(4));
-        assert_eq!(ss.concurrency(), 2, "capped by SovEmu__Metadata__ScreenScraper__Threads");
+        assert_eq!(ss.account().unwrap().threads, Some(4));
+        assert_eq!(ss.threads(), 2, "capped by SovEmu__Metadata__ScreenScraper__Threads");
     }
 
     #[test]

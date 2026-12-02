@@ -1,22 +1,81 @@
 //! Game information services: what each knows about a game ([`GameInfo`]) and the clients that
-//! ask them. Every source is a [`Provider`]: it turns a game ([`LookupInput`]) into what its
-//! service knows. The server's lookup job asks the configured providers in order, merges their
-//! answers and stores them; it knows none of them by name, so a source can be replaced or added
-//! without touching it.
+//! ask them. Every source is a [`Provider`], and everything specific to one stays behind it: how
+//! it is asked, its credentials, its limits and how it fails, and how its media are fetched
+//! ([`Provider::fetch_media`]). The server knows none by name: [`build`] makes the configured
+//! ones, and a source can be replaced or added by changing only this crate.
 //!
 //! - [`fbneo`]: FinalBurn Neo's own DATs, for arcade and Neo Geo sets. No account needed.
 //! - [`screenscraper`]: ScreenScraper, by MD5 + size + file name. Needs developer credentials.
+//!
+//! Every request a source makes goes through its [`resilience::Gate`]: its account's threads and
+//! pacing, retries of transient failures, and a circuit breaker that pauses it.
 
 pub mod fbneo;
+pub(crate) mod resilience;
 pub mod screenscraper;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use md5::{Digest, Md5};
+
+/// Where a source keeps one of a game's pictures or its video: given by the source in
+/// [`GameInfo`], stored as it is, and handed back to the same source to fetch it
+/// ([`Provider::fetch_media`]). Only that source knows what it means; it never holds a
+/// credential.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MediaRef(String);
+
+impl MediaRef {
+    pub fn new(handle: impl Into<String>) -> Self {
+        Self(handle.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A kind of media a game has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    /// Front box art.
+    BoxArt,
+    /// A screenshot, shown behind the game.
+    Screenshot,
+    /// The game's logo.
+    Marquee,
+    /// A gameplay video (MP4).
+    Video,
+}
+
+impl MediaKind {
+    pub const ALL: [MediaKind; 4] =
+        [MediaKind::BoxArt, MediaKind::Screenshot, MediaKind::Marquee, MediaKind::Video];
+
+    /// As it is stored: `box_art`, `screenshot`, `marquee`, `video`.
+    pub fn key(self) -> &'static str {
+        match self {
+            MediaKind::BoxArt => "box_art",
+            MediaKind::Screenshot => "screenshot",
+            MediaKind::Marquee => "marquee",
+            MediaKind::Video => "video",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<MediaKind> {
+        MediaKind::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// A picture (not a video).
+    pub fn is_picture(self) -> bool {
+        self != MediaKind::Video
+    }
+}
 
 /// What a source knows about a game. Every field is optional; sources fill each other's gaps.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -38,14 +97,12 @@ pub struct GameInfo {
     pub series: Option<String>,
     /// Its themes ("Horror, Fantasy"), comma-separated.
     pub themes: Option<String>,
-    /// Front box art.
-    pub box_art_url: Option<String>,
+    pub box_art: Option<MediaRef>,
     /// A screenshot of the game, shown behind it (the `image` artwork).
-    pub screenshot_url: Option<String>,
+    pub screenshot: Option<MediaRef>,
     /// Its logo (the `marquee` artwork).
-    pub marquee_url: Option<String>,
-    /// A gameplay video (MP4).
-    pub video_url: Option<String>,
+    pub marquee: Option<MediaRef>,
+    pub video: Option<MediaRef>,
 }
 
 impl GameInfo {
@@ -67,16 +124,26 @@ impl GameInfo {
             modes,
             series,
             themes,
-            box_art_url,
-            screenshot_url,
-            marquee_url,
-            video_url
+            box_art,
+            screenshot,
+            marquee,
+            video
         );
     }
 
     /// Whether the fields a game page shows are all present.
     pub fn complete(&self) -> bool {
-        self.description.is_some() && self.release_date.is_some() && self.box_art_url.is_some()
+        self.description.is_some() && self.release_date.is_some() && self.box_art.is_some()
+    }
+
+    /// Its media of `kind`.
+    pub fn media(&self, kind: MediaKind) -> Option<&MediaRef> {
+        match kind {
+            MediaKind::BoxArt => self.box_art.as_ref(),
+            MediaKind::Screenshot => self.screenshot.as_ref(),
+            MediaKind::Marquee => self.marquee.as_ref(),
+            MediaKind::Video => self.video.as_ref(),
+        }
     }
 }
 
@@ -162,38 +229,62 @@ pub enum Step {
     Hashing,
     /// Waiting for an answer.
     Asking,
-    /// Waiting before asking: pacing between requests, or backing off a busy service.
+    /// Waiting before asking: pacing between requests, or before trying again.
     Waiting,
 }
 
+/// One more thing a source says about its account or quota, shown to admins as given
+/// (ScreenScraper: its level, its contribution, lookups today that found nothing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detail {
+    /// Stable: `level`, `contribution`, `misses_today`, …
+    pub key: &'static str,
+    /// For people.
+    pub label: &'static str,
+    pub value: String,
+}
+
 /// A service's own count of today's requests, as it reports it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Quota {
     pub requests_today: u64,
     pub max_requests_per_day: Option<u64>,
-    /// Lookups today that found nothing, which some services cap on their own.
-    pub misses_today: u64,
-    pub max_misses_per_day: Option<u64>,
+    pub details: Vec<Detail>,
 }
 
-/// What a service says about the account a provider uses: its level and the limits that come
-/// with it. Every field is optional; a service reports what it knows.
+/// What a service says about the account a source uses. Every field is optional; a service
+/// reports what it knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Account {
-    /// The user name, when signed in as a user.
+    /// The user name, when signed in as a user; none for a guest.
     pub user: Option<String>,
-    /// The service's own level number for the account.
-    pub level: Option<u32>,
-    /// The account's contribution level (ScreenScraper: 2 adds a thread, 3 or more add five).
-    pub contribution: Option<u32>,
     /// Requests the account may have open at once.
-    pub max_threads: Option<u32>,
-    pub max_requests_per_minute: Option<u32>,
-    pub max_requests_per_day: Option<u64>,
-    /// Lookups a day that may find nothing.
-    pub max_misses_per_day: Option<u64>,
-    /// Download speed the account is allowed, KB/s.
-    pub max_download_kbps: Option<u32>,
+    pub threads: Option<u32>,
+    pub requests_per_minute: Option<u32>,
+    pub requests_per_day: Option<u64>,
+    pub details: Vec<Detail>,
+}
+
+impl Account {
+    /// The detail `key`'s value.
+    pub fn detail(&self, key: &str) -> Option<&str> {
+        self.details.iter().find(|d| d.key == key).map(|d| d.value.as_str())
+    }
+}
+
+/// Whether a source is asked now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SourceState {
+    Ready,
+    /// Not asked until then (busy, or its daily quota used up), and why.
+    Paused {
+        until: SystemTime,
+        reason: String,
+    },
+    /// Not asked until the server restarts (its credentials were refused), and why.
+    Stopped {
+        reason: String,
+    },
 }
 
 /// What a provider found: the information, and the service's own id for the game, which a
@@ -207,6 +298,60 @@ pub struct Found {
 /// Reports a provider's [`Step`] while it looks a game up.
 pub type Progress<'a> = &'a (dyn Fn(Step) + Send + Sync);
 
+/// A media file being fetched: its body is read a chunk at a time, and the source's request
+/// slot is held until it is dropped.
+#[derive(Debug)]
+pub struct MediaStream {
+    response: reqwest::Response,
+    idle: Duration,
+    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl MediaStream {
+    pub(crate) fn new(
+        response: reqwest::Response,
+        idle: Duration,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Self {
+        Self { response, idle, _slot: slot }
+    }
+
+    /// Its size, when the source said.
+    pub fn content_length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// The next part of the body; none at its end. Waiting longer than the source allows for
+    /// a part fails it.
+    pub async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, MediaError> {
+        match tokio::time::timeout(self.idle, self.response.chunk()).await {
+            Ok(Ok(chunk)) => Ok(chunk),
+            Ok(Err(e)) => Err(MediaError::Failed(format!("no answer ({})", e.without_url()))),
+            Err(_) => Err(MediaError::Failed("no answer (stopped sending)".into())),
+        }
+    }
+}
+
+/// Why a media file was not fetched.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaError {
+    /// The source is paused or stopped: not tried now, and not a failed attempt.
+    Unavailable(SourceState),
+    /// This file failed (after the request's retries): a failed attempt, and why.
+    Failed(String),
+}
+
+impl std::fmt::Display for MediaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(SourceState::Paused { reason, .. }) => write!(f, "paused: {reason}"),
+            Self::Unavailable(SourceState::Stopped { reason }) => write!(f, "stopped: {reason}"),
+            Self::Unavailable(SourceState::Ready) => f.write_str("not available"),
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
 /// A game-information source.
 pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Stable id, stored with what it found (`fbneo`, `screenscraper`).
@@ -218,18 +363,35 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn wants_md5(&self) -> bool {
         false
     }
+    /// The kinds of media it has for games. A game it finds without one has none at this
+    /// source (rather than not having been asked).
+    fn media_kinds(&self) -> &'static [MediaKind] {
+        &[]
+    }
     /// Once before a job's lookups (and once at startup): checks the account and learns its
-    /// limits. Returns notes for the admin (an account that was not accepted, say); an error
-    /// means the provider cannot be used for this job.
+    /// limits. Returns notes for the admin (an account that was not accepted, say).
     fn prepare(&self) -> BoxFuture<'_, Result<Vec<String>, MetaError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+    /// Whether it signs in with a user account (shown as a guest without one).
+    fn has_accounts(&self) -> bool {
+        false
     }
     /// The account it uses, as the service last described it.
     fn account(&self) -> Option<Account> {
         None
     }
-    /// Lookups it can take at once (the job looks this many games up together).
-    fn concurrency(&self) -> usize {
+    /// Today's quota as the service last reported it.
+    fn quota(&self) -> Option<Quota> {
+        None
+    }
+    /// Whether it is asked now.
+    fn state(&self) -> SourceState {
+        SourceState::Ready
+    }
+    /// Requests it takes at once: a job runs this many lookups together. The source keeps to it
+    /// itself, for its lookups and downloads together.
+    fn threads(&self) -> usize {
         1
     }
     /// What it knows about `input`: `Ok(None)` when it does not know the game.
@@ -238,15 +400,16 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
         input: &'a LookupInput,
         progress: Progress<'a>,
     ) -> BoxFuture<'a, Result<Option<Found>, MetaError>>;
-    /// Today's quota as the service last reported it.
-    fn quota(&self) -> Option<Quota> {
-        None
-    }
-    /// The URL to download a media URL it gave from (box art, a video): credentials added
-    /// again, and for an image, at most `max_px` wide and high where the service can scale it.
-    fn media_url(&self, stored: &str, max_px: Option<u32>) -> String {
-        let _ = max_px;
-        stored.to_owned()
+    /// Fetches media it gave ([`GameInfo`]), a picture at most `max_px` wide and high where it
+    /// can scale it.
+    fn fetch_media<'a>(
+        &'a self,
+        media: &'a MediaRef,
+        kind: MediaKind,
+        max_px: Option<u32>,
+    ) -> BoxFuture<'a, Result<MediaStream, MediaError>> {
+        let _ = (media, kind, max_px);
+        Box::pin(async { Err(MediaError::Failed("this source has no media".into())) })
     }
 }
 
@@ -266,32 +429,29 @@ pub struct LookupInput {
     pub known_ids: BTreeMap<String, String>,
 }
 
-#[derive(Debug, PartialEq)]
+/// Why a lookup did not answer. Never carries a URL or a credential.
+#[derive(Debug, Clone, PartialEq)]
 pub enum MetaError {
-    /// Credentials rejected: stop using this source.
-    Unauthorized(String),
-    /// Out of requests for now: stop using this source for this job.
-    Quota(String),
-    /// The service is closed or overloaded: stop using it for this job, retry next time.
-    Unavailable(String),
-    /// Anything else; the game is retried next time.
-    Other(String),
+    /// The source is paused or stopped: the game is asked again later.
+    Unavailable(SourceState),
+    /// This lookup failed (after its retries): the game is asked again next time.
+    Failed(String),
 }
 
 impl std::fmt::Display for MetaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unauthorized(m) => write!(f, "credentials rejected: {m}"),
-            Self::Quota(m) => write!(f, "quota exhausted: {m}"),
-            Self::Unavailable(m) => write!(f, "unavailable: {m}"),
-            Self::Other(m) => f.write_str(m),
+            Self::Unavailable(SourceState::Paused { reason, .. }) => write!(f, "paused: {reason}"),
+            Self::Unavailable(SourceState::Stopped { reason }) => write!(f, "stopped: {reason}"),
+            Self::Unavailable(SourceState::Ready) => f.write_str("not available"),
+            Self::Failed(m) => f.write_str(m),
         }
     }
 }
 
 impl From<reqwest::Error> for MetaError {
     fn from(e: reqwest::Error) -> Self {
-        Self::Other(e.to_string())
+        Self::Failed(format!("no answer ({})", e.without_url()))
     }
 }
 
@@ -307,13 +467,70 @@ pub fn md5_file(path: &Path) -> Option<String> {
     Some(hex::encode(Md5::digest(&bytes)))
 }
 
-/// The HTTP client every source uses: a timeout, and a product name in the user agent.
+/// The HTTP client every source uses: a product name in the user agent, and a connect timeout.
+/// Each request sets its own overall timeout (a lookup's is short, a video's long).
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .user_agent(concat!("SovEmu/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("a TLS backend is compiled in")
+}
+
+/// The sources there are, by id.
+pub const KNOWN: &[&str] = &["fbneo", "screenscraper"];
+
+/// What [`build`] makes the sources from.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    /// The sources to ask, in order (`SovEmu__Metadata__Sources`).
+    pub ids: Vec<String>,
+    /// Where FinalBurn Neo's DATs are kept.
+    pub fbneo_dir: PathBuf,
+    /// ScreenScraper's settings; none when there are no developer credentials.
+    pub screenscraper: Option<screenscraper::Settings>,
+}
+
+/// The configured sources, in the order they are asked, and a note for each one named but not
+/// usable.
+pub type Built = (Vec<Arc<dyn Provider>>, Vec<String>);
+
+/// The sources `sources.ids` names, in its order, and a note for each one named but not usable
+/// (ScreenScraper without developer credentials). An unknown id is an error.
+pub fn build(sources: Sources) -> Result<Built, String> {
+    let http = http_client();
+    let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
+    let mut notes = Vec::new();
+    for id in sources.ids.iter().map(|s| s.trim().to_lowercase()) {
+        if providers.iter().any(|p| p.id() == id) {
+            continue;
+        }
+        match id.as_str() {
+            "" => {}
+            "fbneo" => providers
+                .push(Arc::new(fbneo::FbNeoDats::new(sources.fbneo_dir.clone(), http.clone()))),
+            "screenscraper" => match &sources.screenscraper {
+                Some(settings) => providers.push(Arc::new(screenscraper::ScreenScraper::new(
+                    settings.clone(),
+                    http.clone(),
+                ))),
+                None => notes.push(
+                    "ScreenScraper: this build has no developer credentials of its own \
+                     (release images do), and SovEmu__Metadata__ScreenScraper__DevId and \
+                     SovEmu__Metadata__ScreenScraper__DevPassword are not set, so it is not asked"
+                        .to_owned(),
+                ),
+            },
+            other => {
+                return Err(format!(
+                    "SovEmu__Metadata__Sources: unknown source {other:?} (known: {})",
+                    KNOWN.join(", ")
+                ));
+            }
+        }
+    }
+    Ok((providers, notes))
 }
 
 #[cfg(test)]
@@ -345,11 +562,21 @@ mod tests {
         a.merge(GameInfo {
             title: Some("METAL SLUG".into()),
             description: Some("Run and gun.".into()),
+            video: Some(MediaRef::new("v")),
             ..GameInfo::default()
         });
         assert_eq!(a.title.as_deref(), Some("Metal Slug"));
         assert_eq!(a.description.as_deref(), Some("Run and gun."));
+        assert_eq!(a.media(MediaKind::Video), Some(&MediaRef::new("v")));
         assert!(!a.complete());
+    }
+
+    #[test]
+    fn media_kinds_read_back_from_their_keys() {
+        for k in MediaKind::ALL {
+            assert_eq!(MediaKind::from_key(k.key()), Some(k));
+        }
+        assert!(!MediaKind::Video.is_picture() && MediaKind::BoxArt.is_picture());
     }
 
     #[test]
@@ -358,5 +585,31 @@ mod tests {
         std::fs::write(&p, b"abc").unwrap();
         assert_eq!(md5_file(&p).as_deref(), Some("900150983cd24fb0d6963f7d28e17f72"));
         std::fs::remove_file(p).ok();
+    }
+
+    #[tokio::test]
+    async fn builds_the_sources_named_in_order() {
+        let sources = |ids: &[&str], ss: bool| Sources {
+            ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+            fbneo_dir: std::env::temp_dir(),
+            screenscraper: ss.then(|| screenscraper::Settings::new("d", "p")),
+        };
+        let ids = |r: Built| (r.0.iter().map(|p| p.id()).collect::<Vec<_>>(), r.1.len());
+        assert_eq!(
+            ids(build(sources(&["fbneo", "screenscraper"], false)).unwrap()),
+            (vec!["fbneo"], 1)
+        );
+        assert_eq!(
+            ids(build(sources(&["screenscraper", "FBNeo", "fbneo"], true)).unwrap()),
+            (vec!["screenscraper", "fbneo"], 0)
+        );
+        let err = build(sources(&["launchbox"], true)).err().unwrap();
+        assert!(err.contains("launchbox") && err.contains("screenscraper"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_request_never_names_its_url() {
+        let e = MetaError::Failed("no answer (timed out)".into());
+        assert_eq!(e.to_string(), "no answer (timed out)");
     }
 }

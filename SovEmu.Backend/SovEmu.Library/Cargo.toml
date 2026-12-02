@@ -9,13 +9,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+backon = { version = "1.6.0", default-features = false, features = ["std", "tokio-sleep"] }
+bytes = "1"
 fast_image_resize = "6.2.0"
+governor = "0.10.4"
 hex = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 md-5 = "0.11.0"
 png = "0.18.1"
+quick-xml = { version = "0.42.0", features = ["serialize", "overlapped-lists"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
-roxmltree = "0.21.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "io-util", "fs", "time", "macros"] }
@@ -24,7 +27,7 @@ webp = { version = "0.3.1", default-features = false }
 
 [dev-dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "test-util"] }
 
 [lints]
 workspace = true

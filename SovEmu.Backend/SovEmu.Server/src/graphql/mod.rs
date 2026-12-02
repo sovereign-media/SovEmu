@@ -40,6 +40,7 @@ mod client_events;
 mod collections_admin;
 mod controllers;
 mod display_filters;
+mod information;
 mod jobs;
 mod library;
 mod library_admin;
@@ -320,6 +321,7 @@ pub(crate) struct Query(
     activity::ActivityQuery,
     statistics::StatisticsQuery,
     attention::AttentionQuery,
+    information::InformationQuery,
     backups::BackupsQuery,
     logs::LogsQuery,
 );
@@ -338,7 +340,7 @@ pub(crate) struct Mutation(
     appearance::AppearanceMutation,
     streaming::StreamingMutation,
     client_events::ClientEventsMutation,
-    attention::AttentionMutation,
+    information::InformationMutation,
     backups::BackupsMutation,
     collections_admin::CollectionsAdminMutation,
 );

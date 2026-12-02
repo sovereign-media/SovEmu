@@ -208,7 +208,7 @@ type ArtworkFailure {
 }
 
 """
-What a download is.
+A kind of media: what a download is.
 """
 enum ArtworkKind {
 	BOX_ART
@@ -248,6 +248,10 @@ type ArtworkStatus {
 	done: Int!
 	downloaded: Int!
 	failed: Int!
+	"""
+	Left queued because their source is paused or stopped (not failed).
+	"""
+	waiting: Int!
 	"""
 	Each kind's share, box art first.
 	"""
@@ -293,40 +297,15 @@ type AttentionItem {
 	"""
 	path: String!
 	"""
-	Why it has no information, the tags it shares, the parts missing, why a file was
-	skipped, or where its video or a download stands and why (a line per download).
+	The tags it shares, the parts missing, or why a file was skipped.
 	"""
 	detail: String!
 }
 
 """
-What needs attention.
+A kind of problem the library has.
 """
 enum AttentionKind {
-	"""
-	No game information: never looked up, or not found.
-	"""
-	NO_INFORMATION
-	"""
-	Has information, but is queued to be looked up again (a source stopped before reaching
-	it, or fields were added since); the lookup after each scan asks it.
-	"""
-	AWAITING_LOOKUP
-	"""
-	No box art, beside it or downloaded.
-	"""
-	NO_BOX_ART
-	"""
-	No gameplay video downloaded: none found, not downloaded yet, failing, or given up (the
-	detail says which, and why). Listed only while `SovEmu__Metadata__Videos` is on.
-	"""
-	NO_VIDEO
-	"""
-	A picture or video whose download failed 3 times and is no longer tried: the detail
-	names each, with the reason its last attempt failed. `retryArtworkDownloads` tries
-	them again.
-	"""
-	DOWNLOAD_GAVE_UP
 	"""
 	The same title and tags in two or more files of a system.
 	"""
@@ -1192,6 +1171,24 @@ input DisplayInput {
 }
 
 """
+Which downloads to start.
+"""
+enum DownloadScope {
+	"""
+	Those waiting.
+	"""
+	MISSING
+	"""
+	Those that failed or gave up, from their first attempt again.
+	"""
+	FAILED
+	"""
+	Every one, downloaded or not, fetched again.
+	"""
+	ALL
+}
+
+"""
 An emulator setting (a libretro core option).
 """
 type EmulatorSetting {
@@ -1339,6 +1336,20 @@ type ExportResult {
 	error: String
 	exports: Float!
 	failures: Float!
+}
+
+"""
+Which step failed.
+"""
+enum FailureStep {
+	"""
+	Asking a source about the game.
+	"""
+	LOOKUP
+	"""
+	Downloading a picture or video it gave.
+	"""
+	DOWNLOAD
 }
 
 """
@@ -1518,6 +1529,29 @@ type Game {
 }
 
 """
+The sources, and every system's counts.
+"""
+type GameInformation {
+	sources: [InformationSource!]!
+	"""
+	Why a configured source is not used (no credentials), or paused or stopped.
+	"""
+	notes: [String!]!
+	"""
+	Every system together.
+	"""
+	all: SystemInformation!
+	"""
+	Each system with games, by name.
+	"""
+	systems: [SystemInformation!]!
+	"""
+	Whether videos are downloaded (`SovEmu__Metadata__Videos`).
+	"""
+	videos: Boolean!
+}
+
+"""
 A game's plays in the window.
 """
 type GamePlays {
@@ -1688,6 +1722,76 @@ type IceServerSummary {
 }
 
 """
+A failed lookup or download.
+"""
+type InformationFailure {
+	gameId: Int!
+	system: ID!
+	title: String!
+	step: FailureStep!
+	"""
+	The kind of media, for a download.
+	"""
+	kind: ArtworkKind
+	"""
+	The source asked.
+	"""
+	source: String
+	"""
+	Why, in English.
+	"""
+	reason: String!
+	"""
+	Downloads tried so far.
+	"""
+	attempts: Int!
+	"""
+	A download that failed 3 times: tried once a day after that, or when asked.
+	"""
+	gaveUp: Boolean!
+	"""
+	When, Unix seconds.
+	"""
+	at: Float!
+}
+
+"""
+A source, how it signs in and how it stands.
+"""
+type InformationSource {
+	id: String!
+	name: String!
+	"""
+	The user name it signs in as; null for a guest (or a source without accounts).
+	"""
+	user: String
+	"""
+	Whether it takes user accounts at all (ScreenScraper does).
+	"""
+	hasAccounts: Boolean!
+	state: SourceStatus!
+	"""
+	While paused: when it is asked again, Unix seconds.
+	"""
+	pausedUntil: Float
+	"""
+	Why it is paused or stopped.
+	"""
+	stateReason: String
+	"""
+	Requests it takes at once, lookups and downloads together.
+	"""
+	threads: Int!
+	requestsPerMinute: Int
+	requestsToday: Float
+	maxRequestsPerDay: Float
+	"""
+	What else it says about its account and today's requests.
+	"""
+	details: [MetadataDetail!]!
+}
+
+"""
 A scalar that can represent any JSON value.
 """
 scalar JSON
@@ -1721,6 +1825,10 @@ enum JobName {
 	again.
 	"""
 	RECONCILE
+	"""
+	Downloads the box art, screenshots, logos and videos lookups found.
+	"""
+	DOWNLOADS
 }
 
 """
@@ -1906,6 +2014,21 @@ type LogPage {
 }
 
 """
+Which games a lookup asks about.
+"""
+enum LookupScope {
+	"""
+	Those missing what is asked for (never looked up, not found by the sources asked so
+	far, a kind of media no source was asked for, or a lookup that failed).
+	"""
+	MISSING
+	"""
+	Every game, again.
+	"""
+	ALL
+}
+
+"""
 Where a mapping comes from.
 """
 enum MappingSource {
@@ -1921,6 +2044,34 @@ enum MappingSource {
 	A default from `SovEmu__Controllers__<n>__…`, which an admin cannot change (locked).
 	"""
 	ENVIRONMENT
+}
+
+"""
+One kind of media's counts in a system.
+"""
+type MediaCounts {
+	kind: ArtworkKind!
+	downloaded: Int!
+	"""
+	Waiting to be downloaded.
+	"""
+	queued: Int!
+	"""
+	Failed, and tried again by the next downloads.
+	"""
+	failing: Int!
+	"""
+	Failed 3 times: tried once a day after that, or when asked.
+	"""
+	gaveUp: Int!
+	"""
+	Its source has none for the game.
+	"""
+	none: Int!
+	"""
+	No source asked yet.
+	"""
+	notAsked: Int!
 }
 
 """
@@ -1949,23 +2100,17 @@ enum MediaKind {
 A source's account: its level and the limits that come with it.
 """
 type MetadataAccount {
+	"""
+	The user name it signs in as; null for a guest.
+	"""
 	user: String
-	"""
-	The service's own level number.
-	"""
-	level: Int
-	"""
-	ScreenScraper: 2 adds a thread, 3 or more add five.
-	"""
-	contribution: Int
 	maxThreads: Int
 	maxRequestsPerMinute: Int
 	maxRequestsPerDay: Float
-	maxMissesPerDay: Float
 	"""
-	KB/s.
+	What else the source says about the account (ScreenScraper: its level and contribution).
 	"""
-	maxDownloadKbps: Int
+	details: [MetadataDetail!]!
 }
 
 """
@@ -1983,40 +2128,15 @@ type MetadataCurrent {
 }
 
 """
-A field of game information, to refresh only some.
+One more thing a source says about its account or quota, shown as given.
 """
-enum MetadataField {
-	TITLE
-	DESCRIPTION
-	RELEASE_DATE
-	DEVELOPER
-	PUBLISHER
-	GENRE
-	PLAYERS
-	RATING
+type MetadataDetail {
 	"""
-	The ESRB's age rating.
+	Stable: `level`, `contribution`, `misses_today`, …
 	"""
-	ESRB
-	"""
-	Ways to play.
-	"""
-	MODES
-	"""
-	Series and families.
-	"""
-	SERIES
-	THEMES
-	BOX_ART
-	"""
-	A screenshot, shown behind the game.
-	"""
-	SCREENSHOT
-	"""
-	The game's logo.
-	"""
-	MARQUEE
-	VIDEO
+	key: String!
+	label: String!
+	value: String!
 }
 
 enum MetadataOutcome {
@@ -2041,10 +2161,22 @@ type MetadataProviderProgress {
 	"""
 	account: MetadataAccount
 	"""
-	Lookups the source takes at once, from its account's limits (and
-	`SovEmu__Metadata__ScreenScraper__Threads`).
+	Requests the source takes at once, lookups and downloads together, from its account's
+	limits (and `SovEmu__Metadata__ScreenScraper__Threads`).
 	"""
 	threads: Int!
+	"""
+	Whether it is asked now.
+	"""
+	state: SourceStatus!
+	"""
+	While paused: when it is asked again, Unix seconds.
+	"""
+	pausedUntil: Float
+	"""
+	Why it is paused or stopped.
+	"""
+	stateReason: String
 }
 
 """
@@ -2054,10 +2186,9 @@ type MetadataQuota {
 	requestsToday: Float!
 	maxRequestsPerDay: Float
 	"""
-	Lookups today that found nothing, which the service caps on its own.
+	What else the source says about today's requests.
 	"""
-	missesToday: Float!
-	maxMissesPerDay: Float
+	details: [MetadataDetail!]!
 }
 
 """
@@ -2333,14 +2464,6 @@ type Mutation {
 	"""
 	syncLibrary: Boolean!
 	"""
-	Admins: starts looking up game information in the background: games without it, or
-	with `force` every game, or with `staleAfterDays` the games last looked up longer ago;
-	one system, or all. `fields` refreshes only those fields (the rest are kept) and
-	`sources` asks only those sources (ids, as `metadataStatus.sources` lists them). What a
-	game has is never cleared by a source that finds nothing.
-	"""
-	fetchMetadata(system: ID, force: Boolean! = false, fields: [MetadataField!]! = [], sources: [String!]! = [], staleAfterDays: Int): MetadataStatus!
-	"""
 	Plays a game with one of its soft patches from now on (`Game.patches`), or the original
 	(`patchId` null). Its next session loads it so; a patched game keeps its own saves.
 	Admins: deletes the game cache's copies (mode `cache`), but those of games being played;
@@ -2409,18 +2532,37 @@ type Mutation {
 	"""
 	reportClientEvents(client: String!, events: [ClientEventInput!]!): Int!
 	"""
-	Admins: looks one game up again (its game information and box art), as a background
-	job (`METADATA`), whether or not it has information already. `CONFLICT` while a lookup
+	Admins: looks up game information in the background, one system's or all: the games
+	missing it, or every game, or (with `staleAfterDays`) also those last looked up longer
+	ago. Where their media are comes too, for kinds not asked yet. `CONFLICT` while a lookup
 	runs.
+	"""
+	lookUpInformation(system: ID, scope: LookupScope! = MISSING, staleAfterDays: Int): MetadataStatus!
+	"""
+	Admins: looks up where games' media are, of `kinds` (empty: every kind), one system's or
+	all: the games no source was asked about for a kind yet (skipping those whose source has
+	none), or every game. Their information is kept as it is; the downloads follow.
+	`CONFLICT` while a lookup runs.
+	"""
+	lookUpMedia(system: ID, kinds: [ArtworkKind!]! = [], scope: LookupScope! = MISSING): MetadataStatus!
+	"""
+	Admins: downloads media of `kinds` (empty: every kind), one system's or all, from the
+	links lookups found (no lookup is spent): those waiting, those that failed or gave up, or
+	every one again. Returns how many are queued.
+	"""
+	downloadMedia(system: ID, kinds: [ArtworkKind!]! = [], scope: DownloadScope! = MISSING): Int!
+	"""
+	Admins: looks one game up again (its information and where its media are), as a
+	background job, whether or not it has them already. `CONFLICT` while a lookup runs.
 	"""
 	lookUpGame(gameId: Int!): MetadataStatus!
 	"""
-	Admins: tries again the pictures and videos whose downloads gave up
-	(`DOWNLOAD_GAVE_UP`), one system's or all: their attempts start again and the
-	downloads start in the background, unless they are running (the next round takes
-	them). Returns how many downloads were queued again.
+	Admins: tries the failures again, one system's or all, of one step or both, of one kind of
+	media or all, or only `gameIds`': a failed lookup is asked again (in the background,
+	unless a lookup runs), a failed download is queued from its first attempt. Returns how
+	many were tried again.
 	"""
-	retryArtworkDownloads(system: ID): Int!
+	retryFailures(system: ID, step: FailureStep, kind: ArtworkKind, gameIds: [Int!]! = []): Int!
 	"""
 	Admins: deletes a backup (`NOT_FOUND` if there is none by that name).
 	"""
@@ -2999,6 +3141,16 @@ type Query {
 	"""
 	attentionCounts: [AttentionCount!]!
 	"""
+	Admins: the sources (who each signs in as, and whether it is asked now) and every
+	system's game information and media, as they stand.
+	"""
+	gameInformation: GameInformation!
+	"""
+	Admins: failed lookups and downloads (failing or given up), newest first: one system's
+	or all, one step's or both, one kind of media's or all (at most `limit`, up to 1000).
+	"""
+	informationFailures(system: ID, step: FailureStep, kind: ArtworkKind, limit: Int! = 200): [InformationFailure!]!
+	"""
 	Admins: the backups kept, and how they are made.
 	"""
 	backups: Backups!
@@ -3337,6 +3489,22 @@ type SignInNode {
 	it has started a stream with one, or if what is kept is of another version.
 	"""
 	capabilities: ClientCapabilities
+}
+
+"""
+Whether a source is asked now.
+"""
+enum SourceStatus {
+	READY
+	"""
+	Busy, or its daily quota used up: asked again at `pausedUntil`. What waits for it is
+	not counted as failed.
+	"""
+	PAUSED
+	"""
+	Its credentials were refused: not asked until the server restarts.
+	"""
+	STOPPED
 }
 
 """
@@ -3679,6 +3847,46 @@ A system's filter for the user.
 type SystemDisplayFilter {
 	system: ID!
 	filter: DisplayFilter!
+}
+
+"""
+A system's game information and media, as they stand.
+"""
+type SystemInformation {
+	"""
+	The system's id; null for every system together.
+	"""
+	system: ID
+	name: String!
+	games: Int!
+	"""
+	Games with information.
+	"""
+	found: Int!
+	"""
+	Looked up, and no source knew them.
+	"""
+	notFound: Int!
+	"""
+	Never looked up.
+	"""
+	neverLookedUp: Int!
+	"""
+	Owed a lookup by a source that paused before reaching them.
+	"""
+	waiting: Int!
+	"""
+	Games whose last lookup at some source failed.
+	"""
+	lookupsFailed: Int!
+	"""
+	Each kind of media, box art first.
+	"""
+	media: [MediaCounts!]!
+	"""
+	Fetches that failed: lookups, and downloads failing or given up.
+	"""
+	errors: Int!
 }
 
 """

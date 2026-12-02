@@ -94,36 +94,41 @@ pub(crate) fn fetch_missing(state: &AppState, trigger: Trigger) {
     }
 }
 
-/// Starts the artwork downloads unless they are running.
-fn download_missing(state: &AppState) {
-    if metadata::artwork::claim(&state.metadata) {
-        tokio::spawn(metadata::artwork::run_claimed(state.clone()));
+/// Starts the downloads ([`Job::Downloads`]) unless they are running; a running one takes what
+/// was queued since in its next round.
+pub(crate) fn download_missing(state: &AppState) {
+    start_downloads(state, Trigger::Schedule);
+}
+
+fn start_downloads(state: &AppState, trigger: Trigger) {
+    let running =
+        |on: bool| state.metadata.artwork.lock().unwrap_or_else(|e| e.into_inner()).running = on;
+    // Running from before it starts, so a lookup that ends by starting them never reads as all
+    // idle (the run itself clears it when it ends).
+    running(true);
+    match state.jobs.start(Job::Downloads, trigger, metadata::artwork::run(state.clone())) {
+        Ok(_) => {}
+        // The running one looks at the queue again before it ends.
+        Err(JobError::Running) => {
+            state.metadata.downloads_again.store(true, std::sync::atomic::Ordering::SeqCst)
+        }
+        Err(_) => running(false),
     }
 }
 
-/// Tries again the downloads that gave up (`system`: one system's only): their attempts and
-/// last failure are cleared, and the downloads start unless they are running (each round asks
-/// the table again, so a running job takes them too). Returns how many were queued again.
-pub(crate) async fn retry_downloads(state: &AppState, system: Option<&str>) -> ApiResult<u64> {
-    use metadata::artwork::{Kind, MAX_ATTEMPTS};
-    let mut tx = state.db.begin().await?;
-    let mut queued = 0;
-    for kind in Kind::ALL {
-        let c = kind.column();
-        queued += sqlx::query(&format!(
-            "UPDATE game_metadata SET {c}_attempts = 0, {c}_error = NULL
-             WHERE {c} IS NULL AND {c}_url IS NOT NULL AND {c}_attempts >= ?1
-               AND (?2 IS NULL OR game_id IN (SELECT id FROM games WHERE system = ?2))"
-        ))
-        .bind(MAX_ATTEMPTS)
-        .bind(system)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    }
-    tx.commit().await?;
+/// Queues downloads (one system's or all, of `kinds` or every kind, or only `games`') and starts
+/// them: those waiting, those that failed or gave up, or every one again. Returns how many are
+/// queued in that scope.
+pub(crate) async fn queue_downloads(
+    state: &AppState,
+    system: Option<&str>,
+    kinds: &[sovemu_library::info::MediaKind],
+    games: &[i64],
+    which: metadata::media::Downloads,
+) -> ApiResult<u64> {
+    let queued = metadata::media::queue(&state.db, system, kinds, games, which).await?;
     if queued > 0 {
-        download_missing(state);
+        start_downloads(state, Trigger::Admin);
     }
     Ok(queued)
 }
