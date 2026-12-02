@@ -34,6 +34,8 @@
     { "name": "link, probing", "json": "{\"type\":\"link\",\"state\":\"probing\",\"elapsed_ms\":400,\"budget_ms\":2000,\"path\":\"direct\",\"estimate_kbps\":3000,\"start_kbps\":0,\"stopped_by\":\"\"}" },
     { "name": "link, done", "json": "{\"type\":\"link\",\"state\":\"done\",\"elapsed_ms\":1250,\"budget_ms\":2000,\"path\":\"relay-udp\",\"estimate_kbps\":9000,\"start_kbps\":6500,\"rtt_ms\":18.5,\"stopped_by\":\"steady\"}" },
     { "name": "pipeline", "json": "{\"type\":\"pipeline\",\"renderer_software\":false,\"video\":{\"codec\":\"vp9\",\"encoder\":\"libvpx\",\"hardware\":false,\"width\":256,\"height\":224,\"fps\":60.0988,\"kbps\":5000,\"limited_by\":\"\",\"estimate_kbps\":9000},\"audio\":{\"codec\":\"opus\",\"source_hz\":32040.5,\"kbps\":128},\"run_ahead\":0}" },
+    { "name": "loading, booting", "json": "{\"type\":\"loading\",\"stage\":\"booting\",\"fraction\":0.98,\"label\":\"Starting the game\",\"detail\":\"4 s\"}" },
+    { "name": "notice", "json": "{\"type\":\"notice\",\"kind\":\"slow_connection\",\"line\":\"Slow connection. Playing at a lower quality.\"}" },
     { "name": "unknown type", "json": "{\"type\":\"something_new\"}" }
   ]
 }

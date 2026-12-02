@@ -67,6 +67,8 @@ impl Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoadPhase {
+    /// Applying the game's patch to a copy of it, before the core opens.
+    Patch,
     /// Opening the emulator core.
     Core,
     /// The core is loading the game: SovEmu reading the file into memory, or the core reading

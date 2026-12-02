@@ -261,6 +261,8 @@ fn streams_video_and_audio_and_acknowledges_input() {
     let mut zero_delay_frames = 0;
     let mut picture_size = None;
     let mut pipelines: Vec<Pipeline> = Vec::new();
+    // The loading bar from the worker, and the video frames received by each report.
+    let mut loading: Vec<(sovemu_protocol::loading::Progress, usize)> = Vec::new();
     // The check of the connection before the stream starts (#243): its result, and the video
     // frames received by the time it was done.
     let mut link: Option<Link> = None;
@@ -404,6 +406,7 @@ fn streams_video_and_audio_and_acknowledges_input() {
                                 link = Some(l);
                             }
                             ControlOut::Pipeline(p) => pipelines.push(*p),
+                            ControlOut::Loading(l) => loading.push((l, video_frames)),
                             _ => {}
                         }
                     }
@@ -474,6 +477,24 @@ fn streams_video_and_audio_and_acknowledges_input() {
     // Once per change, not every 2 s: a 25 s run would have had a dozen.
     assert!(pipelines.len() <= 4, "{} pipelines: resent, not sent on change", pipelines.len());
     assert_eq!(other_input, 0, "only acks on the input channel");
+    // The loading bar: the connection checked, the game booting, then playing, only ever
+    // forward, and playing once (when the first picture went out).
+    use sovemu_protocol::loading::Stage;
+    let stages: Vec<Stage> = loading.iter().map(|(l, _)| l.stage).collect();
+    assert_eq!(stages.first(), Some(&Stage::Checking), "{stages:?}");
+    assert_eq!(stages.last(), Some(&Stage::Playing), "{stages:?}");
+    assert_eq!(stages.iter().filter(|s| **s == Stage::Playing).count(), 1, "{stages:?}");
+    assert!(stages.contains(&Stage::Booting), "{stages:?}");
+    assert!(
+        loading.windows(2).all(|w| w[0].0.fraction <= w[1].0.fraction),
+        "the bar went back: {:?}",
+        loading.iter().map(|(l, _)| (l.stage, l.fraction)).collect::<Vec<_>>()
+    );
+    assert!(
+        loading.iter().all(|(l, frames)| l.stage == Stage::Playing || *frames == 0),
+        "no picture before playing"
+    );
+    assert_eq!(loading.last().map(|(l, _)| l.fraction), Some(1.0));
     assert_eq!(pipeline.video.codec, "vp9");
     assert_eq!(pipeline.video.encoder, "libvpx", "{pipeline:?}");
     assert_eq!((pipeline.video.width, pipeline.video.height), (w, h));

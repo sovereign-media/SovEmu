@@ -220,9 +220,45 @@ pub enum ControlOut {
     Link(Link),
     /// How the worker makes the stream. Its `link` is left out: that goes as [`Self::Link`].
     Pipeline(Box<Pipeline>),
+    /// The loading bar from the connection check to the first picture ([`crate::loading`]).
+    Loading(crate::loading::Progress),
+    /// A change of the stream's quality worth telling the player of.
+    Notice(Notice),
     /// A message of a kind this client does not know.
     #[serde(other)]
     Unknown,
+}
+
+/// A change of the stream's quality, as the player is told of it: what happened (`kind`, which
+/// also picks the notice's icon) and the line to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    /// `slow_connection`, `device_behind`, `connection_improved` or `higher_quality`.
+    pub kind: String,
+    pub line: String,
+}
+
+impl Notice {
+    /// The notice for the video bitrate the player is told of moving from `was` to `is` kbit/s:
+    /// lowered because of the connection or because the device fell behind (`limited_by`), or
+    /// raised again (the reason it had fallen, `was_limited_by`, says whether the connection
+    /// improved). None when it did not move, or either is unknown (0).
+    pub fn between(was: u32, was_limited_by: &str, is: u32, limited_by: &str) -> Option<Self> {
+        if was == 0 || is == 0 || was == is {
+            return None;
+        }
+        let (kind, line) = match (is < was, limited_by, was_limited_by) {
+            (true, "client", _) => {
+                ("device_behind", "This device is falling behind. Playing at a lower quality.")
+            }
+            (true, _, _) => ("slow_connection", "Slow connection. Playing at a lower quality."),
+            (false, _, "client") => ("higher_quality", "Playing at a higher quality."),
+            (false, _, _) => {
+                ("connection_improved", "Connection improved. Playing at a higher quality.")
+            }
+        };
+        Some(Self { kind: kind.into(), line: line.into() })
+    }
 }
 
 impl ControlOut {
@@ -269,6 +305,17 @@ mod tests {
             // What the worker writes reads back the same.
             assert_eq!(ControlOut::decode(&decoded.encode()).unwrap(), decoded, "{}", case.name);
         }
+    }
+
+    #[test]
+    fn notices_say_what_moved_the_quality_and_why() {
+        let n = |was, wl, is, l| Notice::between(was, wl, is, l).map(|n| n.kind);
+        assert_eq!(n(5000, "", 3000, "connection").as_deref(), Some("slow_connection"));
+        assert_eq!(n(5000, "", 3000, "client").as_deref(), Some("device_behind"));
+        assert_eq!(n(3000, "client", 5000, "").as_deref(), Some("higher_quality"));
+        assert_eq!(n(3000, "connection", 5000, "").as_deref(), Some("connection_improved"));
+        assert_eq!(n(0, "", 5000, ""), None, "the first is no change");
+        assert_eq!(n(5000, "", 5000, "connection"), None);
     }
 
     #[test]
