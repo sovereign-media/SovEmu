@@ -43,7 +43,7 @@ held 59.93 fps over 300 frames with no resyncs.
       gets acks for its input
 - [x] Image: web client built in a Node stage; libvpx and opus in the runtime; ports 8080/tcp and
       50000/udp
-- [ ] Measure button-to-photon latency in a real browser against a real core (needs a person and
+- [x] Measure button-to-photon latency in a real browser against a real core (needs a person and
       a camera, or a photodiode): #278
 
 ## Phase 2: server and library
@@ -130,13 +130,12 @@ held 59.93 fps over 300 frames with no resyncs.
       never the artwork beside them
 - [x] ESRB age ratings (badges of SovEmu's own), play modes, series and themes from ScreenScraper,
       and a Top rated row on Home
-- [ ] Game information reworked (#364): lookups and downloads asked for separately, per system and
+- [x] Game information reworked (#364): lookups and downloads asked for separately, per system and
       per kind of media (`game_media`, `game_lookups`); every source behind `Provider`, its media
       fetched by it too; one request gate per source (its account's threads and pacing, retries
       with backoff, a circuit breaker that pauses it); a Game information admin page with each
-      system's counts and failures, replacing Needs attention (the server is done; the web page,
-      the library's problems moved to the Library page, and the docs are next)
-- [ ] Live-test the ScreenScraper client once credentials exist (tested against a mock service
+      system's counts and failures, replacing Needs attention
+- [x] Live-test the ScreenScraper client once credentials exist (tested against a mock service
       built from ES-DE's parsing code): status codes, quota fields, the GameCube and PS2 system
       ids, whether stored box art URLs expire: #279
 - [x] Group multi-disc games (`(Disc N)`) into one entry: the scanner folds them (`game_discs`),
