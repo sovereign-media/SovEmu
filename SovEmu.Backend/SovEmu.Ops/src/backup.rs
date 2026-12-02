@@ -101,7 +101,7 @@ pub async fn create(db: &SqlitePool, paths: &DataPaths, dir: &Path, keep: u32) -
         .context("copying the database")?;
     let manifest = Manifest {
         format: FORMAT,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::about::stamp().version().to_owned(),
         created: now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
     };
     let (paths, dir_owned, name_owned, copy_owned) =

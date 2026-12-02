@@ -27,6 +27,8 @@ members = [
 ]
 
 [workspace.package]
+# A local build's version only: a release's is its tag's, read from build.json at run time
+# (.claude/rules/container.md, Server releases). Never bumped for a release.
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"

@@ -1,0 +1,11 @@
+# Filters GitHub's generated release notes (release-publish.yml's `gh release create
+# --generate-notes`). Pull requests carry no labels, so label-based categories would put everything
+# under "Other": exclusions only. Label a pull request `ignore-for-release` to keep it out of the
+# notes.
+changelog:
+  exclude:
+    authors:
+      - dependabot
+      - dependabot[bot]
+    labels:
+      - ignore-for-release

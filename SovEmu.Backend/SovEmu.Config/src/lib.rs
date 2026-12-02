@@ -676,11 +676,26 @@ impl Config {
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
     {
-        use clap::{CommandFactory, FromArgMatches};
-        let matches = Self::command().get_matches_from(args);
+        Self::parse_as_version(env!("CARGO_PKG_VERSION"), args)
+    }
+
+    /// [`Self::parse_with_sources`], with `--version` reporting `version`: the server passes the
+    /// version its image was published as (the release tag's), which is never compiled in.
+    pub fn parse_as_version<I, T>(version: &'static str, args: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        use clap::FromArgMatches;
+        let matches = Self::command_as_version(version).get_matches_from(args);
         let mut config = Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
         config.given = configuration::Given::from_matches(&matches);
         config
+    }
+
+    fn command_as_version(version: &'static str) -> clap::Command {
+        use clap::CommandFactory;
+        Self::command().version(version)
     }
 
     /// The addresses sign-in works at: `SovEmu__Http__PublicUrl`, else this host's own on the HTTP
@@ -954,6 +969,13 @@ mod tests {
         let summary = config.summary();
         assert!(summary.contains("SovEmu__Authentication__AdminPassword=(set)"), "{summary}");
         assert!(!summary.contains("s3cret"));
+    }
+
+    #[test]
+    fn version_is_the_one_given() {
+        // The server passes its published version (build.json's, the release tag's).
+        let cmd = Config::command_as_version("1.2.3-rc.1");
+        assert_eq!(cmd.render_version(), "sovemu-server 1.2.3-rc.1\n");
     }
 
     #[test]

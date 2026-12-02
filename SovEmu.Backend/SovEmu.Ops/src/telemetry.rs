@@ -241,7 +241,7 @@ pub fn init(
 /// The service's identity: `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` win.
 fn resource() -> Resource {
     let builder = Resource::builder()
-        .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")));
+        .with_attribute(KeyValue::new("service.version", crate::about::stamp().version()));
     if std::env::var_os("OTEL_SERVICE_NAME").is_some() {
         builder.build()
     } else {
