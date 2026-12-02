@@ -362,6 +362,8 @@ pub(super) enum StartPhase {
     Stopping,
     /// Starting the emulator's process.
     Launching,
+    /// Applying the game's patch.
+    Patch,
     /// Opening the emulator.
     Core,
     /// Reading the game.
@@ -374,6 +376,13 @@ pub(super) enum StartPhase {
 #[derive(SimpleObject)]
 pub(super) struct StartStatus {
     pub(super) phase: StartPhase,
+    /// Where the loading bar is, 0 to 1 along the whole start to the first picture
+    /// (`docs/GAMEPLAY.md`, "The loading bar"); 0 once failed. A client keeps it from moving back.
+    pub(super) fraction: f64,
+    /// What the bar says (`Loading the game`), and below it the megabytes read and the seconds
+    /// waited, or why the start failed.
+    pub(super) label: String,
+    pub(super) detail: String,
     /// Bytes read so far in this phase, where known.
     pub(super) read: Option<f64>,
     /// Bytes this phase will read, when known.
@@ -394,10 +403,21 @@ pub(super) struct StartStatus {
 impl From<sovemu_sessions::starts::StartStatus> for StartStatus {
     fn from(s: sovemu_sessions::starts::StartStatus) -> Self {
         use sovemu_sessions::starts::Phase;
+        let bar = s.phase.stage().map(|stage| {
+            sovemu_protocol::loading::start(stage, s.read, s.total, s.phase_ms, s.elapsed_ms)
+        });
+        let (fraction, label, detail) = match bar {
+            Some(bar) => (bar.fraction, bar.label, bar.detail),
+            None => (0.0, "Could not start".to_owned(), s.error.clone().unwrap_or_default()),
+        };
         Self {
+            fraction,
+            label,
+            detail,
             phase: match s.phase {
                 Phase::Stopping => StartPhase::Stopping,
                 Phase::Launching => StartPhase::Launching,
+                Phase::Patch => StartPhase::Patch,
                 Phase::Core => StartPhase::Core,
                 Phase::Content => StartPhase::Content,
                 Phase::Ready => StartPhase::Ready,

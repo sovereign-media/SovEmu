@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use sovemu_ipc::{ExitReason, Reply, Request};
+use sovemu_ipc::{ExitReason, LoadPhase, Reply, Request};
 
 use crate::SessionArgs;
 use crate::stream::{self, Command, Session, SessionConfig, StreamEvent};
@@ -55,6 +55,7 @@ pub(crate) fn run(args: SessionArgs) -> Result<()> {
     // A patch is applied to a copy, which lives until the session ends.
     let patched = match (&args.patch, &args.rom) {
         (Some(patch), Some(rom)) => {
+            report(LoadPhase::Patch, None, None);
             Some(crate::patch::PatchedRom::write(rom, patch, &args.patch_name).map_err(failed)?)
         }
         _ => None,

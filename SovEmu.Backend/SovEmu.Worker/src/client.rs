@@ -9,9 +9,10 @@
 
 use std::time::{Duration, Instant};
 
+use sovemu_protocol::loading::Progress;
 use sovemu_protocol::{
     Analog, CONTROL_CHANNEL, ClientFacts, ClientStats, ControlIn, ControlOut, ControllerState,
-    INPUT_CHANNEL, Link, Pipeline, StateAck, seq_is_newer,
+    INPUT_CHANNEL, Link, Notice, Pipeline, StateAck, seq_is_newer,
 };
 use sovemu_retro_host::AnalogSticks;
 use str0m::Rtc;
@@ -238,12 +239,31 @@ impl Client {
         self.send(rtc, &ControlOut::Link(link.clone()));
     }
 
-    /// Sends the pipeline when it `changed`, or once the control channel has opened.
-    pub(crate) fn send_pipeline(&mut self, rtc: &mut Rtc, pipeline: &Pipeline, changed: bool) {
+    /// Sends the pipeline when it `changed`, or once the control channel has opened; whether
+    /// it went.
+    pub(crate) fn send_pipeline(
+        &mut self,
+        rtc: &mut Rtc,
+        pipeline: &Pipeline,
+        changed: bool,
+    ) -> bool {
         self.pipeline_due |= changed;
-        if self.pipeline_due && self.send(rtc, &ControlOut::Pipeline(Box::new(pipeline.clone()))) {
+        let sent =
+            self.pipeline_due && self.send(rtc, &ControlOut::Pipeline(Box::new(pipeline.clone())));
+        if sent {
             self.pipeline_due = false;
         }
+        sent
+    }
+
+    /// Tells the client where its loading bar is; whether it went (the control channel is open).
+    pub(crate) fn send_loading(&self, rtc: &mut Rtc, progress: &Progress) -> bool {
+        self.send(rtc, &ControlOut::Loading(progress.clone()))
+    }
+
+    /// Tells the player the stream's quality changed.
+    pub(crate) fn send_notice(&self, rtc: &mut Rtc, notice: &Notice) {
+        self.send(rtc, &ControlOut::Notice(notice.clone()));
     }
 
     /// Writes `message` on the control channel; whether it is open.

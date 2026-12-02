@@ -20,6 +20,8 @@ pub enum Phase {
     Stopping,
     /// Starting the worker process.
     Launching,
+    /// Applying the game's patch.
+    Patch,
     /// Opening the emulator core.
     Core,
     /// Reading the game.
@@ -28,9 +30,26 @@ pub enum Phase {
     Failed,
 }
 
+impl Phase {
+    /// Its stage of the loading bar (`sovemu_protocol::loading`); none for a failed start.
+    pub fn stage(self) -> Option<sovemu_protocol::loading::Stage> {
+        use sovemu_protocol::loading::Stage;
+        Some(match self {
+            Self::Stopping => Stage::Stopping,
+            Self::Launching => Stage::Launching,
+            Self::Patch => Stage::Patch,
+            Self::Core => Stage::Core,
+            Self::Content => Stage::Content,
+            Self::Ready => Stage::Ready,
+            Self::Failed => return None,
+        })
+    }
+}
+
 impl From<LoadPhase> for Phase {
     fn from(p: LoadPhase) -> Self {
         match p {
+            LoadPhase::Patch => Self::Patch,
             LoadPhase::Core => Self::Core,
             LoadPhase::Content => Self::Content,
         }

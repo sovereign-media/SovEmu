@@ -20,7 +20,8 @@ use anyhow::{Context, Result, anyhow};
 use sovemu_ipc::{CoreCategory, CoreOption, LoadPhase};
 use sovemu_ipc::{ExitReason, Request};
 use sovemu_media::AudioEncoder;
-use sovemu_protocol::{ClientFacts, ClientStats, SdpKind, SessionDescription};
+use sovemu_protocol::loading::Stage;
+use sovemu_protocol::{ClientFacts, ClientStats, Notice, SdpKind, SessionDescription};
 use sovemu_retro_host::{AvInfo, Core, CoreOptions, JoypadButtons, Keep, PixelFormat, VideoFrame};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
@@ -236,6 +237,13 @@ pub(crate) struct Session {
     /// The finished check's `path` changed (the client named the relay's transport): the
     /// control channel is told again.
     link_changed: bool,
+    /// The current client's loading bar ([`sovemu_protocol::loading`]), until its first picture.
+    loading: LoadingBar,
+    /// The current client has been sent a picture.
+    pictured: bool,
+    /// The video bitrate the current client was last told of, and what had held it down then:
+    /// what its next quality notice compares against.
+    told: Option<(u32, String)>,
     audio_kbps: u32,
     /// How long held buttons and sticks outlast the client's last refresh, for each new
     /// [`Client`].
@@ -374,6 +382,9 @@ impl Session {
             link: None,
             link_sent_at: None,
             link_changed: false,
+            loading: LoadingBar::new(Instant::now()),
+            pictured: false,
+            told: None,
             audio_kbps: config.audio_kbps,
             input_lapse: Duration::from_millis(u64::from(config.input_lapse_ms)),
             ticks: 0,
@@ -761,6 +772,7 @@ pub(crate) fn run(
             && p.connected
         {
             session.poll_probe(p, Instant::now());
+            session.refresh_loading(p, Instant::now());
         }
         let emulating = running && !session.probing();
         if emulating && pacer.is_none() {
@@ -1295,6 +1307,9 @@ impl Session {
         self.link = None;
         self.link_sent_at = None;
         self.link_changed = false;
+        self.loading = LoadingBar::new(Instant::now());
+        self.pictured = false;
+        self.told = None;
         self.send_rate.clear();
         self.keyframes.new_client();
         self.adaptation.reset();
@@ -1466,6 +1481,7 @@ impl Session {
                     .write(pt, now, rtp_time, encoded.data);
                 if queued(written)? {
                     self.frames_sent += 1;
+                    self.pictured = true;
                     self.video_gap = false;
                 } else {
                     self.health.unsent();
@@ -1498,6 +1514,7 @@ impl Session {
             self.events.push(StreamEvent::Health(h));
         }
         self.refresh_pipeline(p);
+        self.refresh_loading(p, Instant::now());
         Ok(())
     }
 
@@ -1563,8 +1580,56 @@ impl Session {
         if changed {
             self.events.push(StreamEvent::Pipeline(pipeline.clone()));
         }
-        p.client.send_pipeline(&mut p.rtc, &pipeline, changed);
+        if p.client.send_pipeline(&mut p.rtc, &pipeline, changed) {
+            // The quality moved since the client was last told of it: say so, and why.
+            let video = &pipeline.video;
+            if let Some((was, why)) = &self.told
+                && let Some(notice) = Notice::between(*was, why, video.kbps, &video.limited_by)
+            {
+                p.client.send_notice(&mut p.rtc, &notice);
+            }
+            self.told = Some((video.kbps, video.limited_by.clone()));
+        }
         self.pipeline = Some(pipeline);
+    }
+
+    /// The stage of the current client's start once it is connected: its connection checked,
+    /// then the game booting (out of sight, and its save loaded, when it continues one), until
+    /// the client has been sent a picture.
+    fn loading_stage(&self) -> Stage {
+        if self.link.is_none() {
+            Stage::Checking
+        } else if self.pending_load.is_some() {
+            Stage::Continuing
+        } else if !self.pictured {
+            Stage::Booting
+        } else {
+            Stage::Playing
+        }
+    }
+
+    /// Tells the current client where its loading bar is, every [`LOADING_REPORT`] and as the
+    /// stage changes, until it has been told it is playing.
+    fn refresh_loading(&mut self, p: &mut Peer, now: Instant) {
+        if self.loading.done {
+            return;
+        }
+        let stage = self.loading_stage();
+        if stage != self.loading.stage {
+            (self.loading.stage, self.loading.since, self.loading.sent_at) = (stage, now, None);
+        }
+        if self.loading.sent_at.is_some_and(|at| now.duration_since(at) < LOADING_REPORT) {
+            return;
+        }
+        let check = self.probe.as_ref().map(|probe| {
+            (probe.elapsed(now).as_millis() as u32, probe.budget().as_millis() as u32)
+        });
+        let ms = now.duration_since(self.loading.since).as_millis() as u64;
+        let progress = sovemu_protocol::loading::stream(stage, check, ms);
+        if p.client.send_loading(&mut p.rtc, &progress) {
+            self.loading.sent_at = Some(now);
+            self.loading.done = stage == Stage::Playing;
+        }
     }
 
     /// The events gathered since the last call.
@@ -1579,6 +1644,25 @@ const PENDING_LOAD_FRAMES: u64 = 600;
 
 /// How often str0m reports the link's loss and round trip (`probe_peer_stats`).
 const PEER_STATS: Duration = Duration::from_millis(200);
+
+/// How often a client is told where its loading bar is.
+const LOADING_REPORT: Duration = Duration::from_millis(250);
+
+/// A client's loading bar after it connects: its stage and when that began, when the bar last
+/// went out, and whether it has said playing (then it is over).
+#[derive(Debug)]
+struct LoadingBar {
+    stage: Stage,
+    since: Instant,
+    sent_at: Option<Instant>,
+    done: bool,
+}
+
+impl LoadingBar {
+    fn new(now: Instant) -> Self {
+        Self { stage: Stage::Checking, since: now, sent_at: None, done: false }
+    }
+}
 
 /// How often a client is told how far the check of its link has got.
 const LINK_REPORT: Duration = Duration::from_millis(200);

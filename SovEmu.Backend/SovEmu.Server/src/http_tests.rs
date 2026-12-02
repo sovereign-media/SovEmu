@@ -796,7 +796,7 @@ async fn begins_a_game_and_names_it_once_ready() {
         beginSession(gameId: $game, startId: $start, slot: $slot) {
             phase session { id } iceServers { urls username credential } } }";
     let progress = "query($id: String!) { startProgress(startId: $id) { phase error
-        session { id core width height discs disc } } }";
+        fraction label detail session { id core width height discs disc } } }";
 
     let first =
         h.ok(begin, json!({"game": id, "start": "begin-start-1"})).await["beginSession"].clone();
@@ -814,6 +814,11 @@ async fn begins_a_game_and_names_it_once_ready() {
     };
     let status = tokio::time::timeout(std::time::Duration::from_secs(60), ready).await.unwrap();
     assert_eq!(status["phase"], "READY", "{status}");
+    // The loading bar comes from the server: ready is where the worker's part of it starts.
+    assert_eq!(
+        (status["fraction"].as_f64(), status["label"].as_str()),
+        (Some(0.85), Some("Ready"))
+    );
     let session = &status["session"];
     assert_eq!(session["core"], "SovEmu Test Core");
     assert_eq!((session["width"].clone(), session["height"].clone()), (json!(256), json!(224)));

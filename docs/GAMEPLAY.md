@@ -33,9 +33,10 @@ password fallback where `passwordEndpoint` is set. Every API call is `POST /grap
    is the auto save): it is loaded before the start is reported ready. A user has one game at
    a time: beginning another ends the one that was running, saving it first.
 3. Poll `startProgress(startId)` every 250 ms until `phase` is `READY` or `FAILED`. Phases:
-   `STOPPING` (saving the previous game), `LAUNCHING`, `CORE`, `CONTENT` (with `read` and
-   `total` bytes where known), then `READY` with `session`, or `FAILED` with `error`. A start
-   is kept for a minute after it finishes.
+   `STOPPING` (saving the previous game), `LAUNCHING`, `PATCH` (a patched game's patch
+   applied), `CORE`, `CONTENT` (with `read` and `total` bytes where known), then `READY` with
+   `session`, or `FAILED` with `error`. Each status carries the loading bar: `fraction`,
+   `label` and `detail` (section 7). A start is kept for a minute after it finishes.
 4. On `READY`, `session` is the `GameSession`: its `id`, the picture's `width`, `height` and
    `fps`, its `discs` and the `disc` in the tray. Send the offer (section 3).
 
@@ -174,14 +175,14 @@ types and keys are ignored.
 |---|---|---|
 | `link` | as the channel opens if the check has a result; a few times a second while it runs; once done; again if its `path` changes | `state` (`probing`, then `done`), `elapsed_ms`, `budget_ms`, `path` (`lan`, `direct`, `relay`, `relay-udp`, `relay-tcp`, `relay-tls`; empty while not known), `estimate_kbps`, `start_kbps`, `stopped_by` (`ceiling`, `steady`, `trouble`, `budget`, `unavailable`, `off`), `rtt_ms` |
 | `pipeline` | when the stream starts, and when any of it changes | `renderer`, `renderer_software`, `video` (`codec`, `encoder`, `hardware`, `fallbacks`, `width`, `height`, `fps`, `kbps`, `limited_by`, `estimate_kbps`), `audio` (`codec`, `source_hz`, `kbps`), `run_ahead` |
+| `loading` | from the connection check to the first picture: on each change of stage and every 250 ms, then once `playing` | `stage` (`checking`, `booting`, `continuing`, `playing`), `fraction`, `label`, `detail` (section 7) |
+| `notice` | when the video bitrate the player is told of moves | `kind` (`slow_connection`, `device_behind`, `connection_improved`, `higher_quality`), `line` |
 
 Before a new client's picture starts, the worker checks its link: no video comes while `link`
-is `probing`. A client SHOULD keep its loading screen up until `link` is `done` and the first
-frame has arrived, showing "Checking your connection" from `elapsed_ms` of `budget_ms`. Show
-`link.path`; it is the worker's, with the relay's transport merged in. When `video.kbps` differs
-from the last one the client saw, it MAY tell the player the quality changed, and why from
-`video.limited_by` (`connection` or `client`). `estimate_kbps` moves by itself without a new
-`pipeline`.
+is `probing`. Show `link.path`; it is the worker's, with the relay's transport merged in.
+`estimate_kbps` moves by itself without a new `pipeline`. Show a `notice`'s `line` for 5 s; its
+`kind` picks the icon: a weak signal for `slow_connection`, a rising one for
+`connection_improved`, a gauge for `device_behind` and `higher_quality`.
 
 ## 6. In the game
 
@@ -194,7 +195,39 @@ Each is a GraphQL mutation, the session's `id` given:
 - `setDisplayFilter(system, filter)`, drawn by the client ([DISPLAY_FILTERS.md](DISPLAY_FILTERS.md)),
   and the controller mappings ([CONTROLLERS.md](CONTROLLERS.md)).
 
-## 7. Timing
+## 7. The loading bar
+
+One bar runs from the moment a game is begun to its first picture, worked out by the server so
+every client shows the same: `fraction` (0 to 1 along the whole start), `label` (what is
+happening) and `detail` (the megabytes read, the seconds waited, or why the start failed).
+Before `READY` they come with each `StartStatus`; after the client connects, in `loading` on the
+control channel. A client shows them as they come, keeps the bar from moving backwards, and
+keeps its loading screen up until the first frame has arrived.
+
+Each stage has a stretch of the bar. Where the stage can be measured (bytes read, the connection
+check's time against its budget) the bar is exact; where it cannot, it eases on towards the
+stretch's end without arriving.
+
+| Stage | Bar | Label | Measured by |
+|---|---|---|---|
+| `STOPPING` | 0 → 0.08 | Saving your last game | |
+| `LAUNCHING` | 0.08 → 0.12 | Starting the emulator | |
+| `CORE` | 0.12 → 0.18 | Loading the emulator | |
+| `PATCH` | 0.18 → 0.22 | Applying the patch | |
+| `CONTENT` | 0.22 → 0.85 | Loading the game | bytes read, where the total is known |
+| `READY` | 0.85 | Ready | |
+| connecting (the client's) | 0.85 → 0.88 | Connecting, or Reconnecting | |
+| `checking` | 0.85 → 0.97 | Checking your connection | the check's time against its budget |
+| `booting` | 0.97 → 0.995 | Starting the game | |
+| `continuing` | 0.97 → 0.995 | Loading your save | |
+| `playing` | 1 | Playing | |
+
+Between `READY` and the first `loading` only the client knows what happens: it is connecting.
+It eases the bar from 0.85 towards 0.88 (most of the way in 3 s), saying "Connecting", or
+"Reconnecting" when it replaces a connection; after 3 s, the seconds in `detail`. A client MAY add
+a hint of its own to a long wait for the first picture (how to open its menu).
+
+## 8. Timing
 
 | What | Value |
 |---|---|

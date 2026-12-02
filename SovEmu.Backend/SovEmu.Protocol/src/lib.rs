@@ -6,19 +6,21 @@
 //! - [`controller`]: the `input` DataChannel, unordered and lossy: the controller state and
 //!   its ack.
 //! - [`control`]: the `control` DataChannel, ordered and reliable: JSON text messages.
+//! - [`loading`]: the loading bar, worked out by the server and the worker for every client.
 //! - [`signal`]: the session descriptions of the offer and the answer.
 
 use std::fmt;
 
 pub mod control;
 pub mod controller;
+pub mod loading;
 pub mod signal;
 #[cfg(test)]
 mod vectors;
 
 pub use control::{
     AudioPath, CONTROL_CHANNEL, ClientFacts, ClientStats, ControlIn, ControlOut, Fallback, Link,
-    Pipeline, VideoPath,
+    Notice, Pipeline, VideoPath,
 };
 pub use controller::{Analog, ControllerState, INPUT_CHANNEL, MAX_PORTS, StateAck, seq_is_newer};
 pub use signal::{SdpKind, SessionDescription};
