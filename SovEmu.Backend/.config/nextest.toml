@@ -15,3 +15,8 @@ fail-fast = false
 # tests named at the end.
 [profile.ci]
 final-status-level = "slow"
+# A failed test runs once more before it fails the build: a flaky one (a race the full parallel
+# run exposes) would otherwise cost the whole image build again. A test that passes only on the
+# retry is still named FLAKY in the log, to be fixed. Locally (the default profile, the pre-push
+# hook) nothing is retried.
+retries = 1

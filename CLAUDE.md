@@ -99,7 +99,10 @@ cargo nextest run --workspace     # once: cargo install cargo-nextest --locked
 ```
 
 The pre-push hook (`.githooks/pre-push`; once per clone, `git config core.hooksPath .githooks`)
-runs these for whatever a push changes.
+runs these for whatever a push changes. A Claude Code session turns it on itself
+(`scripts/session-start.sh`, the SessionStart hook), and in a cloud session installs what it needs:
+never push with `--no-verify` to get past it, since a failure it would have caught costs a
+20-minute container build in CI.
 
 ## Running locally (macOS)
 
