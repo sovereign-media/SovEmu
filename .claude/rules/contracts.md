@@ -37,15 +37,17 @@ them changes all four together: a PR in each repository it touches.
 [docs/GAMEPLAY.md](../../docs/GAMEPLAY.md) is how a client plays a game: starting it
 (`beginSession`, `startProgress`), connecting, the `input` channel (the controller state `0x10`
 and its ack `0x90`) and the `control` channel (JSON text: `pause`, `facts`, `stats`; `link`,
-`pipeline`). The server's side is `SovEmu.Protocol` (`controller.rs`, `control.rs`); the web
+`pipeline`). The reference is `SovEmu.Protocol` (`controller.rs`, `control.rs`); the web
 client's `src/lib/protocol.ts`, Android's `core/.../Protocol.kt` and iOS's
 `SovEmuKit/Protocol.swift` implement it. `SovEmu.Protocol/vectors.json` holds encoded examples of
 every message, and each implementation's tests check against it (reading it, or a byte-for-byte
 copy). Change the document, the vectors and every implementation together.
 
-The contract is not stable yet (no version guarantee), but unknown message types, JSON keys and
-enum values are always ignored, so either side can add one. The worker still serves clients that
-predate revision 2 (no `control` channel): the older messages are in `input.rs`.
+The contract is not stable yet (no version guarantee, and no older revision is kept), but
+unknown message types, JSON keys and enum values are always ignored, so either side can add one.
+`SovEmu.Protocol` is the contract and nothing else: what the server and its workers say to each
+other is `SovEmu.Ipc`, and the worker's `client.rs` is the only code that knows the channels and
+their formats.
 
 ## Controllers
 

@@ -64,7 +64,8 @@ All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
 | `SovEmu.RetroHost` | `sovemu-retro-host` | The safe frontend: loads a core, answers the environment callback, runs a frame at a time; states, cheats, options, headless EGL. |
 | `SovEmu.TestCore` | `sovemu-test-core` | A deterministic libretro core that tests load like a real one. Never shipped. |
 | `SovEmu.Media` | `sovemu-media` | Encoding: colour conversion, VP9 (libvpx), Opus. Knows nothing about libretro. |
-| `SovEmu.Protocol` | `sovemu-protocol` | Wire formats: the input packets, signalling JSON, the worker IPC, the advertised addresses (`net.rs`). |
+| `SovEmu.Protocol` | `sovemu-protocol` | The gameplay contract (`docs/GAMEPLAY.md`): the `input` and `control` DataChannels' messages, signalling JSON, and `vectors.json`. Nothing internal. |
+| `SovEmu.Ipc` | `sovemu-ipc` | What the server and its workers agree on: the JSON-line IPC, and the addresses a session advertises (`net.rs`). |
 | `SovEmu.Relay` | `sovemu-relay` | The built-in TURN relay (over `turn-server-proto`): per-player minted credentials, relaying only to the server's own sessions. |
 | `SovEmu.PortMapping` | `sovemu-port-mapping` | Asks the home router to forward the session and relay ports (UPnP IGD and NAT-PMP, both written here), renews and removes the mappings. |
 | `SovEmu.Assets` | `sovemu-assets` | Signed file URLs and the server's generated secrets. |
@@ -78,13 +79,13 @@ All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
 ```
 LibretroFfi  (root — no workspace references)        Media     (no workspace references)
     ├── TestCore   (types only; default features off) Protocol  (no workspace references)
-    └── RetroHost
-            └── Worker ──► Media, Protocol
+    └── RetroHost                                     Ipc ──► Protocol
+            └── Worker ──► Media, Protocol, Ipc
 Library   (no workspace references)                  Assets    (no workspace references)
-Sessions ──► Library, Protocol   (starts workers; never links a core or a codec)
+Sessions ──► Library, Protocol, Ipc   (starts workers; never links a core or a codec)
 Identity  (no workspace references)                  Relay     (no workspace references)
 PortMapping (no workspace references)
-Server ──► Library, Assets, Identity, Sessions, Protocol, Relay, PortMapping   (never links a core or a codec)
+Server ──► Library, Assets, Identity, Sessions, Protocol, Ipc, Relay, PortMapping   (never links a core or a codec)
 ```
 
 ## Build and test

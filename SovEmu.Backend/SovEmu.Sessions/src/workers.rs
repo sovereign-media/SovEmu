@@ -23,7 +23,7 @@ use serde::Serialize;
 use sovemu_ipc::SessionHealth;
 use sovemu_ipc::{CoreCategory, CoreOption};
 use sovemu_ipc::{ExitReason, Reply, Request};
-use sovemu_protocol::{ClientStats, Pipeline, SessionDescription};
+use sovemu_protocol::{ClientFacts, ClientStats, Pipeline, SessionDescription};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, watch};
@@ -250,8 +250,8 @@ pub struct Live {
     pub pipeline: Option<Pipeline>,
     /// The worker's last `session health` interval.
     pub health: Option<SessionHealth>,
-    /// What the client's stats panel showed, and when (only while the panel is open).
-    pub client_stats: Option<(ClientStats, Instant)>,
+    /// The client's last measurements, what it said of itself, and when they came.
+    pub client_stats: Option<(ClientStats, ClientFacts, Instant)>,
     /// The client playing it (`web`, `android 1.4.0 (…)`), as it named itself.
     pub client: Option<String>,
     /// The codec the server chose for that client and why, in a line; none when it left the
@@ -609,7 +609,7 @@ impl Session {
     /// What the worker and client last reported, without client stats gone stale.
     pub fn live(&self) -> Live {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if live.client_stats.as_ref().is_some_and(|(_, at)| at.elapsed() > CLIENT_STATS_FRESH) {
+        if live.client_stats.as_ref().is_some_and(|(_, _, at)| at.elapsed() > CLIENT_STATS_FRESH) {
             live.client_stats = None;
         }
         live
@@ -1124,11 +1124,11 @@ impl Workers {
                         reader.with_live(|live| live.pipeline = Some(pipeline));
                     }
                     Reply::Health { health } => reader.with_live(|live| live.health = Some(health)),
-                    Reply::ClientStats { stats } => {
+                    Reply::ClientStats { stats, facts } => {
                         let mut measured = None;
                         reader.with_live(|live| {
                             measured = live.measure(&stats);
-                            live.client_stats = Some((stats, Instant::now()));
+                            live.client_stats = Some((stats, facts, Instant::now()));
                         });
                         tell_decoded(observer.as_ref(), measured);
                     }

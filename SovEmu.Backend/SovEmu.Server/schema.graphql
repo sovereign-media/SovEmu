@@ -1590,12 +1590,6 @@ type GameSession {
 	The disc in the tray, from 1.
 	"""
 	disc: Int!
-	"""
-	The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
-	the built-in relay (TURN) with this player's own credentials, which last a day, when it
-	runs. Ask for them with each game rather than keeping older ones.
-	"""
-	iceServers: [IceServer!]!
 }
 
 """
@@ -3580,9 +3574,15 @@ type StartStatus {
 	phaseMs: Float!
 	error: String
 	"""
-	The game, once `READY`: what to connect to (`sessionOffer`), with its `iceServers`.
+	The game, once `READY`: what to connect to (`sessionOffer`).
 	"""
 	session: GameSession
+	"""
+	The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
+	the built-in relay (TURN) with this player's own credentials, which last a day. In
+	`beginSession`'s answer, so a client can make its connection ready while the game loads.
+	"""
+	iceServers: [IceServer!]!
 }
 
 """

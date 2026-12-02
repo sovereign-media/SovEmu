@@ -27,37 +27,46 @@ password fallback where `passwordEndpoint` is set. Every API call is `POST /grap
 
 1. Make a start id: 8 to 64 letters, digits, `-` or `_` (a UUID will do).
 2. `beginSession(gameId, startId, slot)` starts the game and answers at once with its first
-   `StartStatus`. Give `slot` to continue from that save (0 is the auto save): it is loaded
-   before the start is reported ready. A user has one game at a time: beginning another ends
-   the one that was running, saving it first.
+   `StartStatus`, which carries `iceServers` for this game's connections (the relay's
+   credentials last a day: use these, not older ones). Build the peer connection and gather its
+   candidates now, while the game loads (section 3). Give `slot` to continue from that save (0
+   is the auto save): it is loaded before the start is reported ready. A user has one game at
+   a time: beginning another ends the one that was running, saving it first.
 3. Poll `startProgress(startId)` every 250 ms until `phase` is `READY` or `FAILED`. Phases:
    `STOPPING` (saving the previous game), `LAUNCHING`, `CORE`, `CONTENT` (with `read` and
    `total` bytes where known), then `READY` with `session`, or `FAILED` with `error`. A start
    is kept for a minute after it finishes.
 4. On `READY`, `session` is the `GameSession`: its `id`, the picture's `width`, `height` and
-   `fps`, its `discs` and the `disc` in the tray, and `iceServers` for this connection (the
-   relay's credentials last a day: use these, not older ones).
+   `fps`, its `discs` and the `disc` in the tray. Send the offer (section 3).
+
+When a poll fails:
+
+- **No answer** (the network, a timeout): poll again. Give up after 60 s without one; the
+  server forgets a start a minute after it finishes. The same goes for a `beginSession` whose
+  answer is lost: poll, and `NOT_FOUND` then means it never began.
+- **An error the server answered** (`NOT_FOUND`, `UNAUTHENTICATED` after renewing): the start
+  is over; say so.
+- **`READY` without a `session`**: another start of this player's replaced the game. The start
+  is over.
 
 A client that leaves before `READY` SHOULD keep polling until it is, then `stopSession`. A
 game no client connects to ends after the idle timeout (`SovEmu__Sessions__IdleTimeoutSeconds`,
 300 s), its progress saved.
-
-`startSession`, which holds the request until the game is ready, is deprecated: it is kept for
-clients that predate `beginSession`.
 
 ## 3. Connecting
 
 The client makes the WebRTC offer; the worker answers. Signalling is one request, without
 trickle ICE: every candidate is in the offer and the answer, and none follows.
 
-1. A peer connection with `iceServers` from the session, `bundlePolicy: max-bundle` and
+1. A peer connection with the start's `iceServers`, `bundlePolicy: max-bundle` and
    `rtcpMuxPolicy: require`.
 2. A receive-only **video** transceiver, then a receive-only **audio** one, in that order.
 3. Two DataChannels, opened in-band (not pre-negotiated), before the offer:
    - `input`: `ordered: false`, `maxRetransmits: 0`.
    - `control`: ordered and reliable (the defaults).
-4. Create the offer, set it locally, and wait for ICE gathering to complete, at most 1.5 s.
-   Then `sessionOffer(id, sdp, client, capabilities)` with the local description's SDP:
+4. Create the offer, set it locally, and wait for ICE gathering to complete, at most 1.5 s:
+   all of this while the game loads. Once the start is `READY`,
+   `sessionOffer(id, sdp, client, capabilities)` with the local description's SDP:
    - `client` names the app and device, for the admin's pages: `android 1.4.0 (Mi TV)`.
    - `capabilities` is the client's whole capabilities document (`ClientCapabilitiesInput`):
      every video codec it can decode, with the decoder, whether it is hardware and has a
@@ -65,7 +74,7 @@ trickle ICE: every candidate is in the offer and the answer, and none follows.
 
    The answer is the worker's SDP: set it as the remote description.
 5. The game is **connected** once the peer connection is `connected` and both channels are
-   open.
+   open. A channel that closes while the peer connection stays up is a failed connection.
 
 **Media.** Video is VP9, chosen by the server from the capabilities document (the SDP alone
 does not decide it); offer each VP9 profile the client decodes (profile 1 carries 4:4:4, which
@@ -74,9 +83,9 @@ has it. A client SHOULD keep its jitter buffers at their minimum (`jitterBufferT
 on the web).
 
 **Reconnecting.** A connection that is `failed` or `closed`, `disconnected` for 5 s, or not
-connected within 15 s of its offer is closed, and a new one (a new peer connection and a new
-`sessionOffer` to the same session) takes its place: the worker drops its old client for the
-new one, and the game carries on. At most 3 reconnects in a row; a connection that stayed up
+connected within 15 s of its offer is closed, and a new one (a new peer connection with the
+same `iceServers`, and a new `sessionOffer` to the same session) takes its place: the worker
+drops its old client for the new one, and the game carries on. At most 3 reconnects in a row; a connection that stayed up
 for 30 s earns them back. Then the client says the connection was lost.
 
 **Leaving.** `stopSession(id)` ends the game, which saves first. A browser sends it as the page
@@ -123,11 +132,14 @@ it: a lost packet is replaced by the next, and nothing waits for a resend.
 | 0 | 1 | `0x90` |
 | 1 | 4 | `seq` acknowledged |
 | 5 | 4 | `client_time_ms`, echoed |
+| 9 | 4 | `frame`: the emulated frame that took it |
 
 Once a frame, for the newest state that frame took (heartbeats too), sent just before that
 frame's video. `now − client_time_ms` (modulo 2³²) is the input round trip up to emulation;
 ignore samples of 10 s or more, and keep the last 60. The first frame the client shows after an
-ack is the one showing that input: the time from the input to it is *button to frame*.
+ack is the one showing that input: the time from the input to it is *button to frame*. `frame`
+counts emulated frames: between two acks it rises by more than the frames shown while
+fast-forwarding or running ahead. A client MAY ignore it.
 
 ## 5. The `control` channel: state that must arrive
 
@@ -139,7 +151,7 @@ types and keys are ignored.
 
 | `type` | When | Keys |
 |---|---|---|
-| `pause` | when it changes | `paused`: the in-game menu is open, so the game holds still. It stays paused until `false` comes or the channel closes. |
+| `pause` | when it changes, and as the channel opens if the menu is open (a new connection starts unpaused) | `paused`: the in-game menu is open, so the game holds still. It stays paused until `false` comes or the channel closes. |
 | `facts` | once known, and again if they change | `decoder` (the video decoder's name), `low_latency_decode`, `game_mode` (the TV's low-latency mode asked for), `wifi_lock` |
 | `stats` | once a second while connected; skipped while the channel's `bufferedAmount` is above 0 | the client's view of the stream, below |
 
@@ -194,11 +206,3 @@ Each is a GraphQL mutation, the session's `id` given:
 | `stats` | once a second |
 | Input round trips kept | 60 |
 | Idle timeout of a game no client is connected to | 300 s |
-
-## Clients that predate this
-
-Before revision 2 there was only the `input` channel, and the worker still serves a client that
-opens no `control` channel: buttons `0x01`, hotkeys `0x02` (pause as bit 2), analog `0x03` and
-stats `0x04` (JSON after a two-byte header), acked with `0x81`; `0x82` pipeline (resent every
-2 s, with the link inside) and `0x83` link, JSON after a two-byte header. `SovEmu.Protocol`'s
-`input.rs` has their layouts. A client written now MUST NOT send them.

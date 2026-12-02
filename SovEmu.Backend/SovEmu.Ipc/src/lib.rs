@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use sovemu_protocol::{ClientStats, Pipeline, SessionDescription};
+use sovemu_protocol::{ClientFacts, ClientStats, Pipeline, SessionDescription};
 
 pub mod net;
 
@@ -165,10 +165,11 @@ pub enum Reply {
     Health {
         health: SessionHealth,
     },
-    /// What the client's stats panel shows, passed on as it arrives (once a second, whether or
-    /// not the panel is open).
+    /// The client's measurements as they arrive (once a second), with what it said of itself.
     ClientStats {
         stats: ClientStats,
+        #[serde(default)]
+        facts: ClientFacts,
     },
     /// The worker is about to exit, its saves written, and why. A worker that crashes (or is
     /// killed) never sends it, which is how the server tells those apart.

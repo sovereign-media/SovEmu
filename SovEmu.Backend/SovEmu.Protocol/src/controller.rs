@@ -1,13 +1,39 @@
-//! The `input` channel's messages since revision 2 of the gameplay contract
+//! The `input` channel's messages in the gameplay contract
 //! (`docs/GAMEPLAY.md`, section 4): the whole controller state in one packet, `0x10`, and its
-//! ack, `0x90`. All integers are little-endian. The messages before it are in [`crate::input`].
+//! ack, `0x90`. All integers are little-endian.
 
-use crate::input::{Analog, DecodeError, MAX_PORTS};
+use crate::DecodeError;
 
-pub(crate) const TYPE_STATE: u8 = 0x10;
+/// The most controller ports a packet can carry.
+pub const MAX_PORTS: usize = 4;
+
+/// One port's analog controls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Analog {
+    /// Left stick, x right and y down, −32768 to 32767.
+    pub left: (i16, i16),
+    pub right: (i16, i16),
+    /// Triggers, 0 to 32767.
+    pub l2: i16,
+    pub r2: i16,
+}
+
+/// Whether packet number `seq` comes after `last`: numbers wrap, so "after" is less than half
+/// the number space ahead.
+pub fn seq_is_newer(seq: u32, last: u32) -> bool {
+    let diff = seq.wrapping_sub(last);
+    diff != 0 && diff < u32::MAX / 2
+}
+
+/// The label of the unordered DataChannel with no retransmits that carries the controller state
+/// and its acks: each packet is the whole state, so a lost one is put right by the next. Its
+/// ordered, reliable partner is [`crate::CONTROL_CHANNEL`].
+pub const INPUT_CHANNEL: &str = "input";
+
+const TYPE_STATE: u8 = 0x10;
 const TYPE_STATE_ACK: u8 = 0x90;
 const STATE_HEADER: usize = 11;
-const STATE_ACK_LEN: usize = 9;
+const STATE_ACK_LEN: usize = 13;
 const ANALOG_PORT: usize = 12;
 
 const FAST_FORWARD: u8 = 1;
@@ -111,6 +137,9 @@ impl ControllerState {
 pub struct StateAck {
     pub seq: u32,
     pub client_time_ms: u32,
+    /// The emulated frame that took it: how many frames run between two acks shows
+    /// fast-forward and run-ahead at work.
+    pub frame: u32,
 }
 
 impl StateAck {
@@ -119,6 +148,7 @@ impl StateAck {
         out[0] = TYPE_STATE_ACK;
         out[1..5].copy_from_slice(&self.seq.to_le_bytes());
         out[5..9].copy_from_slice(&self.client_time_ms.to_le_bytes());
+        out[9..13].copy_from_slice(&self.frame.to_le_bytes());
         out
     }
 
@@ -129,7 +159,11 @@ impl StateAck {
         if bytes[0] != TYPE_STATE_ACK {
             return Err(DecodeError::WrongType(bytes[0]));
         }
-        Ok(Self { seq: u32_at(bytes, 1), client_time_ms: u32_at(bytes, 5) })
+        Ok(Self {
+            seq: u32_at(bytes, 1),
+            client_time_ms: u32_at(bytes, 5),
+            frame: u32_at(bytes, 9),
+        })
     }
 }
 
@@ -188,6 +222,7 @@ mod tests {
             let ack = StateAck {
                 seq: case.message["seq"].as_u64().unwrap() as u32,
                 client_time_ms: case.message["client_time_ms"].as_u64().unwrap() as u32,
+                frame: case.message["frame"].as_u64().unwrap() as u32,
             };
             let bytes = hex(&case.hex);
             assert_eq!(ack.encode().to_vec(), bytes, "{}: encode", case.name);

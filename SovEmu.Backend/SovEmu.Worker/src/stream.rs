@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow};
 use sovemu_ipc::{CoreCategory, CoreOption, LoadPhase};
 use sovemu_ipc::{ExitReason, Request};
 use sovemu_media::AudioEncoder;
-use sovemu_protocol::{ClientStats, SdpKind, SessionDescription};
+use sovemu_protocol::{ClientFacts, ClientStats, SdpKind, SessionDescription};
 use sovemu_retro_host::{AvInfo, Core, CoreOptions, JoypadButtons, Keep, PixelFormat, VideoFrame};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
@@ -74,7 +74,7 @@ pub(crate) enum StreamEvent {
     /// The last health interval's numbers.
     Health(SessionHealth),
     /// What the client's stats panel shows.
-    ClientStats(ClientStats),
+    ClientStats(ClientStats, ClientFacts),
 }
 
 /// How to start a session.
@@ -230,7 +230,7 @@ pub(crate) struct Session {
     /// Where the client's link goes: as the worker saw it, refined by what the client says.
     path: Option<PathClass>,
     client_path: Option<String>,
-    /// The check's result once done (for the pipeline), and when a `0x83` last went out.
+    /// The check's result once done, and when a `link` report last went out.
     link: Option<Link>,
     link_sent_at: Option<Instant>,
     /// The finished check's `path` changed (the client named the relay's transport): the
@@ -930,7 +930,7 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                 Event::ChannelData(data) if p.client.owns(data.id) => {
                     match p.client.received(&data, Instant::now()) {
                         Heard::Input => session.health.input(),
-                        Heard::Stats(stats) => session.handle_stats(*stats),
+                        Heard::Stats(stats, facts) => session.handle_stats(*stats, facts),
                         Heard::Nothing => {}
                     }
                 }
@@ -988,7 +988,7 @@ impl Drop for Session {
 impl Session {
     /// The client's view of the stream, once a second: the bitrate follows it, and the server
     /// and the log get it.
-    fn handle_stats(&mut self, stats: ClientStats) {
+    fn handle_stats(&mut self, stats: ClientStats, facts: ClientFacts) {
         let now = Instant::now();
         if self.stats_at.is_some_and(|at| now.duration_since(at) < STATS_SPACING) {
             return;
@@ -1037,9 +1037,9 @@ impl Session {
             .map(|every| if starting { every.min(STATS_SPACING) } else { every });
         if every.is_some_and(due) {
             self.stats_logged_at = Some(now);
-            log_client_stats(&stats);
+            log_client_stats(&stats, &facts);
         }
-        self.events.push(StreamEvent::ClientStats(stats));
+        self.events.push(StreamEvent::ClientStats(stats, facts));
     }
 
     /// The finished check's `path`, with the relay's transport the client has since named.
@@ -1539,7 +1539,6 @@ impl Session {
                 kbps: self.audio_kbps,
             },
             run_ahead: self.run_ahead.frames(),
-            link: self.link.clone(),
         }
     }
 
@@ -1549,12 +1548,11 @@ impl Session {
         if std::mem::take(&mut self.link_changed)
             && let Some(link) = &self.link
         {
-            p.client.link_changed(&mut p.rtc, link);
+            p.client.send_link(&mut p.rtc, link);
         }
         if self.shot_size == (0, 0) {
             return; // nothing encoded yet
         }
-        let now = Instant::now();
         let pipeline = self.pipeline();
         // The bandwidth estimate moves several times a second: on its own it is no change.
         let changed = self.pipeline.as_ref().is_none_or(|last| {
@@ -1565,7 +1563,7 @@ impl Session {
         if changed {
             self.events.push(StreamEvent::Pipeline(pipeline.clone()));
         }
-        p.client.send_pipeline(&mut p.rtc, &pipeline, changed, now);
+        p.client.send_pipeline(&mut p.rtc, &pipeline, changed);
         self.pipeline = Some(pipeline);
     }
 
@@ -1606,9 +1604,8 @@ fn unheld(held_at_start: &mut Vec<u16>, ports: &[u16]) -> Vec<JoypadButtons> {
 }
 
 /// The client's view of the stream, beside the worker's own `session health` lines.
-fn log_client_stats(s: &ClientStats) {
+fn log_client_stats(s: &ClientStats, f: &ClientFacts) {
     tracing::info!(
-        client = s.client.as_deref(),
         estimate_ms = s.estimate_ms,
         input_to_frame_ms = s.input_to_frame_ms,
         input_rtt_p50_ms = s.input_rtt_p50_ms,
@@ -1622,10 +1619,10 @@ fn log_client_stats(s: &ClientStats) {
         kbps = s.kbps,
         packets_lost = s.packets_lost,
         frames_dropped = s.frames_dropped,
-        game_mode = s.game_mode,
-        wifi_lock = s.wifi_lock,
-        low_latency_decode = s.low_latency_decode,
-        decoder = s.decoder.as_deref(),
+        game_mode = f.game_mode,
+        wifi_lock = f.wifi_lock,
+        low_latency_decode = f.low_latency_decode,
+        decoder = f.decoder.as_deref(),
         "client stats"
     );
 }

@@ -97,7 +97,7 @@ impl ActiveSessionNode {
     }
     /// The client's own view of the stream, as it last reported it (once a second while playing).
     async fn client_stats(&self) -> Option<ClientStreamStats> {
-        self.0.live.client_stats.as_ref().map(|(s, _)| ClientStreamStats::from(s))
+        self.0.live.client_stats.as_ref().map(|(s, f, _)| ClientStreamStats::from((s, f)))
     }
 }
 
@@ -252,8 +252,8 @@ pub(super) struct ClientStreamStats {
     pub(super) low_latency_decode: Option<bool>,
 }
 
-impl From<&sovemu_protocol::ClientStats> for ClientStreamStats {
-    fn from(s: &sovemu_protocol::ClientStats) -> Self {
+impl From<(&sovemu_protocol::ClientStats, &sovemu_protocol::ClientFacts)> for ClientStreamStats {
+    fn from((s, f): (&sovemu_protocol::ClientStats, &sovemu_protocol::ClientFacts)) -> Self {
         Self {
             estimate_ms: s.estimate_ms,
             input_to_frame_ms: s.input_to_frame_ms,
@@ -269,8 +269,8 @@ impl From<&sovemu_protocol::ClientStats> for ClientStreamStats {
             width: s.width.map(|w| w as i32),
             height: s.height.map(|h| h as i32),
             path: s.path.clone(),
-            decoder: s.decoder.clone(),
-            low_latency_decode: s.low_latency_decode,
+            decoder: f.decoder.clone(),
+            low_latency_decode: f.low_latency_decode,
         }
     }
 }
@@ -314,21 +314,6 @@ impl SessionNode {
     async fn disc(&self) -> i32 {
         self.0.disc as i32
     }
-    /// The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
-    /// the built-in relay (TURN) with this player's own credentials, which last a day, when it
-    /// runs. Ask for them with each game rather than keeping older ones.
-    async fn ice_servers(&self, ctx: &Context<'_>) -> Result<Vec<IceServer>> {
-        let user = user(ctx).await?;
-        let state = state(ctx);
-        let servers = crate::relay::ice_servers(
-            &state.config,
-            state.relay.as_deref(),
-            user.id,
-            request_headers(ctx),
-            std::time::SystemTime::now(),
-        );
-        Ok(servers.iter().map(IceServer::from_json).collect())
-    }
 }
 
 /// An `RTCIceServer`.
@@ -341,6 +326,22 @@ pub(super) struct IceServer {
 }
 
 impl IceServer {
+    /// The ICE servers for this request's player: the STUN servers, then the built-in relay
+    /// (TURN) with the player's own credentials, which last a day, when it runs.
+    fn for_player(ctx: &Context<'_>, user: &User) -> Vec<Self> {
+        let state = state(ctx);
+        crate::relay::ice_servers(
+            &state.config,
+            state.relay.as_deref(),
+            user.id,
+            request_headers(ctx),
+            std::time::SystemTime::now(),
+        )
+        .iter()
+        .map(Self::from_json)
+        .collect()
+    }
+
     fn from_json(server: &serde_json::Value) -> Self {
         let urls = match &server["urls"] {
             serde_json::Value::String(url) => vec![url.clone()],
@@ -382,8 +383,12 @@ pub(super) struct StartStatus {
     /// Since this phase began.
     pub(super) phase_ms: f64,
     pub(super) error: Option<String>,
-    /// The game, once `READY`: what to connect to (`sessionOffer`), with its `iceServers`.
+    /// The game, once `READY`: what to connect to (`sessionOffer`).
     pub(super) session: Option<SessionNode>,
+    /// The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
+    /// the built-in relay (TURN) with this player's own credentials, which last a day. In
+    /// `beginSession`'s answer, so a client can make its connection ready while the game loads.
+    pub(super) ice_servers: Vec<IceServer>,
 }
 
 impl From<sovemu_sessions::starts::StartStatus> for StartStatus {
@@ -404,6 +409,7 @@ impl From<sovemu_sessions::starts::StartStatus> for StartStatus {
             phase_ms: s.phase_ms as f64,
             error: s.error,
             session: None,
+            ice_servers: Vec::new(),
         }
     }
 }
@@ -430,6 +436,7 @@ impl SessionsQuery {
         status.session = session.and_then(|id| {
             crate::api::current_session(state, &user).filter(|s| s.id == id).map(SessionNode)
         });
+        status.ice_servers = IceServer::for_player(ctx, &user);
         Ok(status)
     }
 
@@ -491,7 +498,10 @@ impl SessionsMutation {
             log.activity.record(entry.by(&player).from(address));
         })
         .api()?;
-        crate::api::start_progress(state, &user, &start_id).api().map(Into::into)
+        let mut status: StartStatus =
+            crate::api::start_progress(state, &user, &start_id).api()?.into();
+        status.ice_servers = IceServer::for_player(ctx, &user);
+        Ok(status)
     }
 
     /// Starts a game (ending this user's running one first) and returns once it is ready to

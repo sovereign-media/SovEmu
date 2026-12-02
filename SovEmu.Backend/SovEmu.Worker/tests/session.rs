@@ -1,14 +1,12 @@
 //! End to end: `sovemu-worker serve` streaming `SovEmu.TestCore` to a WebRTC client.
 //!
-//! The client is str0m in this process, doing what the browser test page does: offer a
-//! receive-only video and audio track plus an unordered, no-retransmit `input` DataChannel,
-//! POST the offer, apply the answer, then receive VP9 and Opus over a real UDP socket on
-//! loopback while sending input packets and collecting their acks.
+//! The client is str0m in this process, playing as the gameplay contract says
+//! (`docs/GAMEPLAY.md`): offer a receive-only video and audio track plus the `input` and
+//! `control` DataChannels, POST the offer, apply the answer, then receive VP9 and Opus over a
+//! real UDP socket on loopback while sending the controller state and collecting its acks.
 //!
 //! Set `SOVEMU_E2E_HTTP=host:port` to run the streaming test against an already running
-//! `sovemu-worker serve` instead. Against `sovemu-server` (for example `docker compose up`),
-//! also set `SOVEMU_E2E_LOGIN=user:password` and `SOVEMU_E2E_GAME=<game id>`: the test signs in,
-//! starts that game and sends its offer to the session.
+//! `sovemu-worker serve` instead.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
@@ -19,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use sovemu_media::{OpusDecoder, VpxDecoder};
 use sovemu_protocol::{
-    CONTROL_CHANNEL, ControlIn, ControlOut, ControllerState, Hotkeys, INPUT_CHANNEL, InputAck,
-    InputPacket, Link, Pipeline, SdpKind, SessionDescription, StateAck,
+    CONTROL_CHANNEL, ControlIn, ControlOut, ControllerState, INPUT_CHANNEL, Link, Pipeline,
+    SdpKind, SessionDescription, StateAck,
 };
 use str0m::change::SdpAnswer;
 use str0m::channel::{ChannelConfig, Reliability};
@@ -226,25 +224,17 @@ fn streams_video_and_audio_and_acknowledges_input() {
         reliability: Reliability::MaxRetransmits { retransmits: 0 },
         ..ChannelConfig::default()
     });
+    let control = api.add_channel_with_config(ChannelConfig {
+        label: CONTROL_CHANNEL.into(),
+        ordered: true,
+        reliability: Reliability::Reliable,
+        ..ChannelConfig::default()
+    });
     let (offer, pending) = api.apply().expect("an offer");
 
     let request = SessionDescription { kind: SdpKind::Offer, sdp: offer.to_sdp_string() };
-    let offer_path = match (std::env::var("SOVEMU_E2E_LOGIN"), std::env::var("SOVEMU_E2E_GAME")) {
-        (Ok(login), Ok(game)) => {
-            let (user, pass) = login.split_once(':').expect("SOVEMU_E2E_LOGIN is user:password");
-            let creds = serde_json::json!({"username": user, "password": pass}).to_string();
-            assert_eq!(worker.request("POST", "/api/auth/login", &creds).0, 200, "sign in");
-            let start = format!(r#"{{"game_id":{game}}}"#);
-            let (status, body) = worker.request("POST", "/api/sessions", &start);
-            assert_eq!(status, 201, "{body}");
-            let session: serde_json::Value = serde_json::from_str(&body).unwrap();
-            eprintln!("started {} on {}", session["title"], session["core"]);
-            format!("/api/sessions/{}/offer", session["id"].as_str().unwrap())
-        }
-        _ => "/api/offer".to_owned(),
-    };
     let (status, body) =
-        worker.request("POST", &offer_path, &serde_json::to_string(&request).unwrap());
+        worker.request("POST", "/api/offer", &serde_json::to_string(&request).unwrap());
     assert_eq!(status, 200, "{body}");
     let answer: SessionDescription = serde_json::from_str(&body).unwrap();
     assert_eq!(answer.kind, SdpKind::Answer);
@@ -270,13 +260,15 @@ fn streams_video_and_audio_and_acknowledges_input() {
     // Video packets that ask to be shown at once (playout delay 0/0), so no jitter buffer.
     let mut zero_delay_frames = 0;
     let mut picture_size = None;
-    let mut pipeline = None;
+    let mut pipelines: Vec<Pipeline> = Vec::new();
     // The check of the connection before the stream starts (#243): its result, and the video
     // frames received by the time it was done.
     let mut link: Option<Link> = None;
     let mut video_before_link = None;
-    let mut channel_open = false;
-    let mut acks: Vec<InputAck> = Vec::new();
+    let (mut input_open, mut control_open) = (false, false);
+    // Anything on the input channel but an ack.
+    let mut other_input = 0usize;
+    let mut acks: Vec<StateAck> = Vec::new();
     // Video frames received when each ack arrived: with the ack's emulated frame, how many frames
     // were emulated per frame shown.
     let mut acks_video: Vec<usize> = Vec::new();
@@ -342,6 +334,9 @@ fn streams_video_and_audio_and_acknowledges_input() {
             ff_ratio = frames_per_shown(&acks, &acks_video, recent, acks.len());
             if ff_ratio >= normal_ratio * 2.0 || at.elapsed() >= ff_deadline {
                 pause_start = Some((Instant::now(), video_frames));
+                // The client's menu opens: once, on the reliable channel.
+                let pause = ControlIn::Pause { paused: true }.encode();
+                rtc.channel(control).unwrap().write(false, pause.as_bytes()).unwrap();
             }
         }
         // Paused (the client's menu): frames stop. Frames sent before the pause can still be
@@ -358,21 +353,20 @@ fn streams_video_and_audio_and_acknowledges_input() {
                 pause_window = Some((Instant::now(), video_frames));
             }
         }
-        // Input and hotkeys go out every 50 ms whatever is queued, as a client's timer sends them:
-        // checked here, before the events, so a backlog of frames cannot hold them back (the
-        // worker rightly lets a pause lapse after 500 ms without one).
-        if channel_open && last_input.elapsed() > Duration::from_millis(50) {
+        // The controller state goes out every 50 ms whatever is queued, as a client's timer
+        // sends it: checked here, before the events, so a backlog of frames cannot hold it back
+        // (the worker rightly lets fast-forward lapse after 500 ms without one).
+        if input_open && control_open && last_input.elapsed() > Duration::from_millis(50) {
             seq += 1;
-            let packet = InputPacket { seq, client_time_ms: seq * 10, ports: vec![1 << 8] };
-            let mut channel = rtc.channel(input).unwrap();
-            channel.write(true, &packet.encode()).unwrap();
-            if pause_start.is_some() {
-                let pause = Hotkeys { pause: true, ..Hotkeys::default() };
-                channel.write(true, &pause.encode()).unwrap();
-            } else if ff_start.is_some() {
-                let ff = Hotkeys { fast_forward: true, ..Hotkeys::default() };
-                channel.write(true, &ff.encode()).unwrap();
-            }
+            let state = ControllerState {
+                seq,
+                client_time_ms: seq * 10,
+                fast_forward: ff_start.is_some() && pause_start.is_none(),
+                rewind: false,
+                buttons: vec![1 << 8],
+                analog: None,
+            };
+            rtc.channel(input).unwrap().write(true, &state.encode()).unwrap();
             last_input = Instant::now();
         }
         let timeout = match rtc.poll_output().unwrap() {
@@ -382,7 +376,8 @@ fn streams_video_and_audio_and_acknowledges_input() {
             }
             Output::Event(event) => {
                 match event {
-                    Event::ChannelOpen(id, _) if id == input => channel_open = true,
+                    Event::ChannelOpen(id, _) if id == input => input_open = true,
+                    Event::ChannelOpen(id, _) if id == control => control_open = true,
                     Event::MediaData(data) if data.mid == video_mid => {
                         video_frames += 1;
                         let zero = Some(MediaTime::from_millis(0));
@@ -400,19 +395,24 @@ fn streams_video_and_audio_and_acknowledges_input() {
                         audio_packets += 1;
                         audio_samples += opus.decode(&data.data).unwrap().len() / 2;
                     }
-                    Event::ChannelData(data) if data.id == input => {
-                        if data.data.first() == Some(&0x82) {
-                            pipeline =
-                                Some(Pipeline::decode(&data.data).expect("a valid pipeline"));
-                        } else if data.data.first() == Some(&0x83) {
-                            let l = Link::decode(&data.data).expect("a valid link message");
-                            if l.state == Link::DONE && link.is_none() {
+                    Event::ChannelData(data) if data.id == control => {
+                        assert!(!data.binary, "control messages are text");
+                        let text = std::str::from_utf8(&data.data).unwrap();
+                        match ControlOut::decode(text).expect("a valid control message") {
+                            ControlOut::Link(l) if l.state == Link::DONE && link.is_none() => {
                                 video_before_link = Some(video_frames);
                                 link = Some(l);
                             }
-                        } else {
-                            acks.push(InputAck::decode(&data.data).expect("a valid ack"));
+                            ControlOut::Pipeline(p) => pipelines.push(*p),
+                            _ => {}
+                        }
+                    }
+                    Event::ChannelData(data) if data.id == input => {
+                        if let Ok(ack) = StateAck::decode(&data.data) {
+                            acks.push(ack);
                             acks_video.push(video_frames);
+                        } else {
+                            other_input += 1;
                         }
                     }
                     _ => {}
@@ -470,8 +470,10 @@ fn streams_video_and_audio_and_acknowledges_input() {
     let link = link.expect("the worker said when the connection check was done");
     assert_eq!(video_before_link, Some(0), "video sent while checking the connection: {link:?}");
     assert!(!link.stopped_by.is_empty() && link.start_kbps > 0, "{link:?}");
-    let pipeline = pipeline.expect("the worker said how it makes the stream");
-    assert_eq!(pipeline.link.as_ref(), Some(&link), "the pipeline carries the result again");
+    let pipeline = pipelines.first().expect("the worker said how it makes the stream");
+    // Once per change, not every 2 s: a 25 s run would have had a dozen.
+    assert!(pipelines.len() <= 4, "{} pipelines: resent, not sent on change", pipelines.len());
+    assert_eq!(other_input, 0, "only acks on the input channel");
     assert_eq!(pipeline.video.codec, "vp9");
     assert_eq!(pipeline.video.encoder, "libvpx", "{pipeline:?}");
     assert_eq!((pipeline.video.width, pipeline.video.height), (w, h));
@@ -502,159 +504,6 @@ fn streams_video_and_audio_and_acknowledges_input() {
     assert!(
         paused_frames <= 1,
         "still {paused_frames} video frames per 300 ms, 5 s after pausing: the game kept running"
-    );
-}
-
-/// Revision 2 of the gameplay contract (`docs/GAMEPLAY.md`): a client that opens the ordered,
-/// reliable `control` channel beside `input` sends its whole controller state (`0x10`) and has it
-/// acked with `0x90`, hears the link check and the pipeline as text on `control` (nothing of the
-/// older `0x82` and `0x83` on `input`), and pauses the game there.
-#[test]
-fn a_revision_2_client_plays_over_both_channels() {
-    str0m::crypto::from_feature_flags().install_process_default();
-    if std::env::var_os("SOVEMU_E2E_HTTP").is_some() {
-        return; // the external server's offer path is the older test's
-    }
-    let mut worker = Worker::start_or_external();
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket2::SockRef::from(&socket).set_recv_buffer_size(4 << 20).ok();
-    let local = socket.local_addr().unwrap();
-    let mut rtc = RtcConfig::new().build(Instant::now());
-    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
-    let mut api = rtc.sdp_api();
-    let video_mid = api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
-    api.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
-    let input = api.add_channel_with_config(ChannelConfig {
-        label: INPUT_CHANNEL.into(),
-        ordered: false,
-        reliability: Reliability::MaxRetransmits { retransmits: 0 },
-        ..ChannelConfig::default()
-    });
-    let control = api.add_channel_with_config(ChannelConfig {
-        label: CONTROL_CHANNEL.into(),
-        ordered: true,
-        reliability: Reliability::Reliable,
-        ..ChannelConfig::default()
-    });
-    let (offer, pending) = api.apply().expect("an offer");
-    let request = SessionDescription { kind: SdpKind::Offer, sdp: offer.to_sdp_string() };
-    let (status, body) =
-        worker.request("POST", "/api/offer", &serde_json::to_string(&request).unwrap());
-    assert_eq!(status, 200, "{body}");
-    let answer: SessionDescription = serde_json::from_str(&body).unwrap();
-    rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer.sdp).unwrap()).unwrap();
-
-    let (mut input_open, mut control_open) = (false, false);
-    let mut video_frames = 0usize;
-    let mut video_before_link = None;
-    let mut link: Option<Link> = None;
-    let mut pipelines: Vec<Pipeline> = Vec::new();
-    let mut acks: Vec<StateAck> = Vec::new();
-    let mut older_messages = 0usize;
-    let mut seq = 0u32;
-    let mut last_input = Instant::now();
-    // Paused once enough has been seen: when, and the frames by then; then any quiet 300 ms.
-    let mut pause_start: Option<Instant> = None;
-    let mut pause_window: Option<(Instant, usize)> = None;
-    let mut paused_frames = usize::MAX;
-    let started = Instant::now();
-    let mut buf = vec![0u8; 2048];
-    while started.elapsed() < Duration::from_secs(20) {
-        if pause_start.is_none() && link.is_some() && !pipelines.is_empty() && acks.len() >= 5 {
-            let pause = ControlIn::Pause { paused: true }.encode();
-            rtc.channel(control).unwrap().write(false, pause.as_bytes()).unwrap();
-            pause_start = Some(Instant::now());
-        }
-        if let Some(at) = pause_start {
-            let (since, frames) = *pause_window.get_or_insert((at, video_frames));
-            if since.elapsed() >= Duration::from_millis(300) {
-                paused_frames = video_frames - frames;
-                if paused_frames <= 1 || at.elapsed() >= Duration::from_secs(5) {
-                    break;
-                }
-                pause_window = Some((Instant::now(), video_frames));
-            }
-        }
-        if input_open && control_open && last_input.elapsed() > Duration::from_millis(50) {
-            seq += 1;
-            let state = ControllerState {
-                seq,
-                client_time_ms: seq * 10,
-                fast_forward: false,
-                rewind: false,
-                buttons: vec![1 << 8],
-                analog: None,
-            };
-            rtc.channel(input).unwrap().write(true, &state.encode()).unwrap();
-            last_input = Instant::now();
-        }
-        let timeout = match rtc.poll_output().unwrap() {
-            Output::Transmit(t) => {
-                socket.send_to(&t.contents, t.destination).unwrap();
-                continue;
-            }
-            Output::Event(event) => {
-                match event {
-                    Event::ChannelOpen(id, _) if id == input => input_open = true,
-                    Event::ChannelOpen(id, _) if id == control => control_open = true,
-                    Event::MediaData(data) if data.mid == video_mid => video_frames += 1,
-                    Event::ChannelData(data) if data.id == control => {
-                        assert!(!data.binary, "control messages are text");
-                        let text = std::str::from_utf8(&data.data).unwrap();
-                        match ControlOut::decode(text).expect("a valid control message") {
-                            ControlOut::Link(l) if l.state == Link::DONE && link.is_none() => {
-                                video_before_link = Some(video_frames);
-                                link = Some(l);
-                            }
-                            ControlOut::Pipeline(p) => pipelines.push(*p),
-                            _ => {}
-                        }
-                    }
-                    Event::ChannelData(data) if data.id == input => match data.data.first() {
-                        Some(&0x90) => acks.push(StateAck::decode(&data.data).expect("an ack")),
-                        _ => older_messages += 1,
-                    },
-                    _ => {}
-                }
-                continue;
-            }
-            Output::Timeout(t) => t,
-        };
-        let wait = timeout
-            .saturating_duration_since(Instant::now())
-            .clamp(Duration::from_millis(1), Duration::from_millis(10));
-        socket.set_read_timeout(Some(wait)).unwrap();
-        match socket.recv_from(&mut buf) {
-            Ok((n, source)) => {
-                let contents = buf[..n].try_into().unwrap();
-                let receive =
-                    Receive { proto: Protocol::Udp, source, destination: local, contents };
-                rtc.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
-            }
-            Err(_) => rtc.handle_input(Input::Timeout(Instant::now())).unwrap(),
-        }
-    }
-
-    let link = link.expect("the link check's result, on the control channel");
-    assert_eq!(video_before_link, Some(0), "video sent while checking the connection: {link:?}");
-    let pipeline = pipelines.first().expect("the pipeline, on the control channel");
-    assert_eq!(pipeline.video.codec, "vp9");
-    assert!(pipelines.iter().all(|p| p.link.is_none()), "the link goes on its own");
-    // Once per change, not every 2 s: far fewer than one per 2 s of play would be.
-    assert!(
-        pipelines.len() <= 3,
-        "{} pipelines: resent rather than sent on change",
-        pipelines.len()
-    );
-    assert_eq!(older_messages, 0, "nothing in the older format on the input channel");
-    assert!(acks.len() >= 5, "{} acks", acks.len());
-    for ack in &acks {
-        assert!(ack.seq >= 1 && ack.seq <= seq);
-        assert_eq!(ack.client_time_ms, ack.seq * 10, "client time echoed");
-    }
-    assert!(
-        paused_frames <= 1,
-        "still {paused_frames} video frames per 300 ms after pausing on the control channel"
     );
 }
 
@@ -1051,7 +900,7 @@ const STARTUP_ACKS: usize = 2;
 
 /// Emulated frames per video frame received, between the acks `from` and `to` (exclusive): how
 /// far the game moved against how many frames were shown meanwhile. 0 if there are too few.
-fn frames_per_shown(acks: &[InputAck], video: &[usize], from: usize, to: usize) -> f64 {
+fn frames_per_shown(acks: &[StateAck], video: &[usize], from: usize, to: usize) -> f64 {
     if to < from + 2 || to > acks.len() {
         return 0.0;
     }

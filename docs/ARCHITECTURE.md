@@ -70,7 +70,8 @@ SovEmu/
     SovEmu.TestCore/         deterministic cdylib core for tests                     [Phase 0]
     SovEmu.Worker/           per-session binary (headless now, WebRTC later)         [Phase 0]
     SovEmu.Media/            pixels→I420/I444, VP9 (libvpx), Opus, resampling        [Phase 1]
-    SovEmu.Protocol/         wire formats: input packets, signalling                 [Phase 1]
+    SovEmu.Protocol/         the gameplay contract: DataChannel messages, signalling [Phase 1]
+    SovEmu.Ipc/              server ↔ worker messages, advertised addresses
     SovEmu.Server/           axum: web client + API, auth, SQLite, orchestration     [Phase 2]
   SovEmu.Web/                submodule: Vite + React + TanStack Router (Radix UI), static; the image
                              takes its release (versions.json, scripts/fetch-web.sh)
@@ -108,7 +109,7 @@ the SQLite database, scans the library, and runs game sessions. Each session is 
 an id) and reads replies and events from its stdout: replies `answer`, `done` and `error`; while
 it loads, `progress`, `options`, then `ready` or `failed`; while it plays, `client_connected`,
 `client_disconnected`, `pipeline`, `health` and `client_stats`; and `exiting` as it leaves
-(`SovEmu.Protocol/src/ipc.rs`). The worker exits when stdin closes, so a crashed server never leaves
+(`SovEmu.Ipc`). The worker exits when stdin closes, so a crashed server never leaves
 orphans. It also exits on `shutdown` or after the idle timeout. A user has at most one session.
 Each session gets one UDP port from a fixed range, so the container publishes that range.
 

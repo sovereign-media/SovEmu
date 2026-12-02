@@ -168,7 +168,7 @@ pub(crate) fn run(args: SessionArgs) -> Result<()> {
                 StreamEvent::ClientDisconnected => Reply::ClientDisconnected,
                 StreamEvent::Pipeline(pipeline) => Reply::Pipeline { pipeline },
                 StreamEvent::Health(health) => Reply::Health { health },
-                StreamEvent::ClientStats(stats) => Reply::ClientStats { stats },
+                StreamEvent::ClientStats(stats, facts) => Reply::ClientStats { stats, facts },
             })
         },
         idle,

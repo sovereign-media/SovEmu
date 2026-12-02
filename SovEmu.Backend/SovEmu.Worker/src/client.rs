@@ -5,31 +5,22 @@
 //! input already lapsed), takes the client's stats as they come ([`Heard::Stats`]), and hands
 //! over what the client is to be told: the ack after a frame ([`Client::ack`]), the link check
 //! ([`Client::send_link`]) and the pipeline ([`Client::send_pipeline`]). Which channel each goes
-//! on, in which format and how often is decided here, by what the client opened: a client with a
-//! `control` channel speaks revision 2, one without speaks the messages that came before it.
+//! on, and in which format, is decided here.
 
 use std::time::{Duration, Instant};
 
-use sovemu_protocol::input::Analog;
 use sovemu_protocol::{
-    CONTROL_CHANNEL, ClientFacts, ClientMessage, ClientStats, ControlIn, ControlOut,
-    ControllerState, INPUT_CHANNEL, InputAck, Link, Pipeline, StateAck, seq_is_newer,
+    Analog, CONTROL_CHANNEL, ClientFacts, ClientStats, ControlIn, ControlOut, ControllerState,
+    INPUT_CHANNEL, Link, Pipeline, StateAck, seq_is_newer,
 };
 use sovemu_retro_host::AnalogSticks;
 use str0m::Rtc;
 use str0m::channel::{ChannelData, ChannelId};
 
-/// Fast-forward, rewind and (before revision 2) pause lapse after half a second without a
-/// refresh, whatever `--input-lapse-ms` says. A lost button release is put right by the next
-/// 100 ms refresh, which carries every button; the lapse only matters once the client goes
-/// quiet. Before revision 2, clients stopped sending hotkeys once none was held, so a lost
-/// release was put right only by the lapse: a longer one would leave a game fast-forwarding or
-/// rewinding longer after the player let go.
+/// Fast-forward and rewind lapse after half a second without a refresh, whatever
+/// `--input-lapse-ms` says: a longer lapse would leave a game fast-forwarding or rewinding
+/// longer after a client that went quiet let go.
 const HOTKEY_LAPSE: Duration = Duration::from_millis(500);
-
-/// Without a change, the pipeline goes to a client with no control channel this often: its
-/// input channel drops what it loses, so a lost one is replaced soon.
-const PIPELINE_RESEND: Duration = Duration::from_secs(2);
 
 /// What the client holds, as the game should take it now.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -51,8 +42,8 @@ pub(crate) enum Heard {
     Nothing,
     /// New controller state: the client is playing.
     Input,
-    /// The client's view of the stream, its facts filled in.
-    Stats(Box<ClientStats>),
+    /// The client's measurements, with the facts it sent once.
+    Stats(Box<ClientStats>, ClientFacts),
 }
 
 /// One client's end of the session.
@@ -62,10 +53,8 @@ pub(crate) struct Client {
     control: Option<ChannelId>,
     /// How long held buttons and sticks outlast the client's last refresh ([`input_lapsed`]).
     lapse: Duration,
-    /// The newest packets taken: buttons (`0x01` or `0x10`) and, before revision 2, sticks
-    /// (`0x03`), each numbered on its own.
+    /// The newest controller state taken.
     input_seq: Newest,
-    analog_seq: Newest,
     buttons: Vec<u16>,
     buttons_at: Instant,
     analog: Vec<AnalogSticks>,
@@ -73,24 +62,14 @@ pub(crate) struct Client {
     analog_at: Option<Instant>,
     fast_forward: bool,
     rewind: bool,
-    /// Before revision 2, pause was a hotkey, refreshed like the others.
-    hotkey_pause: bool,
     hotkeys_at: Option<Instant>,
     /// Paused on the control channel, until it says otherwise or closes.
-    control_paused: bool,
+    paused: bool,
     facts: ClientFacts,
-    pending_ack: Option<PendingAck>,
-    /// When the pipeline last went to the client (none: it is due).
-    pipeline_sent_at: Option<Instant>,
-}
-
-/// The packet a frame took, acked once that frame has run, in the packet's own format.
-#[derive(Debug, Clone, Copy)]
-enum PendingAck {
-    /// `0x01`, acked with `0x81`: seq and client time.
-    Input(u32, u32),
-    /// `0x10`, acked with `0x90`.
-    State(u32, u32),
+    /// The newest state a frame is to acknowledge: its seq and the client's time.
+    pending_ack: Option<(u32, u32)>,
+    /// The pipeline is due on the control channel (it changed, or the channel has just opened).
+    pipeline_due: bool,
 }
 
 impl Client {
@@ -100,19 +79,17 @@ impl Client {
             control: None,
             lapse,
             input_seq: Newest::default(),
-            analog_seq: Newest::default(),
             buttons: Vec::new(),
             buttons_at: Instant::now(),
             analog: Vec::new(),
             analog_at: None,
             fast_forward: false,
             rewind: false,
-            hotkey_pause: false,
             hotkeys_at: None,
-            control_paused: false,
+            paused: false,
             facts: ClientFacts::default(),
             pending_ack: None,
-            pipeline_sent_at: None,
+            pipeline_due: true,
         }
     }
 
@@ -124,7 +101,7 @@ impl Client {
             CONTROL_CHANNEL => self.control = Some(id),
             _ => return false,
         }
-        self.pipeline_sent_at = None;
+        self.pipeline_due = true;
         true
     }
 
@@ -135,10 +112,10 @@ impl Client {
             tracing::warn!("input channel closed: releasing held input");
             self.input = None;
             self.release();
-            (self.fast_forward, self.rewind, self.hotkey_pause) = (false, false, false);
+            (self.fast_forward, self.rewind) = (false, false);
         } else if Some(id) == self.control {
             self.control = None;
-            self.control_paused = false;
+            self.paused = false;
         }
     }
 
@@ -172,41 +149,16 @@ impl Client {
         }
     }
 
-    /// A binary message from the input channel, of either revision.
+    /// A binary message from the input channel: the controller state, taken if it is newer
+    /// than the last.
     fn on_input(&mut self, bytes: &[u8], now: Instant) -> Heard {
-        match ClientMessage::decode(bytes) {
-            Ok(ClientMessage::State(state)) => self.state(state, now),
-            Ok(ClientMessage::Input(packet)) => {
-                if !self.input_seq.take(packet.seq) {
-                    return Heard::Nothing;
-                }
-                self.buttons = packet.ports;
-                self.buttons_at = now;
-                self.pending_ack = Some(PendingAck::Input(packet.seq, packet.client_time_ms));
-                Heard::Input
-            }
-            Ok(ClientMessage::Hotkeys(h)) => {
-                (self.fast_forward, self.rewind, self.hotkey_pause) =
-                    (h.fast_forward, h.rewind, h.pause);
-                self.hotkeys_at = Some(now);
-                Heard::Nothing
-            }
-            Ok(ClientMessage::Analog(a)) => {
-                if self.analog_seq.take(a.seq) {
-                    self.sticks(&a.ports, now);
-                }
-                Heard::Nothing
-            }
-            Ok(ClientMessage::Stats(stats)) => self.stats(*stats),
+        let state = match ControllerState::decode(bytes) {
+            Ok(state) => state,
             Err(e) => {
                 tracing::debug!(error = %e, "bad input message");
-                Heard::Nothing
+                return Heard::Nothing;
             }
-        }
-    }
-
-    /// Revision 2's whole controller state (`0x10`), if it is newer than the last.
-    fn state(&mut self, state: ControllerState, now: Instant) -> Heard {
+        };
         if !self.input_seq.take(state.seq) {
             return Heard::Nothing;
         }
@@ -215,7 +167,7 @@ impl Client {
         (self.fast_forward, self.rewind) = (state.fast_forward, state.rewind);
         self.hotkeys_at = Some(now);
         self.sticks(state.analog.as_deref().unwrap_or_default(), now);
-        self.pending_ack = Some(PendingAck::State(state.seq, state.client_time_ms));
+        self.pending_ack = Some((state.seq, state.client_time_ms));
         Heard::Input
     }
 
@@ -230,24 +182,12 @@ impl Client {
 
     fn control_message(&mut self, message: ControlIn) -> Heard {
         match message {
-            ControlIn::Pause { paused } => self.control_paused = paused,
+            ControlIn::Pause { paused } => self.paused = paused,
             ControlIn::Facts(facts) => self.facts = facts,
-            ControlIn::Stats(stats) => return self.stats(*stats),
+            ControlIn::Stats(stats) => return Heard::Stats(stats, self.facts.clone()),
             ControlIn::Unknown => {}
         }
         Heard::Nothing
-    }
-
-    /// Stats with the facts the client sent once filled in: the server and the log see one
-    /// record, whichever revision the client speaks.
-    fn stats(&self, mut stats: ClientStats) -> Heard {
-        if stats.decoder.is_none() {
-            stats.decoder.clone_from(&self.facts.decoder);
-        }
-        stats.low_latency_decode = stats.low_latency_decode.or(self.facts.low_latency_decode);
-        stats.game_mode = stats.game_mode.or(self.facts.game_mode);
-        stats.wifi_lock = stats.wifi_lock.or(self.facts.wifi_lock);
-        Heard::Stats(Box::new(stats))
     }
 
     /// What the client holds now. Held input it has stopped refreshing is let go first, and
@@ -268,12 +208,12 @@ impl Client {
             analog: self.analog.clone(),
             fast_forward: hotkeys && self.fast_forward,
             rewind: hotkeys && self.rewind,
-            paused: (hotkeys && self.hotkey_pause) || self.control_paused,
+            paused: self.paused,
         }
     }
 
-    /// Lets go of every button and stick. Hotkeys (pause among them) lapse on their own: a
-    /// lapse of buttons must not unpause a game whose menu is still open.
+    /// Lets go of every button and stick. Fast-forward and rewind lapse on their own, and a
+    /// pause holds until the client clears it or its control channel closes.
     fn release(&mut self) {
         self.buttons.clear();
         self.analog.clear();
@@ -284,72 +224,33 @@ impl Client {
     /// video goes out, so the first frame the client shows after the ack is the one that
     /// shows the input.
     pub(crate) fn ack(&mut self, rtc: &mut Rtc, frame: u64) {
-        let (Some(pending), Some(id)) = (self.pending_ack.take(), self.input) else { return };
-        let Some(mut channel) = rtc.channel(id) else { return };
-        let _ = match pending {
-            PendingAck::Input(seq, client_time_ms) => {
-                channel.write(true, &InputAck { seq, client_time_ms, frame: frame as u32 }.encode())
-            }
-            PendingAck::State(seq, client_time_ms) => {
-                channel.write(true, &StateAck { seq, client_time_ms }.encode())
-            }
-        };
-    }
-
-    /// Tells the client how the check of its link goes: on its control channel, or as a `0x83`
-    /// (which a client with a control channel ignores).
-    pub(crate) fn send_link(&self, rtc: &mut Rtc, link: &Link) {
-        if let Some(id) = self.control
-            && let Some(mut channel) = rtc.channel(id)
-        {
-            let _ = channel.write(false, ControlOut::Link(link.clone()).encode().as_bytes());
-        } else if let Some(id) = self.input
-            && let Some(mut channel) = rtc.channel(id)
-        {
-            let _ = channel.write(true, &link.encode());
-        }
-    }
-
-    /// The finished check's result changed (its path): a client with a control channel is
-    /// told again; the pipeline carries it to one without.
-    pub(crate) fn link_changed(&self, rtc: &mut Rtc, link: &Link) {
-        if self.control.is_some() {
-            self.send_link(rtc, link);
-        }
-    }
-
-    /// Sends the pipeline if it is due: on the control channel when it `changed` (without the
-    /// link, which goes on its own); else on the input channel then and every
-    /// [`PIPELINE_RESEND`], the link inside.
-    pub(crate) fn send_pipeline(
-        &mut self,
-        rtc: &mut Rtc,
-        pipeline: &Pipeline,
-        changed: bool,
-        now: Instant,
-    ) {
-        if changed {
-            self.pipeline_sent_at = None;
-        }
-        if let Some(id) = self.control {
-            if self.pipeline_sent_at.is_none()
-                && let Some(mut channel) = rtc.channel(id)
-            {
-                let message = Pipeline { link: None, ..pipeline.clone() };
-                let text = ControlOut::Pipeline(Box::new(message)).encode();
-                let _ = channel.write(false, text.as_bytes());
-                self.pipeline_sent_at = Some(now);
-            }
+        let (Some((seq, client_time_ms)), Some(id)) = (self.pending_ack.take(), self.input) else {
             return;
+        };
+        if let Some(mut channel) = rtc.channel(id) {
+            let ack = StateAck { seq, client_time_ms, frame: frame as u32 };
+            let _ = channel.write(true, &ack.encode());
         }
-        let due = self.pipeline_sent_at.is_none_or(|at| now.duration_since(at) >= PIPELINE_RESEND);
-        if due
-            && let Some(id) = self.input
-            && let Some(mut channel) = rtc.channel(id)
-        {
-            let _ = channel.write(true, &pipeline.encode());
-            self.pipeline_sent_at = Some(now);
+    }
+
+    /// Tells the client how the check of its link goes.
+    pub(crate) fn send_link(&self, rtc: &mut Rtc, link: &Link) {
+        self.send(rtc, &ControlOut::Link(link.clone()));
+    }
+
+    /// Sends the pipeline when it `changed`, or once the control channel has opened.
+    pub(crate) fn send_pipeline(&mut self, rtc: &mut Rtc, pipeline: &Pipeline, changed: bool) {
+        self.pipeline_due |= changed;
+        if self.pipeline_due && self.send(rtc, &ControlOut::Pipeline(Box::new(pipeline.clone()))) {
+            self.pipeline_due = false;
         }
+    }
+
+    /// Writes `message` on the control channel; whether it is open.
+    fn send(&self, rtc: &mut Rtc, message: &ControlOut) -> bool {
+        let Some(mut channel) = self.control.and_then(|id| rtc.channel(id)) else { return false };
+        let _ = channel.write(false, message.encode().as_bytes());
+        true
     }
 }
 
@@ -449,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_revision_2_state_is_taken_whole_and_only_if_newer() {
+    fn a_state_is_taken_whole_and_only_if_newer() {
         let mut client = Client::new(Duration::from_millis(500));
         let t = Instant::now();
         let stick = Analog { left: (1000, -2000), ..Analog::default() };
@@ -467,7 +368,7 @@ mod tests {
         let c = client.controls(t);
         assert_eq!(c.buttons, [0]);
         assert!(c.analog.is_empty());
-        // Fast-forward and rewind ride in the state, and lapse like the hotkeys did.
+        // Fast-forward and rewind ride in the state, and lapse after half a second.
         let ff = ControllerState {
             seq: 4,
             client_time_ms: 0,
@@ -501,28 +402,10 @@ mod tests {
         let mut client = Client::new(Duration::from_millis(500));
         let facts = r#"{"type":"facts","decoder":"c2.vp9","game_mode":true}"#;
         client.on_control(facts.as_bytes());
-        let Heard::Stats(stats) = client.on_control(br#"{"type":"stats","fps":60}"#) else {
+        let Heard::Stats(stats, facts) = client.on_control(br#"{"type":"stats","fps":60}"#) else {
             panic!("stats")
         };
-        assert_eq!((stats.fps, stats.decoder.as_deref()), (Some(60.0), Some("c2.vp9")));
-        assert_eq!((stats.game_mode, stats.wifi_lock), (Some(true), None));
-    }
-
-    #[test]
-    fn an_older_client_is_still_understood() {
-        use sovemu_protocol::{AnalogPacket, Hotkeys, InputPacket};
-        let mut client = Client::new(Duration::from_millis(500));
-        let t = Instant::now();
-        let input = InputPacket { seq: 1, client_time_ms: 5, ports: vec![1 << 8] };
-        assert!(matches!(client.on_input(&input.encode(), t), Heard::Input));
-        let pause = Hotkeys { pause: true, ..Hotkeys::default() };
-        client.on_input(&pause.encode(), t);
-        let stick = Analog { right: (5, 5), ..Analog::default() };
-        client.on_input(&AnalogPacket { seq: 1, ports: vec![stick] }.encode(), t);
-        let c = client.controls(t);
-        assert_eq!((c.buttons.as_slice(), c.paused), (&[1u16 << 8][..], true));
-        assert_eq!(c.analog[0].right, (5, 5));
-        // Its pause was a hotkey: it lapses unless refreshed.
-        assert!(!client.controls(t + HOTKEY_LAPSE).paused);
+        assert_eq!((stats.fps, facts.decoder.as_deref()), (Some(60.0), Some("c2.vp9")));
+        assert_eq!((facts.game_mode, facts.wifi_lock), (Some(true), None));
     }
 }

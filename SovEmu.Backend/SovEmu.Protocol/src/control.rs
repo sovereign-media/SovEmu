@@ -4,13 +4,163 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::input::{ClientStats, DecodeError, Link, Pipeline};
+use crate::DecodeError;
 
-/// The label of the ordered, reliable DataChannel a client opens beside [`crate::INPUT_CHANNEL`].
+/// The label of the ordered, reliable DataChannel a client opens beside [`crate::INPUT_CHANNEL`],
+/// for what must arrive.
 pub const CONTROL_CHANNEL: &str = "control";
 
 /// The longest control message accepted, in bytes.
 pub const MAX_CONTROL_LEN: usize = 16 * 1024;
+
+/// The client's measurements of the stream, once a second, for adapting the bitrate to them and
+/// for the worker's log. What the client knows of itself goes once, as [`ClientFacts`].
+/// Times in milliseconds, rates in kbit/s; `None` where the client has no value (yet).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientStats {
+    /// Button to pixel, as the overlay estimates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate_ms: Option<f64>,
+    /// Button to frame, measured: from sending an input to the first frame handed to the
+    /// screen after its ack (which the worker sends just before that frame's video). Median of
+    /// recent inputs; the display's own lag comes on top.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_to_frame_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_rtt_p50_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_rtt_p95_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_rtt_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jitter_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Frames decoded per second.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kbps: Option<f64>,
+    /// Video and audio packets lost, since the stream began. WebRTC's count is signed and goes
+    /// negative when duplicates outnumber losses: read as 0, never a reason to drop the message.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "count")]
+    pub packets_lost: Option<u64>,
+    /// Video frames dropped (not decoded in time, or not shown), since the stream began.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "count")]
+    pub frames_dropped: Option<u64>,
+    /// How the client reaches the worker, from its selected candidate pair: `direct` (its own
+    /// address, or one a STUN server saw), or through the relay over `relay-udp`, `relay-tcp`
+    /// or `relay-tls`. Only the client can tell the relay's transports apart: the relay
+    /// forwards UDP to the worker whichever the client used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// A count a client may send signed: a negative one is read as 0.
+fn count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    Ok(Option::<i64>::deserialize(deserializer)?.map(|n| n.max(0).unsigned_abs()))
+}
+
+/// How the worker makes the stream, for the client's stats panel and the admin's sessions page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pipeline {
+    /// The OpenGL renderer a 3D core draws with (`Mesa Intel(R) Iris(R) Xe Graphics`); none for
+    /// a core that draws its frames on the CPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<String>,
+    /// The renderer is the software one (llvmpipe), not a GPU.
+    pub renderer_software: bool,
+    pub video: VideoPath,
+    pub audio: AudioPath,
+    /// Frames the picture runs ahead of the game (0: off).
+    pub run_ahead: u32,
+}
+
+/// The video half of a [`Pipeline`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoPath {
+    /// `vp9`.
+    pub codec: String,
+    /// `libvpx`.
+    pub encoder: String,
+    /// The encoder runs on a GPU.
+    pub hardware: bool,
+    /// Encoders tried before this one, in order, and why each was given up.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<Fallback>,
+    /// The encoded picture, before the client scales it.
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    /// The video bitrate, kbit/s, as last told to the player: it moves in steps worth telling
+    /// (see the worker's `adapt`), not with every small change, so a client shows a notice
+    /// when it differs from the one before. 0: not known (a worker that predates it).
+    pub kbps: u32,
+    /// What held the bitrate down when it last fell: `connection` (the send-bandwidth
+    /// estimate) or `client` (its decoder was falling behind); empty when it has not fallen.
+    pub limited_by: String,
+    /// The send-bandwidth estimate now, kbit/s, video and audio together (0: not known).
+    pub estimate_kbps: u32,
+}
+
+/// The check of the player's connection before a game starts: a `link` message.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    /// `probing`, then `done`.
+    pub state: String,
+    /// How long the check has run, and may run, milliseconds.
+    pub elapsed_ms: u32,
+    pub budget_ms: u32,
+    /// Where the link goes: `lan` (the same network), `direct` (from elsewhere, straight to
+    /// the server), or through the relay, `relay-udp`, `relay-tcp` or `relay-tls` (just `relay`
+    /// until the client has said which). Empty while not known.
+    pub path: String,
+    /// The send-bandwidth estimate, kbit/s, video and audio together.
+    pub estimate_kbps: u32,
+    /// The video rate the stream starts at, kbit/s, once done.
+    pub start_kbps: u32,
+    /// The best round trip seen during the check, milliseconds: the worker's own (from the
+    /// client's receiver reports) or the client's reported one, whichever was lower.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtt_ms: Option<f64>,
+    /// Why the check ended: `ceiling` (the estimate reached the most the stream may use),
+    /// `steady` (it stopped rising), `trouble` (loss or a rising round trip), `budget` (out of
+    /// time), `unavailable` (the link cannot be probed) or `off` (turned off). Empty while
+    /// probing.
+    pub stopped_by: String,
+}
+
+impl Link {
+    pub const PROBING: &str = "probing";
+    pub const DONE: &str = "done";
+}
+
+/// An encoder given up, and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fallback {
+    pub encoder: String,
+    pub reason: String,
+}
+
+/// The audio half of a [`Pipeline`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioPath {
+    /// `opus`.
+    pub codec: String,
+    /// The core's own sample rate, resampled to 48 kHz.
+    pub source_hz: f64,
+    pub kbps: u32,
+}
 
 /// Client → worker.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

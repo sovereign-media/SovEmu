@@ -777,14 +777,16 @@ async fn begins_a_game_and_names_it_once_ready() {
     h.sign_up_admin().await;
     let id = h.games("nes").await[0]["id"].as_i64().unwrap();
     let begin = "mutation($game: Int!, $start: String!, $slot: Int) {
-        beginSession(gameId: $game, startId: $start, slot: $slot) { phase session { id } } }";
+        beginSession(gameId: $game, startId: $start, slot: $slot) {
+            phase session { id } iceServers { urls username credential } } }";
     let progress = "query($id: String!) { startProgress(startId: $id) { phase error
-        session { id core width height discs disc iceServers { urls username credential } } } }";
+        session { id core width height discs disc } } }";
 
     let first =
         h.ok(begin, json!({"game": id, "start": "begin-start-1"})).await["beginSession"].clone();
     assert_ne!(first["phase"], "READY", "it answers before the game is up: {first}");
     assert_eq!(first["session"], Value::Null);
+    assert!(first["iceServers"].is_array(), "the ICE servers come at once: {first}");
     let ready = async {
         loop {
             let p = h.ok(progress, json!({"id": "begin-start-1"})).await["startProgress"].clone();
@@ -799,7 +801,6 @@ async fn begins_a_game_and_names_it_once_ready() {
     let session = &status["session"];
     assert_eq!(session["core"], "SovEmu Test Core");
     assert_eq!((session["width"].clone(), session["height"].clone()), (json!(256), json!(224)));
-    assert!(session["iceServers"].is_array(), "{session}");
     let current = h.ok("{ currentSession { id } }", json!({})).await;
     assert_eq!(current["currentSession"]["id"], session["id"]);
 
