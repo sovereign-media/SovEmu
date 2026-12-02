@@ -113,7 +113,7 @@ impl From<crate::settings::SystemSettings> for EmulatorSettings {
             environment: s.environment,
             run_ahead: RunAheadSetting {
                 frames: s.run_ahead.frames as i32,
-                max: sovemu_protocol::ipc::MAX_RUN_AHEAD as i32,
+                max: sovemu_ipc::MAX_RUN_AHEAD as i32,
                 source: s.run_ahead.source.into(),
                 supported: s.run_ahead.supported,
             },

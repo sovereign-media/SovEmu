@@ -196,8 +196,8 @@ pub(super) struct StreamHealth {
     pub(super) largest_frame: f64,
 }
 
-impl From<&sovemu_protocol::ipc::SessionHealth> for StreamHealth {
-    fn from(h: &sovemu_protocol::ipc::SessionHealth) -> Self {
+impl From<&sovemu_ipc::SessionHealth> for StreamHealth {
+    fn from(h: &sovemu_ipc::SessionHealth) -> Self {
         Self {
             fps: h.fps,
             overran: h.overran,

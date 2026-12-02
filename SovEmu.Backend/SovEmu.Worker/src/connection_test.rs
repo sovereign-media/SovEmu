@@ -3,7 +3,7 @@
 //! any STUN or TURN server the clients are given) before anyone tries to play.
 //!
 //! It is answered exactly as a game is: full ICE, a host candidate at the advertised address (and
-//! the IPv6 one, where the host has it), the public address STUN finds, the server's offer and answer in JSON lines ([`sovemu_protocol::ipc`]): one
+//! the IPv6 one, where the host has it), the public address STUN finds, the server's offer and answer in JSON lines ([`sovemu_ipc`]): one
 //! [`Request::Offer`] on stdin, one [`Reply::Answer`] (or [`Reply::Error`]) on stdout. Whatever
 //! the browser sends on a data channel comes straight back, so it can time the round trip
 //! through the same path a game's input takes. The browser reads the path itself (direct, or
@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use sovemu_protocol::ipc::{Reply, Request};
+use sovemu_ipc::{Reply, Request};
 use sovemu_protocol::{SdpKind, SessionDescription};
 use str0m::change::SdpOffer;
 use str0m::net::{Protocol, Receive};

@@ -7,7 +7,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use sovemu_protocol::ipc::{Reply, Request};
+use sovemu_ipc::{Reply, Request};
 use sovemu_protocol::{SdpKind, SessionDescription};
 use str0m::change::SdpAnswer;
 use str0m::net::{Protocol, Receive};

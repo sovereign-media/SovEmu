@@ -49,7 +49,7 @@ pub(crate) async fn start(config: &Config) -> Result<Option<Arc<RelayState>>> {
             .into_bytes();
     let bound = SocketAddr::new(config.udp_bind, config.udp_ports.0);
     let peers = sovemu_relay::Peers {
-        advertised: sovemu_protocol::net::advertised_addr(config.advertise_ip, bound).ip(),
+        advertised: sovemu_ipc::net::advertised_addr(config.advertise_ip, bound).ip(),
         bind: config.udp_bind,
         ports: config.udp_ports,
     };

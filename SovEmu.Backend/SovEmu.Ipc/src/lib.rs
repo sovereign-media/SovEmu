@@ -1,3 +1,8 @@
+//! What the server and a session's worker agree on, and nobody else: the messages they exchange
+//! (one JSON object per line on the worker's stdin and stdout), and in [`net`] the addresses a
+//! session advertises. The client contract is `sovemu-protocol`; the worker relays parts of it
+//! (the client's offer, its stats, the pipeline) to the server as they are.
+//!
 //! Server ↔ worker messages: one JSON object per line on the worker's stdin and stdout.
 //!
 //! The server starts `sovemu-worker session …` per game session. Requests carry an `id` the
@@ -7,7 +12,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ClientStats, Pipeline, SessionDescription};
+use sovemu_protocol::{ClientStats, Pipeline, SessionDescription};
+
+pub mod net;
 
 /// The most frames a session's picture may run ahead of the game (`sovemu-worker session
 /// --run-ahead`): beyond it, games visibly skip ahead. The server refuses more; the worker clamps.
@@ -231,7 +238,7 @@ pub enum ExitReason {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SdpKind;
+    use sovemu_protocol::SdpKind;
 
     #[test]
     fn json_shapes() {

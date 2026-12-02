@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use sovemu_protocol::ipc::LoadPhase;
+use sovemu_ipc::LoadPhase;
 
 /// Receives `(phase, bytes read in it so far, bytes it will read)`; called from a sampling
 /// thread as well as the loading one.

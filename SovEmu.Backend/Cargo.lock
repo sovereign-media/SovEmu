@@ -3910,6 +3910,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sovemu-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sovemu-protocol",
+]
+
+[[package]]
 name = "sovemu-library"
 version = "0.1.0"
 dependencies = [
@@ -4015,6 +4024,7 @@ dependencies = [
  "serde_json",
  "sovemu-assets",
  "sovemu-identity",
+ "sovemu-ipc",
  "sovemu-library",
  "sovemu-port-mapping",
  "sovemu-protocol",
@@ -4040,6 +4050,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "sovemu-ipc",
  "sovemu-library",
  "sovemu-protocol",
  "tokio",
@@ -4066,6 +4077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2",
+ "sovemu-ipc",
  "sovemu-media",
  "sovemu-protocol",
  "sovemu-retro-host",

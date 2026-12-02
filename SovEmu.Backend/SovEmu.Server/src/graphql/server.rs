@@ -581,7 +581,7 @@ impl ServerQuery {
             headers.get(name).and_then(|h| h.to_str().ok()).map(str::to_owned)
         };
         let bound = std::net::SocketAddr::new(config.udp_bind, config.udp_ports.0);
-        let advertised = sovemu_protocol::net::advertised_addr(config.advertise_ip, bound).ip();
+        let advertised = sovemu_ipc::net::advertised_addr(config.advertise_ip, bound).ip();
         // What a player is given (the relay's credentials are the admin's own, never shown).
         let ice_servers = crate::relay::ice_servers(
             config,

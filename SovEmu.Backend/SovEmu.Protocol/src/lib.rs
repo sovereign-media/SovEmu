@@ -1,8 +1,7 @@
-//! Wire formats shared by the SovEmu worker, server and clients.
-//!
-//! Every client (web, Android, iOS) implements these byte-for-byte, so this crate is the
-//! reference: change a format here and in every client in the same release, and bump
-//! [`INPUT_VERSION`] if old clients would misread it.
+//! The gameplay contract (`docs/GAMEPLAY.md`): what a client and a session's worker exchange,
+//! and nothing else. Every client (web, Android, iOS, and any other) implements these formats,
+//! so this crate is the reference: change one here, in `vectors.json` and in every client
+//! together. What the server and its workers say to each other is `sovemu-ipc`.
 //!
 //! - [`controller`]: the `input` DataChannel's messages since revision 2 of the gameplay
 //!   contract (`docs/GAMEPLAY.md`): the controller state and its ack.
@@ -10,14 +9,10 @@
 //! - [`input`]: the `input` DataChannel's messages before revision 2, which the worker still
 //!   serves to clients that open no `control` channel.
 //! - [`signal`]: the JSON session descriptions exchanged to set up the peer connection.
-//! - [`ipc`]: the JSON lines the server and a session's worker exchange over stdin/stdout.
-//! - [`net`]: the addresses clients send a session's media to (IPv4, and IPv6 where there is one).
 
 pub mod control;
 pub mod controller;
 pub mod input;
-pub mod ipc;
-pub mod net;
 pub mod signal;
 #[cfg(test)]
 mod vectors;

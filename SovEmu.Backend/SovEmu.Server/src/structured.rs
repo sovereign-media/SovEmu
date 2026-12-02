@@ -197,7 +197,7 @@ pub(crate) fn systems(vars: &[(String, String)]) -> Result<BTreeMap<String, Syst
 
 /// Frames of run-ahead for `system`: 0 to [`MAX_RUN_AHEAD`], and only where it can keep up.
 fn parse_run_ahead(var: &str, system: &str, value: &str) -> Result<u32> {
-    use sovemu_protocol::ipc::MAX_RUN_AHEAD;
+    use sovemu_ipc::MAX_RUN_AHEAD;
     let frames: u32 = value
         .trim()
         .parse()

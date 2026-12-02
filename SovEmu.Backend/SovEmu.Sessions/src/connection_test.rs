@@ -7,8 +7,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sovemu_ipc::{Reply, Request};
 use sovemu_protocol::SessionDescription;
-use sovemu_protocol::ipc::{Reply, Request};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::Error;

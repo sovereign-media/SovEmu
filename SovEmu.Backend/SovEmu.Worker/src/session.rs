@@ -1,6 +1,6 @@
 //! `sovemu-worker session`: one game session driven by `sovemu-server`.
 //!
-//! The server talks to the worker in JSON lines ([`sovemu_protocol::ipc`]): requests on stdin,
+//! The server talks to the worker in JSON lines ([`sovemu_ipc`]): requests on stdin,
 //! replies and events on stdout. Logs go to stderr, so stdout carries nothing but protocol:
 //! before the core loads, stdout is kept for the replies and descriptor 1 (where a core's
 //! `printf` goes) is pointed at stderr.
@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use sovemu_protocol::ipc::{ExitReason, Reply, Request};
+use sovemu_ipc::{ExitReason, Reply, Request};
 
 use crate::SessionArgs;
 use crate::stream::{self, Command, Session, SessionConfig, StreamEvent};

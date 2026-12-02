@@ -14,6 +14,7 @@
 //!   an admin can check a browser reaches the streams.
 
 mod adapt;
+mod client;
 mod connection_test;
 mod encoders;
 mod gpu;
@@ -49,7 +50,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use sovemu_protocol::net::Ipv6Advertise;
+use sovemu_ipc::net::Ipv6Advertise;
 use tracing_subscriber::EnvFilter;
 
 use crate::schedule::InputHold;

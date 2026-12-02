@@ -26,7 +26,7 @@ use crate::AppState;
 use crate::error::{ApiError, ApiResult};
 use sovemu_library::systems::System;
 
-pub(crate) use sovemu_protocol::ipc::{CoreCategory, CoreOption};
+pub(crate) use sovemu_ipc::{CoreCategory, CoreOption};
 
 /// What the probe says about a core.
 #[derive(Debug, Clone, Deserialize)]
@@ -302,7 +302,7 @@ async fn admin_run_ahead(db: &SqlitePool, system: &str) -> sqlx::Result<Option<u
             .bind(system)
             .fetch_optional(db)
             .await?;
-    Ok(frames.map(|f| f.clamp(0, i64::from(sovemu_protocol::ipc::MAX_RUN_AHEAD)) as u32))
+    Ok(frames.map(|f| f.clamp(0, i64::from(sovemu_ipc::MAX_RUN_AHEAD)) as u32))
 }
 
 fn environment_run_ahead(state: &AppState, system: &System) -> Option<u32> {
@@ -330,7 +330,7 @@ pub(crate) async fn set_run_ahead(
     }
     match frames {
         Some(frames) => {
-            let max = sovemu_protocol::ipc::MAX_RUN_AHEAD;
+            let max = sovemu_ipc::MAX_RUN_AHEAD;
             if frames > max {
                 return Err(ApiError::bad_request(format!("run-ahead: at most {max} frames")));
             }

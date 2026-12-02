@@ -62,18 +62,6 @@ pub struct ClientFacts {
     pub wifi_lock: Option<bool>,
 }
 
-impl ClientFacts {
-    /// `stats` with these facts filled in, for the server and the log, which see one record.
-    pub fn fill(&self, stats: &mut ClientStats) {
-        if stats.decoder.is_none() {
-            stats.decoder.clone_from(&self.decoder);
-        }
-        stats.low_latency_decode = stats.low_latency_decode.or(self.low_latency_decode);
-        stats.game_mode = stats.game_mode.or(self.game_mode);
-        stats.wifi_lock = stats.wifi_lock.or(self.wifi_lock);
-    }
-}
-
 /// Worker → client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -155,19 +143,5 @@ mod tests {
         assert!(matches!(ControlIn::decode(r#"{"paused":true}"#), Err(DecodeError::BadControl(_))));
         let long = format!(r#"{{"type":"facts","decoder":"{}"}}"#, "x".repeat(MAX_CONTROL_LEN));
         assert!(matches!(ControlIn::decode(&long), Err(DecodeError::BadControl(_))));
-    }
-
-    #[test]
-    fn facts_fill_the_stats_they_are_missing_from() {
-        let facts = ClientFacts {
-            decoder: Some("c2.vp9".into()),
-            game_mode: Some(true),
-            ..ClientFacts::default()
-        };
-        let mut stats = ClientStats { fps: Some(60.0), ..ClientStats::default() };
-        facts.fill(&mut stats);
-        assert_eq!(stats.decoder.as_deref(), Some("c2.vp9"));
-        assert_eq!(stats.game_mode, Some(true));
-        assert_eq!(stats.wifi_lock, None);
     }
 }

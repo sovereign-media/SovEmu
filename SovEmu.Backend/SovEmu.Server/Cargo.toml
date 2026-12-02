@@ -13,6 +13,7 @@ sovemu-assets = { path = "../SovEmu.Assets" }
 sovemu-identity = { path = "../SovEmu.Identity" }
 sovemu-library = { path = "../SovEmu.Library" }
 sovemu-sessions = { path = "../SovEmu.Sessions" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
 sovemu-protocol = { path = "../SovEmu.Protocol" }
 sovemu-port-mapping = { path = "../SovEmu.PortMapping" }
 sovemu-relay = { path = "../SovEmu.Relay" }

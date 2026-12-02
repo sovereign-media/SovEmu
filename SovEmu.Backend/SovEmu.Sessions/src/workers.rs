@@ -2,7 +2,7 @@
 //!
 //! Every session gets its own UDP port from a fixed range (publish that range from the
 //! container) and its own worker, so a crashing core takes down only its session. The server
-//! talks to a worker in JSON lines ([`sovemu_protocol::ipc`]), matching replies to requests by
+//! talks to a worker in JSON lines ([`sovemu_ipc`]), matching replies to requests by
 //! id. A user has at most one session: starting a game ends the previous one, and a user's
 //! starts run one at a time, so two quick starts never load two games side by side.
 //!
@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sovemu_protocol::ipc::SessionHealth;
-use sovemu_protocol::ipc::{CoreCategory, CoreOption};
-use sovemu_protocol::ipc::{ExitReason, Reply, Request};
+use sovemu_ipc::SessionHealth;
+use sovemu_ipc::{CoreCategory, CoreOption};
+use sovemu_ipc::{ExitReason, Reply, Request};
 use sovemu_protocol::{ClientStats, Pipeline, SessionDescription};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -48,7 +48,7 @@ pub struct WorkerConfig {
     pub bind_ip: IpAddr,
     pub advertise_ip: Option<IpAddr>,
     /// The IPv6 address sessions are offered at too (`SovEmu__Streaming__AdvertiseAddressV6`).
-    pub advertise_ipv6: sovemu_protocol::net::Ipv6Advertise,
+    pub advertise_ipv6: sovemu_ipc::net::Ipv6Advertise,
     /// STUN servers (`stun:host:port`) a session asks for its public address.
     pub stun_servers: Vec<String>,
     /// The public address the home router forwards to each session port, as the server last
@@ -1015,7 +1015,7 @@ impl Workers {
                         declared = Some((options, categories));
                     }
                     Ok(Reply::Progress { phase, read, total }) => {
-                        if phase == sovemu_protocol::ipc::LoadPhase::Content {
+                        if phase == sovemu_ipc::LoadPhase::Content {
                             content_from.get_or_insert_with(Instant::now);
                         }
                         if let Some(id) = &launch.start_id {
@@ -1190,7 +1190,7 @@ impl Workers {
         if let Some(ip) = self.config.advertise_ip {
             command.arg("--advertise-ip").arg(ip.to_string());
         }
-        if self.config.advertise_ipv6 != sovemu_protocol::net::Ipv6Advertise::Auto {
+        if self.config.advertise_ipv6 != sovemu_ipc::net::Ipv6Advertise::Auto {
             command.arg("--advertise-ipv6").arg(self.config.advertise_ipv6.to_string());
         }
         for server in &self.config.stun_servers {
@@ -1334,7 +1334,7 @@ done
             ports: (40000, 40001),
             bind_ip: "127.0.0.1".parse().unwrap(),
             advertise_ip: None,
-            advertise_ipv6: sovemu_protocol::net::Ipv6Advertise::Auto,
+            advertise_ipv6: sovemu_ipc::net::Ipv6Advertise::Auto,
             stun_servers: Vec::new(),
             forwarded: ForwardedPorts::default(),
             bios_dir: dir.join("bios"),
@@ -1472,8 +1472,8 @@ sleep 0.3
             "auto is the worker's own default"
         );
         for (setting, arg) in [
-            (sovemu_protocol::net::Ipv6Advertise::Off, "off"),
-            (sovemu_protocol::net::Ipv6Advertise::Address("2600::5".parse().unwrap()), "2600::5"),
+            (sovemu_ipc::net::Ipv6Advertise::Off, "off"),
+            (sovemu_ipc::net::Ipv6Advertise::Address("2600::5".parse().unwrap()), "2600::5"),
         ] {
             let set =
                 Workers::new(WorkerConfig { advertise_ipv6: setting, ..workers.config.clone() });
