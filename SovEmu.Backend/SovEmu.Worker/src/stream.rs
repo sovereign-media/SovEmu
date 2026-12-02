@@ -21,7 +21,8 @@ use sovemu_media::AudioEncoder;
 use sovemu_protocol::ipc::{CoreCategory, CoreOption, LoadPhase};
 use sovemu_protocol::ipc::{ExitReason, Request};
 use sovemu_protocol::{
-    ClientMessage, ClientStats, Hotkeys, INPUT_CHANNEL, InputAck, SdpKind, SessionDescription,
+    CONTROL_CHANNEL, ClientFacts, ClientMessage, ClientStats, ControlIn, ControlOut,
+    ControllerState, Hotkeys, INPUT_CHANNEL, InputAck, SdpKind, SessionDescription, StateAck,
     seq_is_newer,
 };
 use sovemu_retro_host::{
@@ -181,6 +182,9 @@ struct Peer {
     video: Option<(Mid, Pt)>,
     audio: Option<(Mid, Pt)>,
     input: Option<ChannelId>,
+    /// The ordered, reliable `control` channel (`docs/GAMEPLAY.md`): a client that opens it
+    /// gets the link check and the pipeline there, once each, and pauses there.
+    control: Option<ChannelId>,
     connected: bool,
     /// Where the client's packets last came from: its end of the selected pair (the relay's
     /// loopback address when it is relayed).
@@ -205,7 +209,7 @@ pub(crate) struct Session {
     /// The newest input (`0x01`) and stick (`0x03`) packets taken, from this client.
     input_seq: Newest,
     analog_seq: Newest,
-    pending_ack: Option<(u32, u32)>,
+    pending_ack: Option<PendingAck>,
     persist: Persist,
     rewind: Rewind,
     /// Frames emulated per tick while fast-forward is held.
@@ -270,6 +274,13 @@ pub(crate) struct Session {
     /// The check's result once done (for the pipeline), and when a `0x83` last went out.
     link: Option<Link>,
     link_sent_at: Option<Instant>,
+    /// The finished check's `path` changed (the client named the relay's transport): the
+    /// control channel is told again.
+    link_changed: bool,
+    /// Paused from the control channel, until it says otherwise or closes.
+    control_paused: bool,
+    /// What the client said of its own end on the control channel, added to its stats.
+    facts: ClientFacts,
     audio_kbps: u32,
     hotkeys: Hotkeys,
     hotkeys_at: Instant,
@@ -415,6 +426,9 @@ impl Session {
             client_path: None,
             link: None,
             link_sent_at: None,
+            link_changed: false,
+            control_paused: false,
+            facts: ClientFacts::default(),
             audio_kbps: config.audio_kbps,
             hotkeys: Hotkeys::default(),
             analog_seq: Newest::default(),
@@ -609,6 +623,7 @@ fn accept_offer(
         video: None,
         audio: None,
         input: None,
+        control: None,
         connected: false,
         remote: None,
         local: None,
@@ -970,6 +985,26 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                         send_link(p, link);
                     }
                 }
+                Event::ChannelOpen(id, label) if label == CONTROL_CHANNEL => {
+                    p.control = Some(id);
+                    session.pipeline_to_client_at = None;
+                    if let Some(link) = &session.link {
+                        send_link(p, link);
+                    }
+                }
+                Event::ChannelClose(id) if Some(id) == p.control => {
+                    p.control = None;
+                    session.control_paused = false;
+                }
+                Event::ChannelData(data) if Some(data.id) == p.control => {
+                    match std::str::from_utf8(&data.data)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| ControlIn::decode(text).map_err(|e| e.to_string()))
+                    {
+                        Ok(message) => session.handle_control(message),
+                        Err(e) => tracing::debug!(error = %e, "bad control message"),
+                    }
+                }
                 Event::ChannelClose(id) if Some(id) == p.input => {
                     tracing::warn!("input channel closed: releasing held input");
                     p.input = None;
@@ -1055,57 +1090,12 @@ impl Session {
                 self.core.set_analog(&sticks);
                 return;
             }
+            Ok(ClientMessage::State(state)) => {
+                self.take_state(state);
+                return;
+            }
             Ok(ClientMessage::Stats(stats)) => {
-                let now = Instant::now();
-                if self.stats_at.is_some_and(|at| now.duration_since(at) < STATS_SPACING) {
-                    return;
-                }
-                self.stats_at = Some(now);
-                if let Some(rtt_ms) = stats.net_rtt_ms {
-                    self.keyframes.round_trip(rtt_ms);
-                }
-                if stats.path.is_some() {
-                    self.client_path.clone_from(&stats.path);
-                }
-                self.probe_stats(&stats, now);
-                let sample = ClientSample {
-                    fps: stats.fps,
-                    decode_ms: stats.decode_ms,
-                    frames_dropped: stats.frames_dropped,
-                    frames_sent: self.frames_sent,
-                    packets_lost: stats.packets_lost,
-                    rtt_ms: stats.net_rtt_ms,
-                };
-                match self.adaptation.client(sample, self.video.bitrate_kbps(), now) {
-                    Some(LimitChange::Cut { to_kbps, why }) => tracing::info!(
-                        to_kbps,
-                        why = why.name(),
-                        fps = stats.fps,
-                        decode_ms = stats.decode_ms,
-                        frames_dropped = stats.frames_dropped,
-                        "client is struggling: video bitrate limited"
-                    ),
-                    Some(LimitChange::Raised { to_kbps }) => {
-                        tracing::debug!(to_kbps, "client is keeping up: bitrate limit raised");
-                    }
-                    Some(LimitChange::Lifted) => {
-                        tracing::info!("client is keeping up: bitrate limit lifted");
-                    }
-                    None => {}
-                }
-                self.apply_bitrate(now);
-                // Every sample goes to the server (the admin's sessions page); the log gets
-                // one as often as it gets a health line.
-                let due = |every| self.stats_logged_at.is_none_or(|at| now - at >= every);
-                let starting = self.stats_detail_until.is_some_and(|until| now < until);
-                let every = self
-                    .stats_log_interval
-                    .map(|every| if starting { every.min(STATS_SPACING) } else { every });
-                if every.is_some_and(due) {
-                    self.stats_logged_at = Some(now);
-                    log_client_stats(&stats);
-                }
-                self.events.push(StreamEvent::ClientStats(*stats));
+                self.handle_stats(*stats);
                 return;
             }
             Err(e) => {
@@ -1118,8 +1108,111 @@ impl Session {
         }
         self.buttons = unheld(&mut self.held_at_start, &packet.ports);
         self.buttons_at = Instant::now();
-        self.pending_ack = Some((packet.seq, packet.client_time_ms));
+        self.pending_ack = Some(PendingAck::Input(packet.seq, packet.client_time_ms));
         self.health.input();
+    }
+
+    /// Applies revision 2's whole controller state (`0x10`), if it is newer than the last.
+    fn take_state(&mut self, state: ControllerState) {
+        if !self.input_seq.take(state.seq) {
+            return;
+        }
+        let now = Instant::now();
+        self.buttons = unheld(&mut self.held_at_start, &state.buttons);
+        self.buttons_at = now;
+        // Pause comes on the control channel from such a client: only the held hotkeys here.
+        self.hotkeys =
+            Hotkeys { fast_forward: state.fast_forward, rewind: state.rewind, pause: false };
+        self.hotkeys_at = now;
+        let sticks: Vec<AnalogSticks> = state
+            .analog
+            .iter()
+            .flatten()
+            .map(|p| AnalogSticks { left: p.left, right: p.right, l2: p.l2, r2: p.r2 })
+            .collect();
+        let off_centre = sticks.iter().any(|s| *s != AnalogSticks::CENTRED);
+        self.analog_at = off_centre.then_some(now);
+        self.core.set_analog(&sticks);
+        self.pending_ack = Some(PendingAck::State(state.seq, state.client_time_ms));
+        self.health.input();
+    }
+
+    /// Applies a message from the control channel.
+    fn handle_control(&mut self, message: ControlIn) {
+        match message {
+            ControlIn::Pause { paused } => self.control_paused = paused,
+            ControlIn::Facts(facts) => self.facts = facts,
+            ControlIn::Stats(stats) => self.handle_stats(*stats),
+            ControlIn::Unknown => {}
+        }
+    }
+
+    /// The client's view of the stream, once a second: the bitrate follows it, and the server
+    /// and the log get it.
+    fn handle_stats(&mut self, mut stats: ClientStats) {
+        self.facts.fill(&mut stats);
+        let now = Instant::now();
+        if self.stats_at.is_some_and(|at| now.duration_since(at) < STATS_SPACING) {
+            return;
+        }
+        self.stats_at = Some(now);
+        if let Some(rtt_ms) = stats.net_rtt_ms {
+            self.keyframes.round_trip(rtt_ms);
+        }
+        if stats.path.is_some() && stats.path != self.client_path {
+            self.client_path.clone_from(&stats.path);
+            self.refine_link_path();
+        }
+        self.probe_stats(&stats, now);
+        let sample = ClientSample {
+            fps: stats.fps,
+            decode_ms: stats.decode_ms,
+            frames_dropped: stats.frames_dropped,
+            frames_sent: self.frames_sent,
+            packets_lost: stats.packets_lost,
+            rtt_ms: stats.net_rtt_ms,
+        };
+        match self.adaptation.client(sample, self.video.bitrate_kbps(), now) {
+            Some(LimitChange::Cut { to_kbps, why }) => tracing::info!(
+                to_kbps,
+                why = why.name(),
+                fps = stats.fps,
+                decode_ms = stats.decode_ms,
+                frames_dropped = stats.frames_dropped,
+                "client is struggling: video bitrate limited"
+            ),
+            Some(LimitChange::Raised { to_kbps }) => {
+                tracing::debug!(to_kbps, "client is keeping up: bitrate limit raised");
+            }
+            Some(LimitChange::Lifted) => {
+                tracing::info!("client is keeping up: bitrate limit lifted");
+            }
+            None => {}
+        }
+        self.apply_bitrate(now);
+        // Every sample goes to the server (the admin's sessions page); the log gets
+        // one as often as it gets a health line.
+        let due = |every| self.stats_logged_at.is_none_or(|at| now - at >= every);
+        let starting = self.stats_detail_until.is_some_and(|until| now < until);
+        let every = self
+            .stats_log_interval
+            .map(|every| if starting { every.min(STATS_SPACING) } else { every });
+        if every.is_some_and(due) {
+            self.stats_logged_at = Some(now);
+            log_client_stats(&stats);
+        }
+        self.events.push(StreamEvent::ClientStats(stats));
+    }
+
+    /// The finished check's `path`, with the relay's transport the client has since named.
+    fn refine_link_path(&mut self) {
+        let path = self.path.map(|c| c.with_client(self.client_path.as_deref()));
+        if let (Some(link), Some(path)) = (&mut self.link, path)
+            && link.path != path.name()
+        {
+            link.path = path.name().into();
+            self.link_changed = true;
+        }
     }
 
     /// Lets go of every button and stick (the client stopped saying what it holds). Hotkeys
@@ -1392,6 +1485,9 @@ impl Session {
         self.client_path = None;
         self.link = None;
         self.link_sent_at = None;
+        self.link_changed = false;
+        self.control_paused = false;
+        self.facts = ClientFacts::default();
         self.send_rate.clear();
         self.keyframes.new_client();
         self.adaptation.reset();
@@ -1413,8 +1509,9 @@ impl Session {
             Hotkeys::default()
         };
         // The client's menu is open: hold the game where it is. The last frame stays on the
-        // client's screen and its audio goes quiet; a lapsed flag (client gone) lets go.
-        if hotkeys.pause {
+        // client's screen and its audio goes quiet; a lapsed flag (client gone) lets go, as
+        // does a closed control channel.
+        if hotkeys.pause || self.control_paused {
             self.health.paused();
             let at = self.health_now();
             if let Some(h) = self.health.report_if_due(now, &at) {
@@ -1539,11 +1636,17 @@ impl Session {
         // The ack goes out before this frame's video, so the first frame a client draws after the
         // ack is the one that shows the input: timing from the press to that frame measures
         // button to frame, decoding and any frames the decoder holds included.
-        if let (Some((seq, client_time_ms)), Some(id)) = (self.pending_ack.take(), p.input)
+        if let (Some(pending), Some(id)) = (self.pending_ack.take(), p.input)
             && let Some(mut channel) = p.rtc.channel(id)
         {
-            let ack = InputAck { seq, client_time_ms, frame: frame as u32 };
-            let _ = channel.write(true, &ack.encode());
+            // Each packet is acked in its own revision's format.
+            let _ = match pending {
+                PendingAck::Input(seq, client_time_ms) => channel
+                    .write(true, &InputAck { seq, client_time_ms, frame: frame as u32 }.encode()),
+                PendingAck::State(seq, client_time_ms) => {
+                    channel.write(true, &StateAck { seq, client_time_ms }.encode())
+                }
+            };
         }
 
         if let Some((w, h)) = picture {
@@ -1648,9 +1751,17 @@ impl Session {
         }
     }
 
-    /// Reports the pipeline to the server when it changes, and sends it to the client then and
-    /// every [`PIPELINE_RESEND`] (the input channel drops what it loses).
+    /// Reports the pipeline to the server when it changes, and sends it to the client: on its
+    /// control channel then, else on its input channel then and every [`PIPELINE_RESEND`] (the
+    /// input channel drops what it loses). A link whose path changed goes on the control
+    /// channel too (the pipeline carries it otherwise).
     fn refresh_pipeline(&mut self, p: &mut Peer) {
+        if std::mem::take(&mut self.link_changed)
+            && p.control.is_some()
+            && let Some(link) = &self.link
+        {
+            send_link(p, link);
+        }
         if self.shot_size == (0, 0) {
             return; // nothing encoded yet
         }
@@ -1668,6 +1779,17 @@ impl Session {
             self.pipeline_to_client_at = None;
         }
         self.pipeline = Some(pipeline);
+        if let (Some(id), Some(pipeline)) = (p.control, &self.pipeline) {
+            if self.pipeline_to_client_at.is_none()
+                && let Some(mut channel) = p.rtc.channel(id)
+            {
+                let pipeline = Pipeline { link: None, ..pipeline.clone() };
+                let message = ControlOut::Pipeline(Box::new(pipeline)).encode();
+                let _ = channel.write(false, message.as_bytes());
+                self.pipeline_to_client_at = Some(now);
+            }
+            return;
+        }
         let due =
             self.pipeline_to_client_at.is_none_or(|at| now.duration_since(at) >= PIPELINE_RESEND);
         if due
@@ -1698,14 +1820,28 @@ const PEER_STATS: Duration = Duration::from_millis(200);
 /// How often a client is told how far the check of its link has got.
 const LINK_REPORT: Duration = Duration::from_millis(200);
 
-/// Sends a `0x83` to the client, if its input channel is open (the pipeline carries the
-/// result again later, so a lost one is not missed).
+/// Tells the client how the check of its link goes: on its control channel, or as a `0x83` on
+/// its input channel (the pipeline carries the result again later, so a lost one is not
+/// missed).
 fn send_link(p: &mut Peer, link: &Link) {
-    if let Some(id) = p.input
+    if let Some(id) = p.control
+        && let Some(mut channel) = p.rtc.channel(id)
+    {
+        let _ = channel.write(false, ControlOut::Link(link.clone()).encode().as_bytes());
+    } else if let Some(id) = p.input
         && let Some(mut channel) = p.rtc.channel(id)
     {
         let _ = channel.write(true, &link.encode());
     }
+}
+
+/// The input packet a frame took, acked once that frame has run, in the packet's own format.
+#[derive(Debug, Clone, Copy)]
+enum PendingAck {
+    /// `0x01`, acked with `0x81`: seq and client time.
+    Input(u32, u32),
+    /// `0x10`, acked with `0x90`.
+    State(u32, u32),
 }
 
 /// Clients send their stats once a second; any faster is dropped.

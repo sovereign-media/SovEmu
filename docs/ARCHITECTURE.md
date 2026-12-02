@@ -260,11 +260,16 @@ process that serves `/graphql` serves those files (`index.html` for any page pat
 and the API share one origin. That
 process is `sovemu-server`; `sovemu-worker serve` does the same standalone for development.
 
+How a client plays a game, from starting it to the messages on its two DataChannels, is the
+gameplay contract, [GAMEPLAY.md](GAMEPLAY.md); this section is why it is built so.
+
 Signalling is a single request. The browser gathers all its ICE candidates, then sends the
 complete offer's SDP with the `sessionOffer` mutation, which the server relays to that session's
 worker and which returns the answer. The answer carries the server's
-candidates: its IPv4 address, its IPv6 one where it has one, and the public address STUN found. The worker runs full ICE and uses one UDP port number for everything in its session (on IPv4 and IPv6 alike). The client offers receive-only video and audio plus the `input` DataChannel
-(unordered, no retransmits).
+candidates: its IPv4 address, its IPv6 one where it has one, and the public address STUN found. The worker runs full ICE and uses one UDP port number for everything in its session (on IPv4 and IPv6 alike). The client offers receive-only video and audio plus two DataChannels: `input`
+(unordered, no retransmits) for the controllers' state, where a lost packet is replaced by the
+next and must hold nothing up, and `control` (ordered, reliable) for what must arrive, once:
+pause, the client's stats, the link check and the pipeline.
 
 With the offer a client sends its **capabilities**: one complete, versioned document of what it
 can decode and show (a row for each video codec: decoded in hardware or not, with a low-latency

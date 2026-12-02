@@ -146,6 +146,8 @@ pub enum DecodeError {
     BadPipeline(String),
     /// A link message whose body is not a JSON object of the expected shape, or too long.
     BadLink(String),
+    /// A control channel message that is not a JSON object of a known shape, or too long.
+    BadControl(String),
 }
 
 impl fmt::Display for DecodeError {
@@ -158,6 +160,7 @@ impl fmt::Display for DecodeError {
             Self::BadStats(e) => write!(f, "invalid stats message: {e}"),
             Self::BadPipeline(e) => write!(f, "invalid pipeline message: {e}"),
             Self::BadLink(e) => write!(f, "invalid link message: {e}"),
+            Self::BadControl(e) => write!(f, "invalid control message: {e}"),
         }
     }
 }
@@ -532,11 +535,16 @@ pub enum ClientMessage {
     Hotkeys(Hotkeys),
     Analog(AnalogPacket),
     Stats(Box<ClientStats>),
+    /// Revision 2's whole controller state ([`crate::controller`]).
+    State(crate::controller::ControllerState),
 }
 
 impl ClientMessage {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         match bytes.first() {
+            Some(&crate::controller::TYPE_STATE) => {
+                crate::controller::ControllerState::decode(bytes).map(Self::State)
+            }
             Some(&TYPE_HOTKEYS) => Hotkeys::decode(bytes).map(Self::Hotkeys),
             Some(&TYPE_ANALOG) => AnalogPacket::decode(bytes).map(Self::Analog),
             Some(&TYPE_STATS) => ClientStats::decode(bytes).map(|s| Self::Stats(Box::new(s))),

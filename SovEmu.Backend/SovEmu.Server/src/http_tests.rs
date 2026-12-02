@@ -769,6 +769,48 @@ async fn runs_a_game_session_in_a_worker() {
     assert_eq!(h.err(stop, json!({"id": sid})).await.0, "NOT_FOUND");
 }
 
+/// `beginSession` answers at once; `startProgress` follows the start and names the session,
+/// with its ICE servers, once it is ready (`docs/GAMEPLAY.md`, section 2).
+#[tokio::test]
+async fn begins_a_game_and_names_it_once_ready() {
+    let mut h = Harness::new("begin", true).await;
+    h.sign_up_admin().await;
+    let id = h.games("nes").await[0]["id"].as_i64().unwrap();
+    let begin = "mutation($game: Int!, $start: String!, $slot: Int) {
+        beginSession(gameId: $game, startId: $start, slot: $slot) { phase session { id } } }";
+    let progress = "query($id: String!) { startProgress(startId: $id) { phase error
+        session { id core width height discs disc iceServers { urls username credential } } } }";
+
+    let first =
+        h.ok(begin, json!({"game": id, "start": "begin-start-1"})).await["beginSession"].clone();
+    assert_ne!(first["phase"], "READY", "it answers before the game is up: {first}");
+    assert_eq!(first["session"], Value::Null);
+    let ready = async {
+        loop {
+            let p = h.ok(progress, json!({"id": "begin-start-1"})).await["startProgress"].clone();
+            if p["phase"] == "READY" || p["phase"] == "FAILED" {
+                return p;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let status = tokio::time::timeout(std::time::Duration::from_secs(60), ready).await.unwrap();
+    assert_eq!(status["phase"], "READY", "{status}");
+    let session = &status["session"];
+    assert_eq!(session["core"], "SovEmu Test Core");
+    assert_eq!((session["width"].clone(), session["height"].clone()), (json!(256), json!(224)));
+    assert!(session["iceServers"].is_array(), "{session}");
+    let current = h.ok("{ currentSession { id } }", json!({})).await;
+    assert_eq!(current["currentSession"]["id"], session["id"]);
+
+    // A start id clients cannot use, and a slot out of range, are refused before anything starts.
+    assert_eq!(h.err(begin, json!({"game": id, "start": "short"})).await.0, "BAD_REQUEST");
+    let slot = json!({"game": id, "start": "begin-start-2", "slot": 99});
+    assert_eq!(h.err(begin, slot).await.0, "BAD_REQUEST");
+    let stop = "mutation($id: ID!) { stopSession(id: $id) }";
+    h.ok(stop, json!({"id": session["id"]})).await;
+}
+
 /// A stand-in for ScreenScraper on a local port. It answers for the NES game (checking the
 /// exact query a real client must send: by file and MD5 the first time, by game id once known)
 /// and for the GBA one, whose box art it serves only with credentials. `quota` makes it refuse.

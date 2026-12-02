@@ -7,6 +7,7 @@ paths:
   - "SovEmu.Android/core/**"
   - "SovEmu.iOS/Packages/SovEmuKit/**"
   - "docs/CONTROLLERS.md"
+  - "docs/GAMEPLAY.md"
   - "docs/DISPLAY_FILTERS.md"
   - "docs/display-filters.glsl"
 ---
@@ -31,12 +32,20 @@ them changes all four together: a PR in each repository it touches.
 - **iOS**: `scripts/sync-schema.sh` copies it to `SovEmuKit/GraphQL/schema.graphqls` and runs
   Apollo iOS codegen, which checks every operation in `GraphQL/operations.graphql`.
 
-## The input wire format
+## The gameplay contract
 
-`SovEmu.Protocol/src/input.rs`, the web client's `src/lib/protocol.ts`, Android's `core/.../Protocol.kt`
-and iOS's `SovEmuKit/Protocol.swift`: input `0x01`, hotkeys `0x02`, analog `0x03`, stats `0x04`,
-ack `0x81`, pipeline `0x82`, link check `0x83`, each tested against the same byte vectors. Bump
-`INPUT_VERSION` if an old client would misread the new format.
+[docs/GAMEPLAY.md](../../docs/GAMEPLAY.md) is how a client plays a game: starting it
+(`beginSession`, `startProgress`), connecting, the `input` channel (the controller state `0x10`
+and its ack `0x90`) and the `control` channel (JSON text: `pause`, `facts`, `stats`; `link`,
+`pipeline`). The server's side is `SovEmu.Protocol` (`controller.rs`, `control.rs`); the web
+client's `src/lib/protocol.ts`, Android's `core/.../Protocol.kt` and iOS's
+`SovEmuKit/Protocol.swift` implement it. `SovEmu.Protocol/vectors.json` holds encoded examples of
+every message, and each implementation's tests check against it (reading it, or a byte-for-byte
+copy). Change the document, the vectors and every implementation together.
+
+The contract is not stable yet (no version guarantee), but unknown message types, JSON keys and
+enum values are always ignored, so either side can add one. The worker still serves clients that
+predate revision 2 (no `control` channel): the older messages are in `input.rs`.
 
 ## Controllers
 

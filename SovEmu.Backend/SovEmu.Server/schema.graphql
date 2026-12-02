@@ -1590,6 +1590,12 @@ type GameSession {
 	The disc in the tray, from 1.
 	"""
 	disc: Int!
+	"""
+	The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
+	the built-in relay (TURN) with this player's own credentials, which last a day, when it
+	runs. Ask for them with each game rather than keeping older ones.
+	"""
+	iceServers: [IceServer!]!
 }
 
 """
@@ -1708,6 +1714,18 @@ type HostFacts {
 	The kernel's release.
 	"""
 	kernel: String
+}
+
+"""
+An `RTCIceServer`.
+"""
+type IceServer {
+	urls: [String!]!
+	"""
+	For a TURN server.
+	"""
+	username: String
+	credential: String
 }
 
 """
@@ -2418,13 +2436,21 @@ type Mutation {
 	setCheatEnabled(gameId: Int!, cheatId: Int!, enabled: Boolean!): [Cheat!]!
 	deleteCheat(gameId: Int!, cheatId: Int!): Boolean!
 	"""
+	Starts a game (ending this user's running one first, saved) and answers at once: follow
+	it with `startProgress(startId)` until it is ready (`docs/GAMEPLAY.md`). `startId` is the
+	client's own, 8–64 letters, digits, `-` or `_`. Give a `slot` to continue from that save
+	state: it is loaded before the start is reported ready. A state that cannot be loaded is
+	logged and the game starts afresh.
+	"""
+	beginSession(gameId: Int!, startId: String!, slot: Int): StartStatus!
+	"""
 	Starts a game (ending this user's running one first) and returns once it is ready to
 	stream. Give a `startId` (8–64 letters, digits, `-` or `_`) to follow its progress with
 	`startProgress` meanwhile. Give a `slot` to continue from that save state: it is loaded
 	as the game starts, as `loadState` would, without a request of its own before the
 	client connects. A state that cannot be loaded is logged and the game starts afresh.
 	"""
-	startSession(gameId: Int!, startId: String, slot: Int): GameSession!
+	startSession(gameId: Int!, startId: String, slot: Int): GameSession! @deprecated(reason: "Use beginSession, which answers at once, and poll startProgress.")
 	"""
 	Ends a session, the player's own or (admins) anyone's; the worker writes the battery save
 	and the auto save first.
@@ -2972,8 +2998,8 @@ type Query {
 	"""
 	currentSession: GameSession
 	"""
-	How far the start `startId` (given to `startSession`) has got. Poll it while
-	`startSession` waits.
+	How far the start `startId` (given to `beginSession`) has got: poll it every 250 ms
+	until it is `READY`, with its `session`, or `FAILED`. Kept a minute after it finishes.
 	"""
 	startProgress(startId: String!): StartStatus!
 	"""
@@ -3553,6 +3579,10 @@ type StartStatus {
 	"""
 	phaseMs: Float!
 	error: String
+	"""
+	The game, once `READY`: what to connect to (`sessionOffer`), with its `iceServers`.
+	"""
+	session: GameSession
 }
 
 """

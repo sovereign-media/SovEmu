@@ -1,0 +1,39 @@
+{
+  "about": "Encoded examples of the gameplay contract's messages (docs/GAMEPLAY.md). Every implementation's tests encode and decode them: SovEmu.Protocol reads this file, and each client reads it or keeps a byte-for-byte copy. Hex is lowercase; spaces only separate fields.",
+  "controller_state": [
+    {
+      "name": "one port, A held",
+      "message": { "seq": 1, "client_time_ms": 1000, "fast_forward": false, "rewind": false, "buttons": [256] },
+      "hex": "10 01000000 e8030000 00 01 0001"
+    },
+    {
+      "name": "two ports, fast-forward, numbers about to wrap",
+      "message": { "seq": 4294967295, "client_time_ms": 16909060, "fast_forward": true, "rewind": false, "buttons": [16, 32769] },
+      "hex": "10 ffffffff 04030201 01 02 1000 0180"
+    },
+    {
+      "name": "one port, rewind, sticks and triggers at their limits",
+      "message": { "seq": 2, "client_time_ms": 5, "fast_forward": false, "rewind": true, "buttons": [0], "analog": [[-32768, 32767, 0, -1, 0, 32767]] },
+      "hex": "10 02000000 05000000 06 01 0000 0080 ff7f 0000 ffff 0000 ff7f"
+    }
+  ],
+  "state_ack": [
+    {
+      "name": "an ack",
+      "message": { "seq": 67305985, "client_time_ms": 134678021 },
+      "hex": "90 01020304 05060708"
+    }
+  ],
+  "control_in": [
+    { "name": "pause", "json": "{\"type\":\"pause\",\"paused\":true}" },
+    { "name": "facts", "json": "{\"type\":\"facts\",\"decoder\":\"c2.android.vp9.decoder\",\"low_latency_decode\":true,\"game_mode\":true,\"wifi_lock\":false}" },
+    { "name": "stats", "json": "{\"type\":\"stats\",\"fps\":59.9,\"frames_dropped\":2,\"decode_ms\":3.1,\"net_rtt_ms\":12.4,\"path\":\"relay-udp\",\"packets_lost\":0,\"jitter_ms\":1.2,\"kbps\":4800,\"width\":256,\"height\":224,\"input_rtt_p50_ms\":21.5,\"input_rtt_p95_ms\":30,\"input_to_frame_ms\":38.2,\"estimate_ms\":55}" },
+    { "name": "unknown type", "json": "{\"type\":\"something_new\",\"x\":1}" }
+  ],
+  "control_out": [
+    { "name": "link, probing", "json": "{\"type\":\"link\",\"state\":\"probing\",\"elapsed_ms\":400,\"budget_ms\":2000,\"path\":\"direct\",\"estimate_kbps\":3000,\"start_kbps\":0,\"stopped_by\":\"\"}" },
+    { "name": "link, done", "json": "{\"type\":\"link\",\"state\":\"done\",\"elapsed_ms\":1250,\"budget_ms\":2000,\"path\":\"relay-udp\",\"estimate_kbps\":9000,\"start_kbps\":6500,\"rtt_ms\":18.5,\"stopped_by\":\"steady\"}" },
+    { "name": "pipeline", "json": "{\"type\":\"pipeline\",\"renderer_software\":false,\"video\":{\"codec\":\"vp9\",\"encoder\":\"libvpx\",\"hardware\":false,\"width\":256,\"height\":224,\"fps\":60.0988,\"kbps\":5000,\"limited_by\":\"\",\"estimate_kbps\":9000},\"audio\":{\"codec\":\"opus\",\"source_hz\":32040.5,\"kbps\":128},\"run_ahead\":0}" },
+    { "name": "unknown type", "json": "{\"type\":\"something_new\"}" }
+  ]
+}

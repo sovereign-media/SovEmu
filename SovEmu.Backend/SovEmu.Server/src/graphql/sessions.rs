@@ -314,6 +314,44 @@ impl SessionNode {
     async fn disc(&self) -> i32 {
         self.0.disc as i32
     }
+    /// The ICE servers to connect to this game with (`RTCIceServer`s): the STUN servers, then
+    /// the built-in relay (TURN) with this player's own credentials, which last a day, when it
+    /// runs. Ask for them with each game rather than keeping older ones.
+    async fn ice_servers(&self, ctx: &Context<'_>) -> Result<Vec<IceServer>> {
+        let user = user(ctx).await?;
+        let state = state(ctx);
+        let servers = crate::relay::ice_servers(
+            &state.config,
+            state.relay.as_deref(),
+            user.id,
+            request_headers(ctx),
+            std::time::SystemTime::now(),
+        );
+        Ok(servers.iter().map(IceServer::from_json).collect())
+    }
+}
+
+/// An `RTCIceServer`.
+#[derive(SimpleObject)]
+pub(super) struct IceServer {
+    pub(super) urls: Vec<String>,
+    /// For a TURN server.
+    pub(super) username: Option<String>,
+    pub(super) credential: Option<String>,
+}
+
+impl IceServer {
+    fn from_json(server: &serde_json::Value) -> Self {
+        let urls = match &server["urls"] {
+            serde_json::Value::String(url) => vec![url.clone()],
+            serde_json::Value::Array(urls) => {
+                urls.iter().filter_map(|u| u.as_str().map(str::to_owned)).collect()
+            }
+            _ => Vec::new(),
+        };
+        let text = |key: &str| server[key].as_str().map(str::to_owned);
+        Self { urls, username: text("username"), credential: text("credential") }
+    }
 }
 
 /// What a game start is doing.
@@ -344,6 +382,8 @@ pub(super) struct StartStatus {
     /// Since this phase began.
     pub(super) phase_ms: f64,
     pub(super) error: Option<String>,
+    /// The game, once `READY`: what to connect to (`sessionOffer`), with its `iceServers`.
+    pub(super) session: Option<SessionNode>,
 }
 
 impl From<sovemu_sessions::starts::StartStatus> for StartStatus {
@@ -363,6 +403,7 @@ impl From<sovemu_sessions::starts::StartStatus> for StartStatus {
             elapsed_ms: s.elapsed_ms as f64,
             phase_ms: s.phase_ms as f64,
             error: s.error,
+            session: None,
         }
     }
 }
@@ -378,11 +419,18 @@ impl SessionsQuery {
         Ok(crate::api::current_session(state(ctx), &user).map(SessionNode))
     }
 
-    /// How far the start `startId` (given to `startSession`) has got. Poll it while
-    /// `startSession` waits.
+    /// How far the start `startId` (given to `beginSession`) has got: poll it every 250 ms
+    /// until it is `READY`, with its `session`, or `FAILED`. Kept a minute after it finishes.
     async fn start_progress(&self, ctx: &Context<'_>, start_id: String) -> Result<StartStatus> {
         let user = user(ctx).await?;
-        crate::api::start_progress(state(ctx), &user, &start_id).api().map(Into::into)
+        let state = state(ctx);
+        let progress = crate::api::start_progress(state, &user, &start_id).api()?;
+        let session = progress.session.clone();
+        let mut status = StartStatus::from(progress);
+        status.session = session.and_then(|id| {
+            crate::api::current_session(state, &user).filter(|s| s.id == id).map(SessionNode)
+        });
+        Ok(status)
     }
 
     /// Admins: every game being played now, oldest first, with how each stream is made.
@@ -422,11 +470,36 @@ pub(super) struct SessionsMutation;
 
 #[Object]
 impl SessionsMutation {
+    /// Starts a game (ending this user's running one first, saved) and answers at once: follow
+    /// it with `startProgress(startId)` until it is ready (`docs/GAMEPLAY.md`). `startId` is the
+    /// client's own, 8–64 letters, digits, `-` or `_`. Give a `slot` to continue from that save
+    /// state: it is loaded before the start is reported ready. A state that cannot be loaded is
+    /// logged and the game starts afresh.
+    async fn begin_session(
+        &self,
+        ctx: &Context<'_>,
+        game_id: i64,
+        start_id: String,
+        slot: Option<u32>,
+    ) -> Result<StartStatus> {
+        let user = user(ctx).await?;
+        let state = state(ctx);
+        let address = ctx.data_opt::<crate::client_ip::ClientIp>().and_then(|c| c.0);
+        let (log, player) = (state.clone(), user.clone());
+        crate::api::begin_session(state, &user, game_id, &start_id, slot, move |session| {
+            let entry = Entry::new(Kind::GameStarted).about(&session.title).detail(&session.system);
+            log.activity.record(entry.by(&player).from(address));
+        })
+        .api()?;
+        crate::api::start_progress(state, &user, &start_id).api().map(Into::into)
+    }
+
     /// Starts a game (ending this user's running one first) and returns once it is ready to
     /// stream. Give a `startId` (8–64 letters, digits, `-` or `_`) to follow its progress with
     /// `startProgress` meanwhile. Give a `slot` to continue from that save state: it is loaded
     /// as the game starts, as `loadState` would, without a request of its own before the
     /// client connects. A state that cannot be loaded is logged and the game starts afresh.
+    #[graphql(deprecation = "Use beginSession, which answers at once, and poll startProgress.")]
     async fn start_session(
         &self,
         ctx: &Context<'_>,
