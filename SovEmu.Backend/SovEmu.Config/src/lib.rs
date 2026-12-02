@@ -108,6 +108,11 @@ pub struct Config {
     #[arg(long, hide = true)]
     pub write_artwork: Option<PathBuf>,
 
+    /// Asks the running server's `/health` on this address and exits 0 if it answers `ok`: a
+    /// container's health check (the image has no shell, curl or wget).
+    #[arg(long)]
+    pub health_check: bool,
+
     /// The worker binary. Default: `sovemu-worker` next to this binary.
     #[arg(long, env = "SovEmu__Paths__Worker")]
     worker: Option<PathBuf>,

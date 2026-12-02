@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Measures what one game session's worker uses on each system (sovereign-media/SovEmu#282): the
-# image's `sovemu-worker serve` (VP8 unless CODEC says), started as the server starts a session
+# image's `sovemu-worker serve` (VP9), started as the server starts a session
 # (rewind, run-ahead and prescale at their defaults, the system's core options), played for
 # SECONDS by a headless Chromium (client.mjs), sampled by sample.sh.
 #
@@ -45,6 +45,15 @@ EOF
 }
 
 mkdir -p "$out" && out="$(cd "$out" && pwd)"
+# The image has no shell or coreutils (#272), which sample.sh needs: run it in a bench image of
+# the SovEmu image's files laid over Debian's, as the image's user. Never published.
+bench=sovemu-limits-bench
+docker build -q --platform linux/amd64 -t "$bench" - >/dev/null <<EOF
+FROM $image AS sovemu
+FROM debian:trixie-slim
+COPY --from=sovemu / /
+USER 1000:1000
+EOF
 while IFS='|' read -r name system core rom prescale ahead options presses; do
   if [ "$#" -gt 0 ] && [[ " $* " != *" $name "* ]]; then continue; fi
   echo "== $name"
@@ -59,10 +68,10 @@ while IFS='|' read -r name system core rom prescale ahead options presses; do
   docker run -d --name sovemu-limits --platform linux/amd64 --shm-size 1g \
     -p 127.0.0.1:8090:8090 -p 127.0.0.1:40000:40000/udp \
     -v "$root/data/roms:/sov-library:ro" -v "$here:/bench:ro" -v "$out/$name:/out" \
-    --entrypoint bash "$image" /bench/sample.sh /out -- \
+    --entrypoint bash "$bench" /bench/sample.sh /out -- \
     /opt/sovemu/bin/sovemu-worker serve --core "/opt/sovemu/cores/${core}_libretro.so" \
     --rom "/sov-library/$rom" --http 0.0.0.0:8090 --udp 0.0.0.0:40000 --advertise-ip 127.0.0.1 \
-    --web-dir /opt/sovemu/web --system-dir /tmp/system --save-dir /tmp/saves --video-codec "${CODEC:-vp8}" \
+    --web-dir /opt/sovemu/web --system-dir /tmp/system --save-dir /tmp/saves \
     --video-prescale "$prescale" --run-ahead "$ahead" ${vars[@]+"${vars[@]}"} >/dev/null
   for _ in $(seq 1 600); do
     curl -fsS -o /dev/null http://127.0.0.1:8090/ 2>/dev/null && break

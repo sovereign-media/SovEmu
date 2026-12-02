@@ -33,7 +33,7 @@ struct Report {
     best: Option<String>,
 }
 
-pub(crate) fn run() -> Result<()> {
+pub(crate) fn run(require: bool) -> Result<()> {
     // GL drivers may print to stdout; the JSON report must be the only thing on it.
     let mut out = sovemu_retro_host::take_stdout()?;
     let report = match gl::probe() {
@@ -63,5 +63,8 @@ pub(crate) fn run() -> Result<()> {
         Err(e) => Report { error: Some(e.to_string()), devices: Vec::new(), best: None },
     };
     writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+    if require && !report.devices.iter().any(|d| d.works) {
+        anyhow::bail!("no device drew a frame");
+    }
     Ok(())
 }

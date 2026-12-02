@@ -611,6 +611,9 @@ fn main() -> Result<()> {
         println!("built-in decorations: {}", art.decorations().display());
         return Ok(());
     }
+    if config.health_check {
+        return ops::check_health(config.http);
+    }
     let buffer = logs::install(config.log_buffer_lines);
     let telemetry = telemetry::init(config.log_format, config.otel_endpoint.as_deref(), buffer)?;
     let result =
