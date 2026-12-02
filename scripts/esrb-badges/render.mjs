@@ -1,9 +1,9 @@
 // Renders the ESRB's rating icons (the SVGs beside this file, from Wikimedia Commons: see
-// README.md) to the PNGs the server ships (`SovEmu.Library/assets/ratings/esrb/`, written into its
-// built-in artwork at `artwork/ratings/esrb/`; an admin replaces one by putting their own at that
+// README.md) to the PNGs the server ships, in its built-in artwork
+// (`SovEmu.Backend/artwork/ratings/esrb/`; an admin replaces one by putting their own at that
 // path in `<data>/artwork/`). 240 pixels wide, as tall as each icon's own shape (2:3), transparent where the icon is.
 //
-//   npm run esrb-badges                 → SovEmu.Library/assets/ratings/esrb/<rating>.png
+//   npm run esrb-badges                 → SovEmu.Backend/artwork/ratings/esrb/<rating>.png
 //   npm run esrb-badges -- <folder>     → <folder>/<rating>.png
 //
 // From scripts/ (its package.json), after `npm ci` there.
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = resolve(process.argv[2] ?? join(here, "../../SovEmu.Backend/SovEmu.Library/assets/ratings/esrb"));
+const out = resolve(process.argv[2] ?? join(here, "../../SovEmu.Backend/artwork/ratings/esrb"));
 const width = 240;
 
 mkdirSync(out, { recursive: true });

@@ -78,6 +78,24 @@ struct Harness {
 }
 
 impl Harness {
+    /// Copies SovEmu's own backgrounds and system photos (`SovEmu.Backend/artwork`) into the
+    /// harness's built-in folder, as the image does, and lists the folders again (a scan).
+    async fn ship_builtin_images(&mut self) {
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork");
+        let builtin = self.state.config.builtin_artwork();
+        for (from, to) in [
+            (shipped.join("backgrounds"), builtin.backgrounds()),
+            (shipped.join("systems"), builtin.systems()),
+        ] {
+            std::fs::create_dir_all(&to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap() {
+                let path = entry.unwrap().path();
+                std::fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        self.ok("mutation { scanLibrary { found } }", json!({})).await;
+    }
+
     /// Two UDP ports of its own: tests run in parallel, and two harnesses' sessions must not
     /// bind the same ones.
     async fn new(name: &str, with_core: bool) -> Self {
@@ -2934,6 +2952,7 @@ async fn system_counts_follow_each_scan() {
 async fn backgrounds_and_system_photos_are_served_and_the_admin_chooses() {
     let mut h = Harness::new("appearance", false).await;
     h.sign_up_admin().await;
+    h.ship_builtin_images().await;
     let bg = "{ background { id name url builtin } }";
 
     // Nothing chosen: one at random, each a built-in one.
@@ -3009,8 +3028,14 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
 
     // None until the built-in artwork folder holds one (the harness's starts empty).
     assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
-    // The built-in tracks, from the built-in artwork folder, as the image writes them.
-    sovemu_settings::music::write_builtin(&h.state.config.builtin_artwork()).unwrap();
+    // The built-in tracks: SovEmu's, copied into the built-in artwork folder as the image does.
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork/music");
+    let music_dir = h.state.config.builtin_artwork().music();
+    std::fs::create_dir_all(&music_dir).unwrap();
+    for entry in std::fs::read_dir(shipped).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, music_dir.join(path.file_name().unwrap())).unwrap();
+    }
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
     assert_eq!(tracks.as_array().unwrap().len(), 6);
@@ -3088,6 +3113,7 @@ async fn the_environment_locks_the_background() {
         Harness::new_with("appearance-env", false, vec!["--background".into(), "screens".into()])
             .await;
     h.sign_up_admin().await;
+    h.ship_builtin_images().await;
     let settings = h.ok("{ appearance { chosen fromEnvironment environment } }", json!({})).await["appearance"].clone();
     assert_eq!(
         settings,

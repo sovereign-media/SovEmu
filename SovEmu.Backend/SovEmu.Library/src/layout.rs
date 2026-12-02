@@ -41,7 +41,9 @@ impl ArtworkDir {
         self.0.join("decorations")
     }
 
-    /// The ESRB's rating icons, `<rating>.png` ([`Esrb::file_stem`](crate::info::Esrb::file_stem)).
+    /// The ESRB's rating icons, `<rating>.png` ([`Esrb::file_stem`](crate::info::Esrb::file_stem)):
+    /// the 2013 set from Wikimedia Commons (public domain as simple text logos; trademarks of
+    /// the ESA), rendered by `scripts/esrb-badges` into `SovEmu.Backend/artwork/ratings/esrb`.
     pub fn esrb(&self) -> PathBuf {
         self.0.join("ratings").join("esrb")
     }
@@ -55,29 +57,6 @@ impl ArtworkDir {
     pub fn games(&self) -> PathBuf {
         self.0.join("games")
     }
-}
-
-/// The ESRB's rating icons (the 2013 set from Wikimedia Commons, where they are public domain as
-/// simple text logos; trademarks of the ESA), rendered to PNG by `scripts/esrb-badges`
-/// (`npm run esrb-badges` in `scripts/`), by [`Esrb::file_stem`](crate::info::Esrb::file_stem).
-const ESRB_BADGES: [(&str, &[u8]); 7] = [
-    ("ec", include_bytes!("../assets/ratings/esrb/ec.png")),
-    ("e", include_bytes!("../assets/ratings/esrb/e.png")),
-    ("e10", include_bytes!("../assets/ratings/esrb/e10.png")),
-    ("t", include_bytes!("../assets/ratings/esrb/t.png")),
-    ("m", include_bytes!("../assets/ratings/esrb/m.png")),
-    ("ao", include_bytes!("../assets/ratings/esrb/ao.png")),
-    ("rp", include_bytes!("../assets/ratings/esrb/rp.png")),
-];
-
-/// Writes the ESRB icons into `dir`'s `ratings/esrb/`.
-pub fn write_esrb(dir: &ArtworkDir) -> std::io::Result<()> {
-    let to = dir.esrb();
-    std::fs::create_dir_all(&to)?;
-    for (stem, png) in ESRB_BADGES {
-        std::fs::write(to.join(format!("{stem}.png")), png)?;
-    }
-    Ok(())
 }
 
 /// The file of an ESRB rating's icon: the first of `dirs` (the data folder's, then the
@@ -96,9 +75,9 @@ mod tests {
     fn the_data_folder_replaces_a_built_in_icon() {
         let root = std::env::temp_dir().join(format!("sovemu-layout-esrb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (data, builtin) =
-            (ArtworkDir::new(root.join("data")), ArtworkDir::new(root.join("in")));
-        write_esrb(&builtin).unwrap();
+        let data = ArtworkDir::new(root.join("data"));
+        // What SovEmu ships, which the image copies into its built-in folder.
+        let builtin = ArtworkDir::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../artwork"));
         for rating in Esrb::ALL {
             let file = esrb_file(std::slice::from_ref(&builtin), rating).unwrap();
             assert_eq!(&std::fs::read(file).unwrap()[1..4], b"PNG", "{rating:?}");

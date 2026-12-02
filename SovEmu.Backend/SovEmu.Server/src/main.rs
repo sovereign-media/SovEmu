@@ -196,13 +196,11 @@ fn metadata_providers(
     Ok((providers, notes))
 }
 
-/// Writes the built-in artwork into `dir`, laid out as `<data>/artwork`: the backgrounds and
-/// system photos, the `sovemu` decorations, the ESRB icons and the menus' music.
-fn write_builtin_artwork(dir: &sovemu_library::layout::ArtworkDir) -> std::io::Result<()> {
-    sovemu_settings::appearance::write_builtin(dir)?;
-    sovemu_settings::music::write_builtin(dir)?;
-    sovemu_library::decorations::write_builtin(&dir.decorations())?;
-    sovemu_library::layout::write_esrb(dir)
+/// Draws the built-in artwork that is drawn rather than shipped as files (the `sovemu`
+/// decorations) into `dir`, laid out as `<data>/artwork`. Every other built-in file is only ever
+/// a file in the built-in folder (`SovEmu.Backend/artwork`, the image's `/opt/sovemu/artwork`).
+fn draw_builtin_artwork(dir: &sovemu_library::layout::ArtworkDir) -> std::io::Result<()> {
+    sovemu_library::decorations::write_builtin(&dir.decorations())
 }
 
 pub async fn build_state(mut config: Config) -> Result<AppState> {
@@ -340,11 +338,19 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         config.artwork_webp_quality,
         config.metadata_videos,
     );
-    // The built-in artwork: written here unless the image already holds it.
+    // The drawn decorations, into the cache, when no built-in folder is set (a server run from a
+    // checkout): the image draws them into its own at build. The built-in folder is only read.
+    let builtin = config.builtin_artwork();
     if config.artwork_builtin.is_none()
-        && let Err(e) = write_builtin_artwork(&config.builtin_artwork())
+        && let Err(e) = draw_builtin_artwork(&paths.drawn_artwork())
     {
-        tracing::warn!(error = %e, "writing the built-in artwork");
+        tracing::warn!(error = %e, "drawing the built-in decorations");
+    }
+    if !builtin.music().is_dir() {
+        tracing::warn!(
+            folder = %builtin.root().display(),
+            "the built-in artwork folder has no music: set SovEmu__Paths__BuiltInArtwork"
+        );
     }
     let clients = client_ids(&config.data_dir)?;
     let asset_key = sovemu_assets::load_key(config.asset_key.as_deref(), &config.data_dir)?;
@@ -601,8 +607,8 @@ fn main() -> Result<()> {
     let config = Config::parse_with_sources(std::env::args_os());
     if let Some(dir) = &config.write_artwork {
         let art = sovemu_library::layout::ArtworkDir::new(dir);
-        write_builtin_artwork(&art).with_context(|| format!("writing {}", dir.display()))?;
-        println!("built-in artwork: {}", dir.display());
+        draw_builtin_artwork(&art).with_context(|| format!("writing {}", dir.display()))?;
+        println!("built-in decorations: {}", art.decorations().display());
         return Ok(());
     }
     let buffer = logs::install(config.log_buffer_lines);

@@ -15,10 +15,7 @@ async fn serve_image(image: Option<Image>, what: &str) -> ApiResult<Response> {
     let image = image.ok_or_else(|| ApiError::not_found(what))?;
     let bytes = image.bytes().await.map_err(|_| ApiError::not_found(what))?;
     // They change only when the admin's folders do; let clients keep them a day.
-    Ok((
-        [(CONTENT_TYPE, image.content_type()), (CACHE_CONTROL, "private, max-age=86400")],
-        bytes.into_owned(),
-    )
+    Ok(([(CONTENT_TYPE, image.content_type()), (CACHE_CONTROL, "private, max-age=86400")], bytes)
         .into_response())
 }
 

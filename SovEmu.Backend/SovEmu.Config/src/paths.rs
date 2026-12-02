@@ -96,10 +96,11 @@ impl DataPaths {
         self.cache().join("discs")
     }
 
-    /// The built-in artwork when the image does not hold it (`SovEmu__Paths__BuiltInArtwork` unset):
-    /// written here at startup, as the image writes `/opt/sovemu/artwork` at build.
-    pub fn builtin_artwork(&self) -> PathBuf {
-        self.cache().join("builtin-artwork")
+    /// The built-in artwork SovEmu draws (the `sovemu` decorations), when the built-in artwork
+    /// folder does not hold it: drawn here at startup, as the image draws it into
+    /// `/opt/sovemu/artwork` at build.
+    pub fn drawn_artwork(&self) -> ArtworkDir {
+        ArtworkDir::new(self.cache().join("builtin-artwork"))
     }
 
     /// Every image of the admin's own, and the game art SovEmu downloads.
@@ -161,7 +162,9 @@ mod tests {
     fn the_game_cache_holds_nothing_else() {
         // The cache evicts every file under its folder: nothing else may live there.
         let p = DataPaths::new("/data");
-        for other in [p.disc_playlists(), p.builtin_artwork(), p.database(), p.metadata()] {
+        for other in
+            [p.disc_playlists(), p.drawn_artwork().root().to_owned(), p.database(), p.metadata()]
+        {
             assert!(
                 !other.starts_with(p.cache_games()),
                 "{} is in the game cache",

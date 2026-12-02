@@ -68,7 +68,7 @@ fn areas(state: &Ops) -> Vec<(&'static str, PathBuf)> {
         ("your_artwork", paths.artwork().root().to_owned()),
         ("artwork_widths", paths.artwork_widths()),
         ("metadata", paths.metadata()),
-        ("builtin_artwork", config.builtin_artwork().root().to_owned()),
+        ("builtin_artwork", paths.drawn_artwork().root().to_owned()),
         ("roms", config.roms_dir.clone()),
         ("bios", config.bios_dir()),
         ("backups", config.backup_dir()),

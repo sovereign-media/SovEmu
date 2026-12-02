@@ -276,9 +276,11 @@ ENV TZ=UTC \
 
 # Every shipped core must load with the libraries installed above.
 RUN sovemu-worker probe > /opt/sovemu/cores/manifest.json
-# The built-in artwork: backgrounds, system photos, the `sovemu` decorations (drawn by the
-# server's own code) and the ESRB's rating icons. The admin's own go at the same paths in
+# The built-in artwork: backgrounds, system photos, the menus' music and the ESRB's rating icons,
+# as files from SovEmu.Backend/artwork (never compiled into the server, #376), and the `sovemu`
+# decorations, drawn by the server's own code. The admin's own go at the same paths in
 # /sov-data/artwork (and SovEmu__Decorations__Directories, SovEmu__Appearance__BackgroundDirectories).
+COPY SovEmu.Backend/artwork/ /opt/sovemu/artwork/
 RUN sovemu-server --write-artwork /opt/sovemu/artwork
 
 # The web client, near the end: it changes apart from the server, and nothing above reads it.

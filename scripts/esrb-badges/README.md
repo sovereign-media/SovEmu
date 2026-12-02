@@ -8,6 +8,5 @@ trademarks of the Entertainment Software Association, shown here only to say wha
 rated.
 
 `render.mjs` (`npm run esrb-badges` in `scripts/`, after `npm ci` there) renders them to the PNGs the server ships
-(`SovEmu.Backend/SovEmu.Library/assets/ratings/esrb/`), written into its built-in artwork at
-`artwork/ratings/esrb/<rating>.png` (`/opt/sovemu/artwork` in the image) and served to every
-client. An admin replaces one by putting an image at the same path in `<data>/artwork/`.
+in the built-in artwork, `SovEmu.Backend/artwork/ratings/esrb/<rating>.png` (copied to
+`/opt/sovemu/artwork` in the image), served to every client. An admin replaces one by putting an image at the same path in `<data>/artwork/`.
