@@ -120,7 +120,12 @@ pub(crate) fn run(args: ProbeArgs) -> Result<()> {
     let results: Vec<ProbeResult> = cores.iter().map(|core| probe_one(core, &scratch)).collect();
     std::fs::remove_dir_all(&scratch).ok();
 
-    writeln!(out, "{}", serde_json::to_string_pretty(&results)?)?;
+    let report = serde_json::to_string_pretty(&results)?;
+    match &args.out {
+        Some(file) => std::fs::write(file, format!("{report}\n"))
+            .with_context(|| format!("writing {}", file.display()))?,
+        None => writeln!(out, "{report}")?,
+    }
     let failed: Vec<_> = results.iter().filter(|r| r.error.is_some()).collect();
     for r in &failed {
         tracing::error!(

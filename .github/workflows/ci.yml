@@ -414,10 +414,31 @@ jobs:
           done
           docker inspect -f '{{ range $k, $v := .Config.Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' sovemu:ci
           # buildInfo.version, which the apps show, is the published version, not the crate's.
-          if ! docker run --rm sovemu:ci cat /opt/sovemu/bin/build.json | grep -qF "\"version\":\"$SOVEMU_VERSION\""; then
+          # The image has no shell or cat (#272): read the file out of a container never started.
+          container=$(docker create sovemu:ci)
+          docker cp "$container:/opt/sovemu/bin/build.json" build.json
+          docker rm "$container" > /dev/null
+          if ! grep -qF "\"version\":\"$SOVEMU_VERSION\"" build.json; then
             echo "::error::build.json does not name $SOVEMU_VERSION"
             exit 1
           fi
+          # The server starts in it and its health check, compose.yaml's, passes.
+          docker run -d --name sovemu-smoke sovemu:ci > /dev/null
+          healthy=
+          for _ in $(seq 1 60); do
+            if docker exec sovemu-smoke sovemu-server --health-check > /dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$healthy" ]; then
+            docker logs sovemu-smoke
+            docker rm -f sovemu-smoke > /dev/null
+            echo "::error::the server did not answer its health check within 60 s"
+            exit 1
+          fi
+          docker rm -f sovemu-smoke > /dev/null
 
       # A release reports the version it is tagged with (the Release step checked the workspace's
       # version; this checks the binary), and carries the pinned web client.

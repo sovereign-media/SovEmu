@@ -110,7 +110,7 @@ enum Command {
     Probe(ProbeArgs),
     /// Try every GPU (and the software renderer): make a GL context, draw, read it back. Prints
     /// the results as JSON.
-    Gpu,
+    Gpu(GpuArgs),
     /// Run every video encoder on a moving picture and time it. Prints the results as JSON.
     Encoders(EncodersArgs),
     /// Answer one WebRTC offer (JSON lines on stdin/stdout) with a peer that has no media, and
@@ -555,6 +555,19 @@ struct ProbeArgs {
     /// Core libraries, or directories of them.
     #[arg(required = true, env = "SovEmu__Paths__Cores", value_delimiter = ':')]
     cores: Vec<PathBuf>,
+
+    /// Write the report to this file instead of stdout (the image's build, which has no shell
+    /// to redirect with).
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+struct GpuArgs {
+    /// Fail unless some device (the software renderer counts) drew a frame: the image's build
+    /// checks that its GL drivers load.
+    #[arg(long)]
+    require: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -636,7 +649,7 @@ fn main() -> ExitCode {
         Command::Serve(args) => serve::run(args),
         Command::Headless(args) => headless::run(args),
         Command::Probe(args) => probe::run(args),
-        Command::Gpu => gpu::run(),
+        Command::Gpu(args) => gpu::run(args.require),
         Command::Encoders(args) => encoders::run(args.budget_ms, args.video.encoder()),
         Command::ConnectionTest(args) => connection_test::run(args),
     };

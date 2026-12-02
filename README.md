@@ -31,6 +31,10 @@ by version and checksum in [scripts/cores.list](scripts/cores.list), and every c
 for loading during the build. libretro's stable releases have no Linux arm64 cores, so the image
 is x86_64 only; an arm64 machine (a Mac) builds and runs it under x86_64 emulation.
 
+The image is built from scratch, with Debian trixie's libraries and nothing more: no shell, apt
+or coreutils, so `docker exec … sh` has nothing to run. Name a binary instead (`docker exec sovemu
+sovemu-worker gpu`), and copy files out with `docker cp`.
+
 CI publishes it to GHCR as
 [`ghcr.io/sovereign-media/sovemu`](https://github.com/orgs/sovereign-media/packages/container/package/sovemu):
 `bleeding` follows `main` (and `bleeding-<UTC yyyymmddHHMMSS>` names each build of it), a release
@@ -664,7 +668,8 @@ CI publishes the image to `ghcr.io/sovereign-media/sovemu` (a private package) o
 
 ### Health and sign-in
 
-`GET /health` answers `ok` while the database is reachable. Sign-in locks a username out after
+`GET /health` answers `ok` while the database is reachable; `sovemu-server --health-check`, run in
+the container, asks it and exits 0 only on `ok` (`compose.yaml`'s health check). Sign-in locks a username out after
 `SovEmu__Authentication__Lockout__MaxFailures` failed attempts, and a client address after
 `SovEmu__Authentication__Lockout__MaxFailuresPerAddress` (across usernames), for `SovEmu__Authentication__Lockout__Minutes`.
 Behind a reverse proxy every request comes from the proxy, so list it in

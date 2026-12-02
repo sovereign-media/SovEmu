@@ -11,8 +11,11 @@
 # The container runs `sovemu-server` (web client + API on 8080), which starts one
 # `sovemu-worker session` per game, each streaming WebRTC on its own UDP port (50000-50009).
 #
-# Base: debian:trixie-slim, the smallest Debian that still has apt and a shell (distroless would
-# save ~55 MB but means copying Mesa in file by file). Packages are --no-install-recommends.
+# Base: none (`FROM scratch`, #272). The packages are Debian trixie's, installed with
+# --no-install-recommends in the `rootfs` stage, which copies out every file of them and of what
+# they depend on (scripts/runtime-rootfs.sh): the image has no shell, apt or coreutils, only what
+# SovEmu runs. `docker exec … sh` finds nothing to run; `sovemu-server --health-check` is the
+# container's health check.
 #
 # Why Debian: GPU rendering has to work with whatever driver the host runs. Mesa (in the image)
 # covers AMD, Intel and software rendering; NVIDIA's own driver is injected at run time by the
@@ -224,30 +227,54 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
 FROM scratch AS coverage
 COPY --from=coverage-run /out/ /
 
-## ---- runtime ------------------------------------------------------------------------------------
-FROM debian:${DEBIAN_RELEASE}-slim AS runtime
+## ---- rootfs: what the image runs, gathered for `runtime` -----------------------------------
+# Debian's packages, installed here and copied out file by file (scripts/runtime-rootfs.sh: every
+# file of these packages and of what they depend on, never apt, dpkg, perl or a shell), to /rootfs,
+# which `runtime` takes whole (#272).
 # libstdc++6, libgomp1: the C++ cores (and flycast's OpenMP). libxi6, libusb-1.0-0: linked by
-# the release's Dolphin (for input devices SovEmu never gives it). libvpx9, libopus0: VP8 and Opus
+# the release's Dolphin (for input devices SovEmu never gives it). libvpx9, libopus0: VP9 and Opus
 # encoding, on the CPU (nothing encodes on a GPU: H.264, and with it FFmpeg, VA-API and NVENC, was
 # removed, #336). tini: PID 1, so the per-session workers are reaped. libpng, zstd, xz: the 3D cores'
 # texture and disc-image formats. tzdata: the time zones, so `TZ` (America/Chicago) gives log lines
-# local times.
+# local times. libc-bin: ldconfig and its configuration, which the NVIDIA container toolkit runs
+# after adding its driver's libraries.
 # GPU rendering: libglvnd (libegl1, libgl1, libgles2) dispatches to a vendor. Mesa's is here
 # (libegl-mesa0, libgl1-mesa-dri: AMD radeonsi, Intel iris/crocus, nouveau, and llvmpipe, the
 # software renderer used without a GPU). NVIDIA's is added by the NVIDIA container toolkit when
 # the host has one. Mesa's Vulkan drivers (mesa-vulkan-drivers, ~80 MB) are left out until a
 # shipped core renders with Vulkan.
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::Timeout=30 ca-certificates tini tzdata libstdc++6 libgomp1 \
+FROM debian:${DEBIAN_RELEASE}-slim AS rootfs
+COPY scripts/runtime-rootfs.sh /usr/local/bin/runtime-rootfs.sh
+RUN packages="ca-certificates tini tzdata libc-bin libstdc++6 libgomp1 \
         libxi6 libusb-1.0-0 \
         libvpx9 libopus0 libpng16-16t64 libzstd1 liblzma5 \
-        libegl1 libegl-mesa0 libgl1 libgles2 libgl1-mesa-dri \
+        libegl1 libegl-mesa0 libgl1 libgles2 libgl1-mesa-dri" \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::Timeout=30 $packages \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd -g 1000 sovemu \
-    && useradd -u 1000 -g sovemu -d /sov-data -M -s /usr/sbin/nologin sovemu \
-    && mkdir -p /sov-data /sov-library \
-    && chown sovemu:sovemu /sov-data
+    && runtime-rootfs.sh /rootfs $packages
 
+## ---- stamp: which build this is ---------------------------------------------------------------------
+# The version CI publishes (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`, `0.1.0`), the commit and
+# its time, which CI passes (docker-bake.hcl), for the About page and the apps' Account screen; the
+# server reads it beside its binary (SovEmu.Server about.rs). Empty in a local build.
+# SOVEMU_WEB_RELEASE is the web bundle's release (`v0.1.0`, `bleeding@<commit>`), which
+# scripts/fetch-web.sh reports. Written here, where there is a shell, and copied last.
+FROM debian:${DEBIAN_RELEASE}-slim AS stamp
+ARG SOVEMU_VERSION=""
+ARG SOVEMU_REVISION=""
+ARG SOVEMU_BUILT=""
+ARG SOVEMU_WEB_RELEASE=""
+RUN printf '{"version":"%s","revision":"%s","built":"%s","web":"%s"}\n' \
+        "$SOVEMU_VERSION" "$SOVEMU_REVISION" "$SOVEMU_BUILT" "$SOVEMU_WEB_RELEASE" \
+    > /build.json
+
+## ---- runtime ------------------------------------------------------------------------------------
+# No base image: the gathered Debian files, then SovEmu's, layer by layer from the ones that change
+# least, so a new commit or web bundle rebuilds only the last layers. No shell, so every RUN below
+# is exec form and starts a SovEmu binary.
+FROM scratch AS runtime
+COPY --from=rootfs /rootfs/ /
 COPY --from=cores /out/cores/ /opt/sovemu/cores/
 # Beside the cores' shared data, so every session's system folder has it (SovEmu.Worker sysdir.rs).
 COPY --from=openbios /out/system/ /opt/sovemu/cores/system/
@@ -262,7 +289,7 @@ COPY --from=notices /out/third-party-notices.json /opt/sovemu/bin/third-party-no
 # UTC unless the container is given its own (`-e TZ=Europe/London`, compose's TZ, the chart's
 # `timezone`, or a cluster's injector such as k8tz).
 ENV TZ=UTC \
-    PATH=/opt/sovemu/bin:$PATH \
+    PATH=/opt/sovemu/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     SovEmu__Paths__Cores=/opt/sovemu/cores \
     SovEmu__Paths__Web=/opt/sovemu/web \
     SovEmu__Paths__BuiltInArtwork=/opt/sovemu/artwork \
@@ -274,37 +301,34 @@ ENV TZ=UTC \
     # (graphics), not only the default compute and utility. Ignored elsewhere.
     NVIDIA_DRIVER_CAPABILITIES=graphics,utility
 
-# Every shipped core must load with the libraries installed above.
-RUN sovemu-worker probe > /opt/sovemu/cores/manifest.json
+# Every shipped core must load with the files gathered above, in the image itself.
+RUN ["/opt/sovemu/bin/sovemu-worker", "probe", "--out", "/opt/sovemu/cores/manifest.json"]
+# And GL must draw: Mesa's drivers are opened at run time, never linked, so only drawing shows
+# they are all here. With no GPU in the build, that is llvmpipe.
+RUN ["/opt/sovemu/bin/sovemu-worker", "gpu", "--require"]
 # The built-in artwork: backgrounds, system photos, the menus' music and the ESRB's rating icons,
 # as files from SovEmu.Backend/artwork (never compiled into the server, #376), and the `sovemu`
 # decorations, drawn by the server's own code. The admin's own go at the same paths in
 # /sov-data/artwork (and SovEmu__Decorations__Directories, SovEmu__Appearance__BackgroundDirectories).
 COPY SovEmu.Backend/artwork/ /opt/sovemu/artwork/
-RUN sovemu-server --write-artwork /opt/sovemu/artwork
+RUN ["/opt/sovemu/bin/sovemu-server", "--write-artwork", "/opt/sovemu/artwork"]
 
 # The web client, near the end: it changes apart from the server, and nothing above reads it.
 COPY --from=web /web/ /opt/sovemu/web/
 
-# Which build this is, for the About page and the apps' Account screen: the version CI publishes
-# (`0.1.0-bleeding.20261201165140`, `0.1.0-rc.1`, `0.1.0`), the commit and its time, which CI
-# passes (docker-bake.hcl), written beside the server, which reads it there (SovEmu.Server
-# about.rs). Empty in a local build. Last, so a new commit changes only this layer and the ones
-# after it. SOVEMU_WEB_RELEASE is the web bundle's release (`v0.1.0`, `bleeding@<commit>`), which
-# scripts/fetch-web.sh reports.
+# Which build this is (the `stamp` stage), last, so a new commit changes only this layer.
+COPY --from=stamp /build.json /opt/sovemu/bin/build.json
+
 ARG SOVEMU_VERSION=""
 ARG SOVEMU_REVISION=""
 ARG SOVEMU_BUILT=""
 ARG SOVEMU_WEB_RELEASE=""
-RUN printf '{"version":"%s","revision":"%s","built":"%s","web":"%s"}\n' \
-        "$SOVEMU_VERSION" "$SOVEMU_REVISION" "$SOVEMU_BUILT" "$SOVEMU_WEB_RELEASE" \
-    > /opt/sovemu/bin/build.json
 
 # The image's OCI metadata: what GHCR shows on the package page (description, licence, source),
 # and what `docker inspect` answers without running anything. The fixed values are here, so a
 # local build carries them too. The build's own values come from the arguments above, and are empty
-# in a local build. A LABEL adds no layer and no RUN follows it, so nothing cached changes.
-ARG DEBIAN_RELEASE
+# in a local build. A LABEL adds no layer and no RUN follows it, so nothing cached changes. No
+# base.name: the image is built from scratch, its Debian files gathered in `rootfs`.
 LABEL org.opencontainers.image.title="SovEmu" \
       org.opencontainers.image.description="Self-hosted console emulation: a Rust server runs libretro cores and streams them to web, Android and Apple TV clients over WebRTC." \
       org.opencontainers.image.vendor="Sovereign Media" \
@@ -312,7 +336,6 @@ LABEL org.opencontainers.image.title="SovEmu" \
       org.opencontainers.image.url="https://sovemu.com" \
       org.opencontainers.image.documentation="https://sovemu.com/docs/getting-started" \
       org.opencontainers.image.source="https://github.com/sovereign-media/SovEmu" \
-      org.opencontainers.image.base.name="docker.io/library/debian:${DEBIAN_RELEASE}-slim" \
       org.opencontainers.image.created="${SOVEMU_BUILT}" \
       org.opencontainers.image.revision="${SOVEMU_REVISION}" \
       org.opencontainers.image.version="${SOVEMU_VERSION}" \

@@ -29,7 +29,7 @@ cargo-about); `notices` (cargo-about with `about.toml`/`about.hbs`, writing
 `third-party-notices.json`); `sources` and `planner` (cargo-chef's recipe: the manifests and the
 lockfile); `deps-release` and `build` (release binaries); `test-base`, `deps-test` and `test`
 (`cargo nextest run --workspace --profile ci` with Mesa's llvmpipe); `coverage-run` and
-`coverage`; and `runtime`. `build` and `test` compile side by side; CI builds both at once with
+`coverage`; `rootfs` and `stamp`; and `runtime`. `build` and `test` compile side by side; CI builds both at once with
 `docker-bake.hcl`.
 
 **Dependencies compile in layers of their own** (cargo-chef, #245). `deps-release` and
@@ -41,13 +41,20 @@ commit, and `build` deletes its `target/` so the image's export carries only the
 
 **Nothing that changes per commit or per target goes into the compile**, so `test` and the image
 share one `build` stage and it runs once (#245). The build stamp (`SOVEMU_VERSION`, `SOVEMU_REVISION`,
-`SOVEMU_BUILT`) is written by `runtime` as `/opt/sovemu/bin/build.json`, and the notices are
+`SOVEMU_BUILT`) is written by `stamp` and copied last into `runtime` as `/opt/sovemu/bin/build.json`, and the notices are
 copied there too; the server reads both beside its binary at startup. Both bake targets pass the
 same secrets: a difference between them would split `build` into two compiles.
 
-`runtime` is `debian:trixie-slim` with the codecs' and GL's run-time libraries (libvpx, libopus,
-libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`, and what the release's cores link (`libxi6`, `libusb-1.0-0`,
-`libgomp1` …). It:
+`runtime` is `FROM scratch` (#272): `rootfs` (`debian:trixie-slim`) installs the codecs' and GL's
+run-time libraries (libvpx, libopus, libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`,
+`libc-bin` (ldconfig, for the NVIDIA container toolkit) and what the release's cores link
+(`libxi6`, `libusb-1.0-0`, `libgomp1` …), and `scripts/runtime-rootfs.sh` copies every file of
+those packages and of their dependencies to `/rootfs` (whole packages, because Mesa opens its
+drivers at run time), leaving out what only maintainer scripts use (debconf, perl, dpkg, a shell,
+coreutils). It writes users, the linker's cache and the CA bundle, and each package's dpkg record
+in `/var/lib/dpkg/status.d` for scanners. A new run-time package goes in `rootfs`'s list. **The
+image has no shell**: every `RUN` in `runtime` is exec form and starts a SovEmu binary, and
+anything that needs a file out of it uses `docker cp`. `stamp` writes `build.json`. `runtime`:
 
 - sets `NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility` and runs as uid 1000;
 - keeps its binaries (`sovemu-server`, `sovemu-worker`) in `/opt/sovemu/bin`, the web client in
@@ -57,16 +64,17 @@ libglvnd and Mesa GL/EGL, no Vulkan drivers yet), `tini`, and what the release's
   (read-only); nothing else in the container is written;
 - exposes 8080/tcp (web + API), 50000-50009/udp (one port per game session,
   `SovEmu__Streaming__Udp__Ports`) and 3478/udp+tcp (the built-in TURN relay, always on);
-- runs `sovemu-worker probe` over every core at build time (writing
-  `/opt/sovemu/cores/manifest.json`), so a core that cannot load fails the build;
-- runs `sovemu-server` (`CMD`).
+- runs `sovemu-worker probe --out /opt/sovemu/cores/manifest.json` over every core and
+  `sovemu-worker gpu --require` (llvmpipe) at build time, in the scratch image itself, so a core
+  that cannot load or a GL driver file left out fails the build;
+- runs `sovemu-server` (`CMD`); `sovemu-server --health-check` is the health check (compose's).
 
 ## Metadata
 
 The image's OCI labels are what GHCR shows on the package page and what `docker inspect` answers
 without running anything. The fixed ones (title, description, vendor, `licenses`
-AGPL-3.0-or-later, `url` and `documentation` on sovemu.com, `source`, `base.name`) are a `LABEL`
-at the end of `runtime`, so a local build carries them too; the build's own (`created` the
+AGPL-3.0-or-later, `url` and `documentation` on sovemu.com, `source`; no `base.name`, as
+there is no base image) are a `LABEL` at the end of `runtime`, so a local build carries them too; the build's own (`created` the
 commit's time, `revision`, `version`, and `media.sovereign.sovemu.web`) come from the build
 arguments CI passes through `docker-bake.hcl` (`SOVEMU_BUILT`, `SOVEMU_REVISION`,
 `SOVEMU_VERSION`, `SOVEMU_WEB_RELEASE`), empty in a local build. The `LABEL` stays after the

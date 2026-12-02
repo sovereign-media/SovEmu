@@ -18,6 +18,41 @@ use tracing::field::Empty;
 
 use sovemu_api::AppState;
 
+/// How long `--health-check` waits for the server, in all: under Compose's 5 s timeout.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// `sovemu-server --health-check`: one `GET /health` to the server listening on `listen` (on
+/// loopback when it listens on every address), which must answer 200 and `ok`.
+pub(crate) fn check_health(listen: std::net::SocketAddr) -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+
+    use anyhow::{Context, bail};
+
+    let ip = match listen.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    let addr = SocketAddr::new(ip, listen.port());
+    let mut stream = TcpStream::connect_timeout(&addr, CHECK_TIMEOUT)
+        .with_context(|| format!("connecting to {addr}"))?;
+    stream.set_read_timeout(Some(CHECK_TIMEOUT))?;
+    stream.set_write_timeout(Some(CHECK_TIMEOUT))?;
+    stream.write_all(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+    let mut answer = Vec::new();
+    // At most a few KiB: anything longer is not the health route's answer.
+    stream.take(16 * 1024).read_to_end(&mut answer).context("reading the answer")?;
+    let answer = String::from_utf8_lossy(&answer);
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    let status = head.lines().next().unwrap_or_default();
+    if status.split_whitespace().nth(1) != Some("200") || !body.starts_with("ok") {
+        bail!("{addr} answered {status:?}: {:?}", body.trim());
+    }
+    println!("ok");
+    Ok(())
+}
+
 pub(crate) async fn health(State(state): State<AppState>) -> Response {
     match sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(&state.db).await {
         Ok(_) => "ok".into_response(),
@@ -98,4 +133,49 @@ pub(crate) async fn trace_request(request: Request, next: Next) -> Response {
         ],
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener};
+
+    use super::check_health;
+
+    /// A server on a free loopback port that reads one request and gives `answer`; returns the
+    /// address it listens on, as `0.0.0.0` so the check has to pick loopback itself.
+    fn answering(answer: &'static str) -> (SocketAddr, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let n = stream.read(&mut request).unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8_lossy(&request[..n]).into_owned()
+        });
+        (SocketAddr::from(([0, 0, 0, 0], port)), server)
+    }
+
+    #[test]
+    fn a_server_that_answers_ok_is_healthy() {
+        let (addr, server) = answering("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+        check_health(addr).unwrap();
+        assert!(server.join().unwrap().starts_with("GET /health HTTP/1.0\r\n"));
+    }
+
+    #[test]
+    fn an_unavailable_database_is_unhealthy() {
+        let (addr, server) =
+            answering("HTTP/1.1 503 Service Unavailable\r\n\r\ndatabase unavailable");
+        let err = check_health(addr).unwrap_err().to_string();
+        assert!(err.contains("503") && err.contains("database unavailable"), "{err}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn no_server_is_unhealthy() {
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(check_health(free).is_err());
+    }
 }
