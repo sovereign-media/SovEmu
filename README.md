@@ -486,9 +486,9 @@ joined by a double underscore, read in any letter case (`SOVEMU__HTTP__LISTEN` w
 takes one entry per index, `SovEmu__Network__TrustedProxyNetwork__0`, `__1`, …, in order; one plain
 value (`SovEmu__Http__PublicUrl=https://…`) still works for a list of one.
 
-[`server-settings.csv`](SovEmu.Backend/SovEmu.Server/server-settings.csv) has this table's rows with
+[`server-settings.csv`](SovEmu.Backend/SovEmu.Config/server-settings.csv) has this table's rows with
 a tier each (setup, preference, tuning, housekeeping, internal), for the documentation site to link
-to; a test regenerates it from this table (`UPDATE_SETTINGS=1 cargo test -p sovemu-server
+to; a test regenerates it from this table (`UPDATE_SETTINGS=1 cargo test -p sovemu-config
 server_settings_file`).
 
 | Variable | Default | What |

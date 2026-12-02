@@ -39,3 +39,6 @@ headless-out/
 /coverage/
 # Coverage profiles from an instrumented run that lost its LLVM_PROFILE_FILE
 *.profraw
+
+# Build timings (scripts/bench-build.sh)
+/bench-build/

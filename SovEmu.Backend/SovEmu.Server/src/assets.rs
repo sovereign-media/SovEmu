@@ -8,8 +8,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use sovemu_assets::Refused;
 
-use crate::AppState;
-use crate::error::ApiError;
+use sovemu_api::AppState;
+use sovemu_api::error::ApiError;
 
 /// The user a `/media/…` request was signed for (set by [`require_signature`]).
 #[derive(Debug, Clone, Copy)]
@@ -42,12 +42,8 @@ pub(crate) async fn require_signature(
             return refuse(StatusCode::FORBIDDEN, "the URL has expired; ask for it again");
         }
     };
-    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?")
-        .bind(user)
-        .fetch_optional(&state.db)
-        .await
-        .unwrap_or(None);
-    if exists.is_none() {
+    let exists = state.identity.user(user).await.ok().flatten().is_some();
+    if !exists {
         return refuse(StatusCode::FORBIDDEN, "the URL's user no longer exists");
     }
     request.extensions_mut().insert(SignedUser(user));

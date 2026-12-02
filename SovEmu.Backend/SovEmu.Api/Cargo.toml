@@ -1,0 +1,39 @@
+[package]
+name = "sovemu-api"
+description = "SovEmu's API: GraphQL over the areas (settings, catalog, play, ops, identity), with access checks and errors as codes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sovemu-assets = { path = "../SovEmu.Assets" }
+sovemu-catalog = { path = "../SovEmu.Catalog" }
+sovemu-config = { path = "../SovEmu.Config" }
+sovemu-controllers = { path = "../SovEmu.Controllers", features = ["graphql"] }
+sovemu-db = { path = "../SovEmu.Db" }
+sovemu-identity = { path = "../SovEmu.Identity" }
+sovemu-ipc = { path = "../SovEmu.Ipc" }
+sovemu-jobs = { path = "../SovEmu.Jobs" }
+sovemu-library = { path = "../SovEmu.Library" }
+sovemu-ops = { path = "../SovEmu.Ops" }
+sovemu-play = { path = "../SovEmu.Play", features = ["graphql"] }
+sovemu-port-mapping = { path = "../SovEmu.PortMapping" }
+sovemu-protocol = { path = "../SovEmu.Protocol" }
+sovemu-sessions = { path = "../SovEmu.Sessions" }
+sovemu-settings = { path = "../SovEmu.Settings" }
+async-graphql = "7.2.1"
+async-graphql-axum = "7.2.1"
+axum = "0.8"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tokio = { version = "1", features = ["sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

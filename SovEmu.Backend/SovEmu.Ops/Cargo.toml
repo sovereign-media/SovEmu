@@ -1,0 +1,45 @@
+[package]
+name = "sovemu-ops"
+description = "Running a SovEmu server: its jobs' schedule, backups, storage, resources, the activity log, client events, logs and telemetry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sovemu-catalog = { path = "../SovEmu.Catalog" }
+sovemu-config = { path = "../SovEmu.Config" }
+sovemu-db = { path = "../SovEmu.Db" }
+sovemu-identity = { path = "../SovEmu.Identity" }
+sovemu-jobs = { path = "../SovEmu.Jobs" }
+sovemu-library = { path = "../SovEmu.Library" }
+sovemu-play = { path = "../SovEmu.Play" }
+sovemu-protocol = { path = "../SovEmu.Protocol" }
+sovemu-sessions = { path = "../SovEmu.Sessions" }
+sovemu-settings = { path = "../SovEmu.Settings" }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
+# OTLP over HTTP/protobuf with reqwest's blocking client: the SDK's batch exporters run on their
+# own threads, and it shares this crate's reqwest, which is here only to give it rustls.
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+# statvfs, for the admin Storage page: safe, and already in the tree (through clap).
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tokio = { version = "1", features = ["fs", "rt", "sync", "time"] }
+tracing = "0.1"
+tracing-opentelemetry = "0.34"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "chrono"] }
+# Backups (backup.rs): one zip file each.
+zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

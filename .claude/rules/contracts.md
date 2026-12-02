@@ -2,8 +2,10 @@
 paths:
   - "SovEmu.Backend/SovEmu.Protocol/**"
   - "SovEmu.Backend/SovEmu.Server/schema.graphql"
-  - "SovEmu.Backend/SovEmu.Server/src/graphql/**"
-  - "SovEmu.Backend/SovEmu.Server/src/controllers.rs"
+  - "SovEmu.Backend/SovEmu.Api/**"
+  - "SovEmu.Backend/SovEmu.Controllers/**"
+  - "SovEmu.Backend/SovEmu.Play/src/controllers.rs"
+  - "SovEmu.Backend/SovEmu.Play/src/display_filters.rs"
   - "SovEmu.Android/core/**"
   - "SovEmu.iOS/Packages/SovEmuKit/**"
   - "docs/CONTROLLERS.md"
@@ -54,8 +56,9 @@ their formats.
 Described once, in [docs/CONTROLLERS.md](../../docs/CONTROLLERS.md): IDs (known models such as
 `xbox` and `dualsense`, else `pad:<vendor>:<product>`), the positional input names, labels,
 defaults, hotkeys and players. The web client (`src/lib/controllers.ts`), Android
-(`Controllers.kt`) and iOS (`Controllers.swift`) each implement it, and the server
-(`controllers.rs`) stores each user's mappings per controller ID and checks them against it.
+(`Controllers.kt`) and iOS (`Controllers.swift`) each implement it, and the server's
+`SovEmu.Controllers` is it in Rust (the checks every mapping passes); `SovEmu.Play`'s
+`controllers.rs` stores each user's mappings per controller ID.
 Change the document and every implementation together.
 
 ## Display filters
@@ -64,7 +67,7 @@ Described once, in [docs/DISPLAY_FILTERS.md](../../docs/DISPLAY_FILTERS.md), wit
 itself in [docs/display-filters.glsl](../../docs/display-filters.glsl): the filters, their order
 and labels, and the cost every filter has to fit (one pass, at most five reads per pixel, no
 render target or frame history). The web client and Android use the shader as it is (a
-byte-for-byte copy); iOS translates it to Metal. The server (`display_filters.rs`) only keeps
+byte-for-byte copy); iOS translates it to Metal. The server (`SovEmu.Play`'s `display_filters.rs`) only keeps
 each user's choice per system. A filter that cannot be drawn that cheaply is not added.
 
 ## Admin screens are web-only

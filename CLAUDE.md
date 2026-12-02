@@ -56,7 +56,11 @@ The detail for each part loads from `.claude/rules/` when you work on its files 
 
 ## Projects
 
-All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
+All Rust crates live under `SovEmu.Backend/`, one Cargo workspace. The server is a stack of
+**areas** (Settings, Catalog, Play, Ops), each owning its tables, logic and errors, under a
+GraphQL layer (Api) and a binary that wires them (Server); `SovEmu.Server/tests/architecture.rs`
+checks the graph below, that areas have no web framework, and that every query names only its
+own crate's tables (`sovemu_db::OWNERS`).
 
 | Project | Crate | Purpose |
 |---|---|---|
@@ -73,7 +77,16 @@ All Rust crates live under `SovEmu.Backend/`, one Cargo workspace.
 | `SovEmu.Library` | `sovemu-library` | The ROM library without the database: systems, scanning, labels, BIOS, metadata providers, cores. |
 | `SovEmu.Worker` | `sovemu-worker` | The per-session binary (`session`, `serve`, `headless`, `probe`, `gpu`, `encoders`, `connection-test`). |
 | `SovEmu.Sessions` | `sovemu-sessions` | Starts and drives workers; GPU and encoder reports; the connection test. Never links a core or a codec. |
-| `SovEmu.Server` | `sovemu-server` | The process the container runs: axum, the GraphQL API, SQLite, sign-in, the web client's files. |
+| `SovEmu.Controllers` | `sovemu-controllers` | docs/CONTROLLERS.md as code: inputs, RetroPad buttons, bindings and their checks, each system's controls. No storage. |
+| `SovEmu.Config` | `sovemu-config` | Every setting (`Config`, read once from the environment), the structured ones, where each value came from, the data folder's layout. |
+| `SovEmu.Db` | `sovemu-db` | The SQLite database: opened and migrated (`migrations/`), write transactions, and which crate owns each table (`OWNERS`). |
+| `SovEmu.Jobs` | `sovemu-jobs` | The job runner: one run of a job at a time, lanes, `job_runs`, cancellation. Knows nothing of what a job does. |
+| `SovEmu.Settings` | `sovemu-settings` | Area: emulator settings per system, the installed cores, backgrounds, system photos, menu music. |
+| `SovEmu.Catalog` | `sovemu-catalog` | Area: games and systems as players see them, scanning, game information and artwork, search, patches, favourites, collections, Home, the library's jobs. |
+| `SovEmu.Play` | `sovemu-play` | Area: starting and driving sessions, saves, cheats, controller mappings, display filters, codecs, failures, statistics, the relay. |
+| `SovEmu.Ops` | `sovemu-ops` | Area: the jobs' schedule, backups, storage, resources, activity, client events, logs, telemetry, the About pages. |
+| `SovEmu.Api` | `sovemu-api` | GraphQL over the areas: resolvers check access and call an area, errors become `extensions.code`. No SQL. |
+| `SovEmu.Server` | `sovemu-server` | The process the container runs: startup (builds each area), the router, `/media` files, the web client's files. |
 | `SovEmu.Web` | (npm `sovemu-web`) | The web client: a static Vite SPA the server serves. A submodule; the image takes its release. |
 
 ```
@@ -84,8 +97,15 @@ LibretroFfi  (root — no workspace references)        Media     (no workspace r
 Library   (no workspace references)                  Assets    (no workspace references)
 Sessions ──► Library, Protocol, Ipc   (starts workers; never links a core or a codec)
 Identity  (no workspace references)                  Relay     (no workspace references)
-PortMapping (no workspace references)
-Server ──► Library, Assets, Identity, Sessions, Protocol, Ipc, Relay, PortMapping   (never links a core or a codec)
+PortMapping (no workspace references)                Db, Jobs  (no workspace references)
+Controllers ──► Library
+Config ──► Controllers, Identity, Ipc, Library, Sessions
+Settings ──► Config, Db, Identity, Ipc, Library, Sessions                  ┐ areas: each owns
+Catalog  ──► Settings, Jobs, Config, Db, Identity, Library, Sessions       │ its tables, has its
+Play     ──► Catalog, Settings, Assets, Controllers, Relay, PortMapping, … │ own error, and no
+Ops      ──► Play, Catalog, Settings, Jobs, …                              ┘ web framework
+Api    ──► the areas, Identity, …   (GraphQL; no SQL)
+Server ──► Api, the areas, Jobs, Identity, Assets, …   (startup, router, /media; never links a core or a codec)
 ```
 
 ## Build and test

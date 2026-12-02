@@ -3877,6 +3877,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "sovemu-api"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-graphql-axum",
+ "axum",
+ "serde_json",
+ "sovemu-assets",
+ "sovemu-catalog",
+ "sovemu-config",
+ "sovemu-controllers",
+ "sovemu-db",
+ "sovemu-identity",
+ "sovemu-ipc",
+ "sovemu-jobs",
+ "sovemu-library",
+ "sovemu-ops",
+ "sovemu-play",
+ "sovemu-port-mapping",
+ "sovemu-protocol",
+ "sovemu-sessions",
+ "sovemu-settings",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sovemu-assets"
 version = "0.1.0"
 dependencies = [
@@ -3885,6 +3913,57 @@ dependencies = [
  "hmac 0.12.1",
  "serde_json",
  "sha2 0.10.9",
+ "tracing",
+]
+
+[[package]]
+name = "sovemu-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sovemu-config",
+ "sovemu-db",
+ "sovemu-identity",
+ "sovemu-jobs",
+ "sovemu-library",
+ "sovemu-sessions",
+ "sovemu-settings",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sovemu-config"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "sovemu-controllers",
+ "sovemu-identity",
+ "sovemu-ipc",
+ "sovemu-library",
+ "sovemu-sessions",
+ "url",
+]
+
+[[package]]
+name = "sovemu-controllers"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "serde",
+ "serde_json",
+ "sovemu-library",
+]
+
+[[package]]
+name = "sovemu-db"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tokio",
  "tracing",
 ]
 
@@ -3916,6 +3995,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sovemu-protocol",
+]
+
+[[package]]
+name = "sovemu-jobs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "opentelemetry",
+ "sovemu-db",
+ "sqlx",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -3957,6 +4049,63 @@ dependencies = [
  "pkg-config",
  "png",
  "rubato",
+]
+
+[[package]]
+name = "sovemu-ops"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sovemu-catalog",
+ "sovemu-config",
+ "sovemu-db",
+ "sovemu-identity",
+ "sovemu-jobs",
+ "sovemu-library",
+ "sovemu-play",
+ "sovemu-protocol",
+ "sovemu-sessions",
+ "sovemu-settings",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "zip",
+]
+
+[[package]]
+name = "sovemu-play"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "clap",
+ "http",
+ "serde",
+ "serde_json",
+ "sovemu-assets",
+ "sovemu-catalog",
+ "sovemu-config",
+ "sovemu-controllers",
+ "sovemu-db",
+ "sovemu-identity",
+ "sovemu-ipc",
+ "sovemu-library",
+ "sovemu-port-mapping",
+ "sovemu-protocol",
+ "sovemu-relay",
+ "sovemu-sessions",
+ "sovemu-settings",
+ "sqlx",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4009,34 +4158,29 @@ name = "sovemu-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-graphql",
- "async-graphql-axum",
  "axum",
  "base64 0.22.1",
  "clap",
  "http-body-util",
  "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "reqwest",
- "rustix",
- "serde",
  "serde_json",
+ "sovemu-api",
  "sovemu-assets",
+ "sovemu-catalog",
+ "sovemu-config",
+ "sovemu-db",
  "sovemu-identity",
- "sovemu-ipc",
+ "sovemu-jobs",
  "sovemu-library",
- "sovemu-port-mapping",
- "sovemu-protocol",
- "sovemu-relay",
+ "sovemu-ops",
+ "sovemu-play",
  "sovemu-sessions",
+ "sovemu-settings",
  "sqlx",
  "tokio",
- "tokio-util",
  "tower",
  "tower-http",
  "tracing",
- "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
  "zip",
@@ -4053,6 +4197,23 @@ dependencies = [
  "sovemu-ipc",
  "sovemu-library",
  "sovemu-protocol",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sovemu-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sovemu-config",
+ "sovemu-db",
+ "sovemu-identity",
+ "sovemu-ipc",
+ "sovemu-library",
+ "sovemu-sessions",
+ "sqlx",
  "tokio",
  "tracing",
 ]
