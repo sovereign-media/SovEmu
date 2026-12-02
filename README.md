@@ -255,8 +255,9 @@ covers each step: saving the previous game, starting the emulator, opening the c
 the game, with the megabytes read and the seconds taken. The bar is exact when SovEmu reads the
 file. When a core reads a disc itself, the bar eases forward while the megabytes count up.
 
-Clients give `startSession` a `startId` and poll the `startProgress(startId)` query while the
-mutation waits. Clients that don't send one work as before.
+Clients start a game with `beginSession` and a `startId` of their own, which answers at once, and
+poll the `startProgress(startId)` query until the game is ready
+([docs/GAMEPLAY.md](docs/GAMEPLAY.md)).
 
 ## The API
 
@@ -303,8 +304,9 @@ Android and iOS clients all use it. The schema, with every type and field docume
   `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `GONE`, `TOO_MANY_REQUESTS`, `UNAVAILABLE`.
 - **Files** (artwork, videos, save screenshots) are plain HTTP under `/media/`, at the URLs the
   API returns (`Game.mediaUrl`, `SaveSlot.screenshotUrl`).
-- **Playing** a game: `startSession`, then `sessionOffer` with the browser's WebRTC offer (it
-  returns the answer). Media and controller input then flow over WebRTC.
+- **Playing** a game: `beginSession`, `startProgress` until it is ready, then `sessionOffer` with
+  the client's WebRTC offer (it returns the answer). Media and controller input then flow over
+  WebRTC, as [docs/GAMEPLAY.md](docs/GAMEPLAY.md) describes.
 
 ## A library on a NAS
 

@@ -302,6 +302,23 @@ impl Harness {
     async fn games(&mut self, system: &str) -> Value {
         self.ok(GAMES, json!({"id": system})).await["system"]["games"].clone()
     }
+
+    /// Begins `game` (continuing from `slot`) as `start`, and polls the start until it is
+    /// over: the ready session (`id title core width height`), or why it failed.
+    async fn start(&mut self, game: i64, start: &str, slot: Option<u32>) -> Result<Value, String> {
+        self.ok(BEGIN, json!({"game": game, "start": start, "slot": slot})).await;
+        let progress = "query($id: String!) { startProgress(startId: $id) {
+            phase error session { id title core width height } } }";
+        for _ in 0..1200 {
+            let p = self.ok(progress, json!({"id": start})).await["startProgress"].clone();
+            match p["phase"].as_str() {
+                Some("READY") => return Ok(p["session"].clone()),
+                Some("FAILED") => return Err(p["error"].as_str().unwrap_or_default().to_owned()),
+                _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        }
+        panic!("the start {start} never finished");
+    }
 }
 
 impl Drop for Harness {
@@ -352,8 +369,8 @@ const SYSTEMS: &str = "{ systems { id name gameCount playable rendering } }";
 const GAMES: &str = "query($id: ID!) { system(id: $id) { games {
     id title fileTitle tags lastPlayedAt playCount media mediaUrl(kind: THUMB) description
     developer releaseDate rating players patch } } }";
-const START: &str = "mutation($game: Int!, $start: String, $slot: Int) {
-    startSession(gameId: $game, startId: $start, slot: $slot) { id title core width height } }";
+const BEGIN: &str = "mutation($game: Int!, $start: String!, $slot: Int) {
+    beginSession(gameId: $game, startId: $start, slot: $slot) { phase } }";
 const PROGRESS: &str =
     "query($id: String!) { startProgress(startId: $id) { phase elapsedMs error } }";
 const METADATA: &str = "{ metadataStatus { running total done found failed sources notes \
@@ -601,14 +618,13 @@ async fn browses_the_library() {
     let report = h.ok("mutation { scanLibrary { found added removed } }", json!({})).await;
     assert_eq!(report["scanLibrary"], json!({"found": 2, "added": 1, "removed": 1}));
 
-    // No core: starting a game says so, and so does its progress.
-    let (code, message) = h.err(START, json!({"game": id, "start": "no-core-start"})).await;
-    assert_eq!(code, "UNAVAILABLE");
+    // No core: the start fails, and says why.
+    let message = h.start(id, "no-core-start", None).await.unwrap_err();
     assert!(message.contains("no core"), "{message}");
     let progress = h.ok(PROGRESS, json!({"id": "no-core-start"})).await["startProgress"].clone();
     assert_eq!(progress["phase"], "FAILED");
     assert!(progress["error"].as_str().unwrap().contains("no core"));
-    assert_eq!(h.err(START, json!({"game": id, "start": "../../x"})).await.0, "BAD_REQUEST");
+    assert_eq!(h.err(BEGIN, json!({"game": id, "start": "../../x"})).await.0, "BAD_REQUEST");
     assert_eq!(h.err(PROGRESS, json!({"id": "never-started"})).await.0, "NOT_FOUND");
 }
 
@@ -619,8 +635,7 @@ async fn runs_a_game_session_in_a_worker() {
     assert_eq!(system(&h.systems().await, "nes")["playable"], true);
     let id = h.games("nes").await[0]["id"].as_i64().unwrap();
 
-    let session =
-        h.ok(START, json!({"game": id, "start": "first-start-1"})).await["startSession"].clone();
+    let session = h.start(id, "first-start-1", None).await.unwrap();
     let progress = h.ok(PROGRESS, json!({"id": "first-start-1"})).await["startProgress"].clone();
     assert_eq!(progress["phase"], "READY", "{progress}");
     assert!(progress["elapsedMs"].as_f64().is_some());
@@ -718,7 +733,8 @@ async fn runs_a_game_session_in_a_worker() {
     assert_eq!(game["autoSave"], Value::Null);
     h.ok(load, json!({"s": sid, "slot": 2})).await;
     // A start that continues from a slot no game can have is refused before anything starts.
-    assert_eq!(h.err(START, json!({"game": id, "slot": 99})).await.0, "BAD_REQUEST");
+    let slot = json!({"game": id, "start": "slot-start-1", "slot": 99});
+    assert_eq!(h.err(BEGIN, slot).await.0, "BAD_REQUEST");
     assert_eq!(h.state.workers.count(), 1);
     let (code, message) = h.err(load, json!({"s": sid, "slot": 5})).await;
     assert_eq!(code, "BAD_REQUEST");
@@ -759,7 +775,7 @@ async fn runs_a_game_session_in_a_worker() {
     // Starting another game replaces the session; stopping ends it.
     // ... continuing from a save as it starts (the state loads as the game does).
     h.ok(save, json!({"s": sid, "slot": 4})).await;
-    let second = h.ok(START, json!({"game": id, "slot": 4})).await["startSession"]["id"].clone();
+    let second = h.start(id, "second-start-1", Some(4)).await.unwrap()["id"].clone();
     assert_ne!(second, sid.as_str());
     assert_eq!(h.state.workers.count(), 1);
     let stop = "mutation($id: ID!) { stopSession(id: $id) }";
@@ -2032,8 +2048,7 @@ async fn a_game_played_counts_in_the_play_statistics() {
     let empty = h.ok(STATS, json!({})).await["playStatistics"].clone();
     assert_eq!(empty["totals"], json!({"sessions": 0, "players": 0, "games": 0}));
     let game = h.games("nes").await[0]["id"].as_i64().unwrap();
-    let sid =
-        h.ok(START, json!({"game": game})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(game, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
     h.ok("mutation($s: ID!) { stopSession(id: $s) }", json!({"s": sid})).await;
 
     // Written as the worker is reaped, in the background: wait for it.
@@ -2728,8 +2743,7 @@ async fn admins_see_where_the_space_goes() {
     let mut h = Harness::new("storage", true).await;
     h.sign_up_admin().await;
     let id = h.games("nes").await[0]["id"].as_i64().unwrap();
-    let sid =
-        h.ok(START, json!({"game": id})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(id, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
     let save = "mutation($s: ID!, $slot: Int!) { saveState(sessionId: $s, slot: $slot) }";
     h.ok(save, json!({"s": sid, "slot": 1})).await;
 
@@ -3083,8 +3097,7 @@ async fn soft_patches_apply_by_default_and_can_be_chosen() {
     assert_eq!(patches[1]["name"], "Hard Mode");
 
     // Played patched: its saves are the patched game's own.
-    let sid =
-        h.ok(START, json!({"game": id})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(id, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
     let save = "mutation($s: ID!, $slot: Int!) { saveState(sessionId: $s, slot: $slot) }";
     h.ok(save, json!({"s": sid, "slot": 3})).await;
     assert_eq!(h.ok(q, json!({"id": id})).await["game"]["saves"], json!([{"slot": 3}]));
@@ -3097,13 +3110,12 @@ async fn soft_patches_apply_by_default_and_can_be_chosen() {
     let game = h.ok(q, json!({"id": id})).await;
     assert_eq!(game["game"]["patch"], Value::Null);
     assert_eq!(game["game"]["saves"], json!([]));
-    h.ok(START, json!({"game": id})).await;
+    h.start(id, "original-start-1", None).await.unwrap();
 
     // A damaged patch is refused, and the player is told why.
     h.ok(set, json!({"g": id, "p": patches[1]["id"]})).await;
     assert_eq!(h.games("nes").await[0]["patch"], "Hard Mode", "the choice shows in lists too");
-    let (code, message) = h.err(START, json!({"game": id})).await;
-    assert_eq!(code, "UNAVAILABLE");
+    let message = h.start(id, "patched-start-1", None).await.unwrap_err();
     assert!(message.contains("not an IPS, UPS or BPS patch"), "{message}");
 
     let (code, _) = h.err(set, json!({"g": id, "p": 99_999})).await;
@@ -3330,8 +3342,7 @@ async fn one_users_sessions_saves_and_lists_are_not_anothers() {
     let game = h.games("nes").await[0]["id"].as_i64().unwrap();
 
     // The admin plays, saves, collects, favourites and cheats.
-    let sid =
-        h.ok(START, json!({"game": game})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(game, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
     let slot = |s: &str, slot: i64| json!({"s": s, "slot": slot});
     h.ok("mutation($s: ID!, $slot: Int!) { saveState(sessionId: $s, slot: $slot) }", slot(&sid, 2))
         .await;
@@ -3462,7 +3473,8 @@ async fn a_start_the_server_refuses_is_listed_with_why() {
     let mut h = Harness::new("failures-refused", false).await;
     h.sign_up_admin().await;
     let game = h.games("nes").await[0]["id"].as_i64().unwrap();
-    assert_eq!(h.err(START, json!({"game": game})).await.0, "UNAVAILABLE");
+    let refused = h.start(game, "refused-start-1", None).await.unwrap_err();
+    assert!(refused.contains("no core"), "{refused}");
     let q = "{ sessionFailures { username title system core whilePlaying reason message exitCode signal lastLines } }";
     assert_eq!(
         h.ok(q, json!({})).await["sessionFailures"],
@@ -3545,8 +3557,7 @@ async fn an_admin_stops_a_players_session() {
     h.sign_up_admin().await;
     let game = h.games("nes").await[0]["id"].as_i64().unwrap();
     h.switch_to_new_viewer("kid").await;
-    let sid =
-        h.ok(START, json!({"game": game})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(game, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
 
     h.sign_out();
     h.login("admin", "password123").await.unwrap();
@@ -3580,7 +3591,7 @@ async fn a_hidden_systems_games_cannot_be_reached_by_id() {
     ] {
         assert_eq!(h.err(doc, json!({"g": gba})).await.0, "NOT_FOUND", "{doc}");
     }
-    assert_eq!(h.err(START, json!({"game": gba})).await.0, "NOT_FOUND", "nor started");
+    assert!(h.start(gba, "hidden-start-1", None).await.is_err(), "nor started");
     let thumb = h.signed(1, &format!("/media/games/{gba}/thumb"));
     assert_eq!(h.call("GET", &thumb, None).await.0, StatusCode::NOT_FOUND);
 }
@@ -3590,8 +3601,7 @@ async fn save_slots_are_checked() {
     let mut h = Harness::new("slots", true).await;
     h.sign_up_admin().await;
     let game = h.games("nes").await[0]["id"].as_i64().unwrap();
-    let sid =
-        h.ok(START, json!({"game": game})).await["startSession"]["id"].as_str().unwrap().to_owned();
+    let sid = h.start(game, "test-start-1", None).await.unwrap()["id"].as_str().unwrap().to_owned();
     let save = "mutation($s: ID!, $slot: Int!) { saveState(sessionId: $s, slot: $slot) }";
     let load = "mutation($s: ID!, $slot: Int!) { loadState(sessionId: $s, slot: $slot) }";
     // The auto save is the worker's; a slot past the last would never be listed.

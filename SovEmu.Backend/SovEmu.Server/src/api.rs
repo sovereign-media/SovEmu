@@ -287,34 +287,6 @@ pub(crate) async fn scan(state: &AppState) -> ApiResult<ScanReport> {
     Ok(report)
 }
 
-/// Starts a game. Ends the user's current session first. `start_id`, chosen by the client, lets
-/// it follow the start's progress ([`start_progress`]) while this waits.
-pub(crate) async fn start_session(
-    state: &AppState,
-    user: &User,
-    game_id: i64,
-    start_id: Option<&str>,
-) -> ApiResult<SessionInfo> {
-    let start_id = match start_id {
-        Some(id) if !sovemu_sessions::starts::valid_id(id) => {
-            return Err(ApiError::bad_request("start_id: 8 to 64 letters, digits, - or _"));
-        }
-        id => id.map(str::to_owned),
-    };
-    let starts = &state.workers.starts;
-    if let Some(id) = &start_id {
-        starts.begin(id, user.id, Instant::now());
-    }
-    let result = launch(state, user, game_id, start_id.clone()).await;
-    if let Some(id) = &start_id {
-        match &result {
-            Ok(session) => starts.ready(id, &session.id, Instant::now()),
-            Err(e) => starts.finish(id, Some(e.message.clone()), Instant::now()),
-        }
-    }
-    result
-}
-
 /// Starts `game_id` for `user` and returns at once (`beginSession`, `docs/GAMEPLAY.md`): the
 /// client follows it with `start_progress(start_id)`, which names the session once ready. With
 /// `slot`, that save is loaded before the start is reported ready, so a client never connects
