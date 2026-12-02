@@ -2,8 +2,7 @@
 //!
 //! A game can take a minute to start on a slow library. A client starts it with
 //! `beginSession(startId)`, which answers at once, and polls `startProgress(startId)` until it is
-//! ready, when the status names the session (`docs/GAMEPLAY.md`). The older `startSession`
-//! answers once the game is ready, and is followed the same way meanwhile. The phases come from the server
+//! ready, when the status names the session (`docs/GAMEPLAY.md`). The phases come from the server
 //! (saving the previous session, starting the worker) and from the worker's `progress` lines
 //! (opening the core, reading the game). Entries are dropped a minute after they finish.
 
