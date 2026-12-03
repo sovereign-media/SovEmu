@@ -18,3 +18,8 @@
 	url = https://github.com/sovereign-media/SovEmu.Web.git
 	branch = main
 	ignore = all
+[submodule "SovEmu.Proofs"]
+	path = SovEmu.Proofs
+	url = https://github.com/sovereign-media/SovEmu.Proofs.git
+	branch = main
+	ignore = all
