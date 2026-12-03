@@ -20,7 +20,8 @@
  *   SovEmu.Docs/public/            favicon.svg (the mark, blue on light browsers, white on dark) with
  *                                  favicon-light.svg and favicon-dark.svg, the apps' icon as
  *                                  apple-touch-icon.png, and sovemu-mark.svg (the brand mark, next to
- *                                  the name in the header)
+ *                                  the name in the header), and link-preview.png (the 1200 by 630
+ *                                  picture a link to the site shows in a chat or a social post)
  *   SovEmu.Android/common/...      the launcher icon's foreground (and themed layer) and its
  *                                  background, the TV banner (mark and name), and the design system's mark
  *   SovEmu.iOS/Apps/Mobile/Assets.xcassets   the app icon and the mark
@@ -80,9 +81,10 @@ const CAP = inter.tables.os2.sCapHeight / inter.unitsPerEm;
 /**
  * `text` at `size` with its baseline at (x, y): its path data, and where the pen ends. One glyph per
  * character, kerned, without shaping: opentype.js cannot apply some of Inter's substitution
- * tables, and plain Latin letters need none.
+ * tables, and plain Latin letters need none. `tracking` adds that much space after each glyph (a
+ * negative value tightens large type, as CSS's letter-spacing does).
  */
-function outline(text, x, y, size) {
+function outline(text, x, y, size, tracking = 0) {
   const scale = size / inter.unitsPerEm;
   const glyphs = [...text].map((ch) => inter.charToGlyph(ch));
   let pen = x;
@@ -97,7 +99,7 @@ function outline(text, x, y, size) {
         return `${c.type}${n(c.x)} ${n(c.y)}`;
       })
       .join('');
-    pen += glyph.advanceWidth * scale;
+    pen += glyph.advanceWidth * scale + tracking;
     if (i + 1 < glyphs.length) pen += inter.getKerningValue(glyph, glyphs[i + 1]) * scale;
     return data;
   });
@@ -247,7 +249,7 @@ const APP_BACKGROUND = 'screens';
 const SURFACE = '#0B0D12';
 const BACKGROUND_STRENGTH = 1.6;
 const backgroundShapes = readFileSync(
-  join(repo, 'SovEmu.Backend', 'SovEmu.Server', 'assets', 'backgrounds', `${APP_BACKGROUND}.svg`),
+  join(repo, 'SovEmu.Backend', 'artwork', 'backgrounds', `${APP_BACKGROUND}.svg`),
   'utf8',
 )
   .replace(/^[\s\S]*?<svg[^>]*>/, '')
@@ -485,6 +487,54 @@ function appIcon() {
  * The brand mark alone, transparent, centred on a square (a tab draws its icon square), with
  * `style` (a style that colours it), if any, before the shapes.
  */
+// The link preview: 1200 by 630, the size chats and social sites show a link's picture at. The apps'
+// backdrop, its lines softer than on an icon so the type stands out, lit blue behind the corner
+// where the mark and the name sit; under them what SovEmu is, and along the bottom the site.
+const LINK_PREVIEW_W = 1200;
+const LINK_PREVIEW_H = 630;
+const LINK_PREVIEW_MARGIN = 80;
+const LINK_PREVIEW_HEADLINE = ['Your console games, streamed', 'to every screen in the house.'];
+const LINK_PREVIEW_FOOTER = 'Self-hosted  /  Free software  /  ';
+const LINK_PREVIEW_SITE = 'sovemu.com';
+const MUTED = '#9FB0D8';
+function linkPreview() {
+  const w = LINK_PREVIEW_W;
+  const h = LINK_PREVIEW_H;
+  const left = LINK_PREVIEW_MARGIN;
+  const k = Math.max(w / 1920, h / 1080);
+  const backdrop =
+    `<defs><radialGradient id="glow" cx="0.15" cy="0.2" r="0.6"><stop offset="0" stop-color="${BLUE}" stop-opacity="0.25"/>` +
+    `<stop offset="1" stop-color="${BLUE}" stop-opacity="0"/></radialGradient></defs>` +
+    `<rect width="${w}" height="${h}" fill="${SURFACE}"/>` +
+    `<g opacity="0.55" transform="translate(${n((w - 1920 * k) / 2)} ${n((h - 1080 * k) / 2)}) scale(${n(k)})" fill="none">${backgroundShapes}</g>` +
+    `<rect width="${w}" height="${h}" fill="url(#glow)"/>`;
+
+  // The mark and the name, top left: the mark 70 high, the name's capitals centred on it.
+  const markH = 70;
+  const markTop = 70;
+  const nameSize = 44;
+  const markScale = markH / H;
+  const { sov, emu } = name(left + W * markScale + 18, markTop + markH / 2 + (nameSize * CAP) / 2, nameSize);
+  const corner =
+    `<g transform="translate(${left} ${markTop}) scale(${n(markScale)})">${markShapes(WHITE)}</g>` +
+    `<path fill="${WHITE}" d="${sov}"/><path fill="${BLUE}" d="${emu}"/>`;
+
+  // What SovEmu is, two lines of 68, tightened as large type is.
+  const headlineSize = 68;
+  const headline = LINK_PREVIEW_HEADLINE.map(
+    (line, i) => `<path fill="${WHITE}" d="${outline(line, left, 266 + i * 74, headlineSize, -1.5).d}"/>`,
+  ).join('');
+
+  // Along the bottom, in the muted blue, then the site in white.
+  const footerSize = 28;
+  const baseline = h - 70 - footerSize * 0.2;
+  const footer = outline(LINK_PREVIEW_FOOTER, left, baseline, footerSize);
+  const site = outline(LINK_PREVIEW_SITE, footer.end, baseline, footerSize);
+  const bottom = `<path fill="${MUTED}" d="${footer.d}"/><path fill="${WHITE}" d="${site.d}"/>`;
+
+  return svg(w, h, backdrop + corner + headline + bottom, 'SovEmu: your console games, streamed to every screen in the house');
+}
+
 const squareMark = (fill, style = '') => {
   const x = (H - W) / 2;
   return svg(H, H, `${style}<g transform="translate(${n(x)} 0)">${markShapes(fill)}</g>`, 'SovEmu');
@@ -504,3 +554,5 @@ write(join(docs, 'favicon-dark.svg'), squareMark(WHITE));
 write(join(docs, 'apple-touch-icon.png'), png(appIcon(), 180, true));
 // The brand mark in the accent, alone, next to the two-tone name in the header (as the apps' corner).
 write(join(docs, 'sovemu-mark.svg'), mark(BLUE));
+// The picture a link to the site shows in a chat or a social post (its og:image).
+write(join(docs, 'link-preview.png'), png(linkPreview(), LINK_PREVIEW_W, true));
