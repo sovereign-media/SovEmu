@@ -556,3 +556,82 @@ write(join(docs, 'apple-touch-icon.png'), png(appIcon(), 180, true));
 write(join(docs, 'sovemu-mark.svg'), mark(BLUE));
 // The picture a link to the site shows in a chat or a social post (its og:image).
 write(join(docs, 'link-preview.png'), png(linkPreview(), LINK_PREVIEW_W, true));
+
+// The Amazon Appstore's listing (Fire TV), in brand/store/amazon/, uploaded by hand. Its rules
+// (developer.amazon.com/docs/app-submission/add-store-listing-information.html): icons of 114 and
+// 512 square, no rounded corners; the Fire TV icon, 1280 by 720, opaque, its subject inside the
+// middle 882 by 448 (badges cover the rest); the Fire TV background, 1920 by 1080, opaque, no logo
+// or title, its subject on the right inside 1214 by 830; screenshots, 3 to 10, 1920 by 1080, opaque;
+// and an optional promotional image, 1024 by 500, legible at 300 by 146, text 50 from each edge.
+const amazon = join(here, 'store', 'amazon');
+/**
+ * The mark and the name side by side, fitted inside `boxW` by `boxH` and centred at (cx, cy): the
+ * TV banner's layout (the mark 100, a gap of 14, the name 48), scaled.
+ */
+function markAndName(cx, cy, boxW, boxH) {
+  const unitW = 100 * (W / H) + 14 + name(0, 0, 48).width;
+  const k = Math.min(boxW / unitW, boxH / 100);
+  const markH = 100 * k;
+  const scale = markH / H;
+  const textSize = 48 * k;
+  const left = cx - (unitW * k) / 2;
+  const { sov, emu } = name(left + W * scale + 14 * k, cy + (textSize * CAP) / 2, textSize);
+  return (
+    `<g transform="translate(${n(left)} ${n(cy - markH / 2)}) scale(${n(scale)})">${markShapes(WHITE)}</g>` +
+    `<path fill="${WHITE}" d="${sov}"/><path fill="${BLUE}" d="${emu}"/>`
+  );
+}
+/** The apps' backdrop, `w` by `h`, lit blue around (gx, gy) (fractions of the width and height). */
+const litBackdrop = (w, h, gx, gy) =>
+  `<defs><radialGradient id="glow" cx="${gx}" cy="${gy}" r="0.6"><stop offset="0" stop-color="${BLUE}" stop-opacity="0.3"/>` +
+  `<stop offset="1" stop-color="${BLUE}" stop-opacity="0"/></radialGradient></defs>` +
+  appBackdrop(w, h) +
+  `<rect width="${w}" height="${h}" fill="url(#glow)"/>`;
+for (const size of [114, 512]) write(join(amazon, `icon-${size}.png`), png(appIcon(), size, true));
+// The Fire TV icon: the banner, its mark and name filling 90% of the safe area.
+write(
+  join(amazon, 'fire-tv-icon-1280x720.png'),
+  png(svg(1280, 720, litBackdrop(1280, 720, 0.5, 0.5) + markAndName(640, 360, 882 * 0.9, 448 * 0.9), 'SovEmu'), 1280, true),
+);
+// The Fire TV background: the backdrop alone, lit on the right, where its subject belongs.
+write(
+  join(amazon, 'fire-tv-background-1920x1080.png'),
+  png(svg(1920, 1080, litBackdrop(1920, 1080, 0.72, 0.45), 'SovEmu'), 1920, true),
+);
+// The promotional image: the mark and the name, large, over one line of what SovEmu is.
+{
+  const w = 1024;
+  const h = 500;
+  const lineSize = 40;
+  const line = 'Your console games, on every screen.';
+  const lineW = outline(line, 0, 0, lineSize, -0.5).end;
+  write(
+    join(amazon, 'promo-1024x500.png'),
+    png(
+      svg(
+        w,
+        h,
+        litBackdrop(w, h, 0.5, 0.4) +
+          markAndName(w / 2, 200, w - 2 * 120, 170) +
+          `<path fill="${MUTED}" d="${outline(line, (w - lineW) / 2, 390, lineSize, -0.5).d}"/>`,
+        'SovEmu',
+      ),
+      w,
+      true,
+    ),
+  );
+}
+// Screenshots: the docs' Android TV pictures that show no one else's game or artwork, made opaque
+// (Amazon refuses transparency) on the apps' surface.
+const AMAZON_SCREENSHOTS = ['android-tv-sign-in', 'android-tv-sign-in-phone', 'android-tv-controllers', 'android-tv-buttons'];
+AMAZON_SCREENSHOTS.forEach((shot, i) => {
+  const source = readFileSync(join(clients, 'SovEmu.Docs', 'public', 'screenshots', `${shot}.png`)).toString('base64');
+  write(
+    join(amazon, 'screenshots', `${i + 1}-${shot.replace('android-tv-', '')}.png`),
+    png(
+      svg(1920, 1080, `<rect width="1920" height="1080" fill="${SURFACE}"/><image width="1920" height="1080" href="data:image/png;base64,${source}"/>`, 'SovEmu'),
+      1920,
+      true,
+    ),
+  );
+});
