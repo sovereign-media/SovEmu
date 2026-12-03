@@ -1,6 +1,6 @@
 {
   "web": {
-    "release": "v0.1.0",
-    "sha256": "df609fc9ab7fda59d04c907384bcf0f1899e90e5c9db78f31b3459a8fa51b6a6"
+    "release": "v0.2.0-rc.1",
+    "sha256": "95e4aeeca28b9666fcdaa5379132ae7eaa89fbaa8f1f463735a7fd63dfe7b11d"
   }
 }
