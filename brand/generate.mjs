@@ -28,7 +28,7 @@
  *   SovEmu.iOS/Apps/TV/Assets.xcassets       the Apple TV icon (layered), the Top Shelf images and the mark
  * Every output is generated: change this file or sovereign-shield.svg, never an output.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -621,9 +621,21 @@ write(
     ),
   );
 }
-// Screenshots: the docs' Android TV pictures that show no one else's game or artwork, made opaque
-// (Amazon refuses transparency) on the apps' surface.
-const AMAZON_SCREENSHOTS = ['android-tv-sign-in', 'android-tv-sign-in-phone', 'android-tv-controllers', 'android-tv-buttons'];
+// Screenshots: the docs' Android TV pictures, in the listing's order, made opaque (Amazon refuses
+// transparency) on the apps' surface. Every game in them is SovEmu.Proofs' fictional library, so
+// the listing shows the app as a family uses it without showing anyone else's game or artwork.
+// The folder is emptied first, so a picture dropped from the list leaves the listing too.
+const AMAZON_SCREENSHOTS = [
+  'android-tv-home',
+  'android-tv-game-panel',
+  'android-tv-player',
+  'android-tv-player-menu',
+  'android-tv-filter-preview',
+  'android-tv-load-state',
+  'android-tv-systems',
+  'android-tv-sign-in-phone',
+];
+rmSync(join(amazon, 'screenshots'), { recursive: true, force: true });
 AMAZON_SCREENSHOTS.forEach((shot, i) => {
   const source = readFileSync(join(clients, 'SovEmu.Docs', 'public', 'screenshots', `${shot}.png`)).toString('base64');
   write(

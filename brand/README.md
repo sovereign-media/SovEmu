@@ -13,7 +13,7 @@ surface with the server's Screens background over it. The docs take the apps' lo
 | `sovemu-icon-square.svg` | The icon full bleed, for platforms that round the corners themselves |
 | `sovemu-wordmark.svg` | The name, outlined, for dark backgrounds |
 | `png/` | The icon as PNG: full-bleed squares at 1024, 512, 192, 180 and 114 (store listings, opaque), and the rounded tile at 512 and 192 |
-| `store/amazon/` | The Amazon Appstore listing, uploaded by hand: the icons (114 and 512, the apps' icon), the Fire TV icon (1280×720, the mark and name inside Amazon's 882×448 safe area), the Fire TV background (1920×1080, no logo, lit on the right), the promotional image (1024×500), and screenshots (1920×1080, opaque) made from the docs' Android TV pictures that show no one else's game or artwork |
+| `store/amazon/` | The Amazon Appstore listing, uploaded by hand: the icons (114 and 512, the apps' icon), the Fire TV icon (1280×720, the mark and name inside Amazon's 882×448 safe area), the Fire TV background (1920×1080, no logo, lit on the right), the promotional image (1024×500), and screenshots (1920×1080, opaque) made from the docs' Android TV pictures, whose games are all SovEmu.Proofs' fictional library |
 | `sovereign-shield.svg` | Sovereign's shield outline, copied from `Sovereign.Design/brand/sovereign-logo.svg` |
 | `fonts/` | Inter Bold and its licence (SIL OFL), copied from Sovereign.Design |
 
