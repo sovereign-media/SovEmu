@@ -633,6 +633,7 @@ const AMAZON_SCREENSHOTS = [
   'android-tv-filter-preview',
   'android-tv-load-state',
   'android-tv-systems',
+  'android-tv-system',
   'android-tv-sign-in-phone',
 ];
 rmSync(join(amazon, 'screenshots'), { recursive: true, force: true });
