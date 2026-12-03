@@ -12,7 +12,9 @@ repositories, checked out as **unpinned submodules** (`branch = main`, `ignore =
 `git submodule update --remote`): `SovEmu.Web` (Vite + React + TanStack Router, Tailwind),
 `SovEmu.Android` (Kotlin + Compose, phones and Android TV) and `SovEmu.iOS` (SwiftUI + XcodeGen,
 Apple TV; its iPhone and iPad app is paused, kept in the tree but not built or tested), and the documentation site, `SovEmu.Docs` (Starlight, built and written the way
-Sovereign's documentation is). Each has its own README, `.claude/rules/`, CI and PRs. A change here
+Sovereign's documentation is), and `SovEmu.Proofs` (private: the fictional game library every
+screenshot is taken from, with the demo server it runs on, the proof core that plays it, and the
+captures; screenshots never show a real library). Each has its own README, `.claude/rules/`, CI and PRs. A change here
 that changes what the docs say (a setting, a default, a screen) gets a PR in `SovEmu.Docs` too.
 **The image never builds the web client**: it takes a release of it, as Sovereign takes
 Sovereign.React's (#308). `scripts/fetch-web.sh` downloads one into `.web/`: `bleeding` (the web

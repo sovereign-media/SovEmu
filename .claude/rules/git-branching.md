@@ -15,7 +15,7 @@ SovEmu follows the same model as `sovereign-media/sovereign`: **trunk-based on `
 
 ## Submodules
 
-`SovEmu.Web`, `SovEmu.Android`, `SovEmu.iOS` and `SovEmu.Docs` are their own repositories, checked out here as
+`SovEmu.Web`, `SovEmu.Android`, `SovEmu.iOS`, `SovEmu.Docs` and `SovEmu.Proofs` are their own repositories, checked out here as
 submodules so the boundary between server, clients and documentation is a git boundary. As in Sovereign, they are **not
 pinned**: `.gitmodules` gives each `branch = main` and `ignore = all`, nothing in this
 repository builds from them (the image takes a *release* of the web client, never its checkout), and they are updated with `git submodule update --remote`. Branch a
