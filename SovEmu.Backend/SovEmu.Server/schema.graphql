@@ -846,8 +846,8 @@ type ClientStreamStats {
 	width: Int
 	height: Int
 	"""
-	How the player reaches the worker: `direct`, or through the relay over `relay-udp`,
-	`relay-tcp` or `relay-tls`.
+	How the player reaches the worker, as the worker sees it: `lan`, `direct`, or through
+	the relay over `relay-udp` or `relay-tcp`.
 	"""
 	path: String
 	"""

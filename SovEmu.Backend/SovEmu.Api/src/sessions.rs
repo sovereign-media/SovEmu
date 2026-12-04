@@ -243,8 +243,8 @@ pub(super) struct ClientStreamStats {
     /// The picture the player decodes.
     pub(super) width: Option<i32>,
     pub(super) height: Option<i32>,
-    /// How the player reaches the worker: `direct`, or through the relay over `relay-udp`,
-    /// `relay-tcp` or `relay-tls`.
+    /// How the player reaches the worker, as the worker sees it: `lan`, `direct`, or through
+    /// the relay over `relay-udp` or `relay-tcp`.
     pub(super) path: Option<String>,
     /// The player's video decoder.
     pub(super) decoder: Option<String>,

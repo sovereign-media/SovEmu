@@ -392,6 +392,9 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let resources =
         Arc::new(sovemu_ops::resources::Monitor::new(host, config.resource_sample_seconds));
     let relay = relay::start(&config).await?;
+    if let Some(relay) = &relay {
+        relay::tell_sessions(relay, workers.clone());
+    }
     let port_mapping = port_mapping::start(&config, relay.as_deref().map(|r| r.port()), forwarded);
     let config = Arc::new(config);
     let gpu = Arc::new(gpu);

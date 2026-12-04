@@ -53,10 +53,9 @@ pub struct ClientStats {
     /// Video frames dropped (not decoded in time, or not shown), since the stream began.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "count")]
     pub frames_dropped: Option<u64>,
-    /// How the client reaches the worker, from its selected candidate pair: `direct` (its own
-    /// address, or one a STUN server saw), or through the relay over `relay-udp`, `relay-tcp`
-    /// or `relay-tls`. Only the client can tell the relay's transports apart: the relay
-    /// forwards UDP to the worker whichever the client used.
+    /// The link's `path`, as the worker sees it ([`Link::path`]). Clients no longer send it
+    /// (the worker ignores it from those that still do): the worker writes its own in as it
+    /// passes the stats on to the server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
@@ -119,10 +118,19 @@ pub struct Link {
     /// How long the check has run, and may run, milliseconds.
     pub elapsed_ms: u32,
     pub budget_ms: u32,
-    /// Where the link goes: `lan` (the same network), `direct` (from elsewhere, straight to
-    /// the server), or through the relay, `relay-udp`, `relay-tcp` or `relay-tls` (just `relay`
-    /// until the client has said which). Empty while not known.
+    /// Where the link goes, as the worker sees it from the selected pair: `lan` (the same
+    /// network, or the server's own machine), `direct` (from elsewhere, straight to the server),
+    /// or through the built-in relay, `relay-udp` or `relay-tcp` (how the client reaches it).
+    /// Empty while not known. It follows the pair: a `link` comes again when it moves.
     pub path: String,
+    /// The client's end of the pair: `host` (its own address), `nat` (its router's, as a
+    /// STUN server finds it) or `relay`. Empty while not known.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client_end: String,
+    /// The server's end: `host` (its own address), `public` (its router's public address,
+    /// forwarded to it) or `relay`. Empty while not known.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server_end: String,
     /// The send-bandwidth estimate, kbit/s, video and audio together.
     pub estimate_kbps: u32,
     /// The video rate the stream starts at, kbit/s, once done.

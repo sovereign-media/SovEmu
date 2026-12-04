@@ -473,6 +473,12 @@ fn streams_video_and_audio_and_acknowledges_input() {
     let link = link.expect("the worker said when the connection check was done");
     assert_eq!(video_before_link, Some(0), "video sent while checking the connection: {link:?}");
     assert!(!link.stopped_by.is_empty() && link.start_kbps > 0, "{link:?}");
+    if std::env::var_os("SOVEMU_E2E_HTTP").is_none() {
+        // A client on the server's own machine that the relay never named: the same network,
+        // each end its own address, as the worker sees it with nothing from the client (#393).
+        let route = (link.path.as_str(), link.client_end.as_str(), link.server_end.as_str());
+        assert_eq!(route, ("lan", "host", "host"), "{link:?}");
+    }
     let pipeline = pipelines.first().expect("the worker said how it makes the stream");
     // Once per change, not every 2 s: a 25 s run would have had a dozen.
     assert!(pipelines.len() <= 4, "{} pipelines: resent, not sent on change", pipelines.len());

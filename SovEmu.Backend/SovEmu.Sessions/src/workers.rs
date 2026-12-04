@@ -738,6 +738,11 @@ impl Workers {
         self.lock().sessions.values().find(|s| s.user_id == user_id).cloned()
     }
 
+    /// The session whose worker listens on UDP `port`.
+    pub fn at_port(&self, port: u16) -> Option<Arc<Session>> {
+        self.lock().sessions.values().find(|s| s.port == port).cloned()
+    }
+
     /// Every running session, oldest first.
     pub fn all(&self) -> Vec<Arc<Session>> {
         let mut all: Vec<_> = self.lock().sessions.values().cloned().collect();

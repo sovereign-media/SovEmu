@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 use turn_server_proto::api::{
@@ -36,6 +36,36 @@ const DATAGRAM: usize = 65_536;
 const TCP_QUEUE: usize = 256;
 /// Packets waiting for the relay's task before readers wait (and the OS drops UDP).
 const EVENTS: usize = 1024;
+/// [`Forward`]s kept for a listener that has fallen behind: one or two per relayed player.
+const FORWARDS: usize = 64;
+
+/// How a client reaches the relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Transport {
+    Udp,
+    Tcp,
+}
+
+impl From<TransportType> for Transport {
+    fn from(t: TransportType) -> Self {
+        match t {
+            TransportType::Udp => Self::Udp,
+            TransportType::Tcp => Self::Tcp,
+        }
+    }
+}
+
+/// The relay has begun forwarding a client's packets to a game session: sent once for each
+/// allocation and session ([`Relay::forwards`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Forward {
+    /// The session's port.
+    pub session_port: u16,
+    /// Where the session sees the packets come from: the allocation's socket.
+    pub from: SocketAddr,
+    /// How the client reaches the relay.
+    pub transport: Transport,
+}
 
 /// What the relay is doing, for the server's metrics.
 #[derive(Debug, Default)]
@@ -62,6 +92,7 @@ pub struct Relay {
     udp: SocketAddr,
     tcp: SocketAddr,
     stats: Arc<Stats>,
+    forwards: broadcast::Sender<Forward>,
     cancel: CancellationToken,
     _task: AbortOnDropHandle<()>,
 }
@@ -95,6 +126,7 @@ impl Relay {
         let stats = Arc::new(Stats::default());
         let cancel = CancellationToken::new();
         let (events, rx) = mpsc::channel(EVENTS);
+        let (forwards, _) = broadcast::channel(FORWARDS);
         let udp = Arc::new(udp);
         tokio::spawn(read_udp(udp.clone(), None, events.clone(), cancel.clone()));
         tokio::spawn(accept_tcp(tcp, config.max_allocations * 2, events.clone(), cancel.clone()));
@@ -110,6 +142,8 @@ impl Relay {
             known: HashSet::new(),
             tcp_clients: HashMap::new(),
             allocations: HashMap::new(),
+            forwarding: HashSet::new(),
+            forwards: forwards.clone(),
             events,
             stats: stats.clone(),
             cancel: cancel.clone(),
@@ -117,7 +151,7 @@ impl Relay {
         };
         let task = AbortOnDropHandle::new(tokio::spawn(state.run(rx)));
         tracing::info!(udp = %udp_addr, tcp = %tcp_addr, "relay listening");
-        Ok(Self { udp: udp_addr, tcp: tcp_addr, stats, cancel, _task: task })
+        Ok(Self { udp: udp_addr, tcp: tcp_addr, stats, forwards, cancel, _task: task })
     }
 
     /// The address it listens on over UDP.
@@ -132,6 +166,12 @@ impl Relay {
 
     pub fn stats(&self) -> Arc<Stats> {
         self.stats.clone()
+    }
+
+    /// What the relay begins forwarding from here on, each allocation's first send to each
+    /// session: for the sessions, which cannot tell a relayed client for themselves.
+    pub fn forwards(&self) -> broadcast::Receiver<Forward> {
+        self.forwards.subscribe()
     }
 }
 
@@ -166,6 +206,8 @@ struct TcpClient {
 #[derive(Debug)]
 struct Allocation {
     socket: Arc<UdpSocket>,
+    /// The socket's own address: where the sessions see its packets come from.
+    local: SocketAddr,
     /// The server (client transport) the allocation belongs to.
     transport: TransportType,
     cancel: CancellationToken,
@@ -187,6 +229,9 @@ struct State {
     tcp_clients: HashMap<SocketAddr, TcpClient>,
     /// By relayed address, as clients are told it (the advertised address and the socket's port).
     allocations: HashMap<SocketAddr, Allocation>,
+    /// Each allocation (by relayed address) and session port it has sent to, and who is told.
+    forwarding: HashSet<(SocketAddr, u16)>,
+    forwards: broadcast::Sender<Forward>,
     events: mpsc::Sender<Event>,
     stats: Arc<Stats>,
     cancel: CancellationToken,
@@ -407,6 +452,7 @@ impl State {
                     TurnServerPollRet::SocketClose { listen_addr, .. } => {
                         if let Some(a) = self.allocations.remove(&listen_addr) {
                             a.cancel.cancel();
+                            self.forwarding.retain(|(relayed, _)| *relayed != listen_addr);
                             self.stats.allocations.store(self.allocations.len(), Ordering::Relaxed);
                             tracing::info!(relayed = %listen_addr, "relay allocation closed");
                         }
@@ -468,9 +514,8 @@ impl State {
                 tracing::warn!(error = %e, "opening a relay socket");
                 SocketAllocateError::InsufficientCapacity
             })?;
-        let port =
-            socket.local_addr().map_err(|_| SocketAllocateError::InsufficientCapacity)?.port();
-        let relayed = SocketAddr::new(advertised, port);
+        let local = socket.local_addr().map_err(|_| SocketAllocateError::InsufficientCapacity)?;
+        let relayed = SocketAddr::new(advertised, local.port());
         let socket = Arc::new(socket);
         let cancel = self.cancel.child_token();
         tokio::spawn(read_udp(
@@ -479,7 +524,7 @@ impl State {
             self.events.clone(),
             cancel.clone(),
         ));
-        self.allocations.insert(relayed, Allocation { socket, transport, cancel });
+        self.allocations.insert(relayed, Allocation { socket, local, transport, cancel });
         self.stats.allocations.store(self.allocations.len(), Ordering::Relaxed);
         tracing::info!(client = %client, transport = %transport, relayed = %relayed, "relay allocation opened");
         Ok(relayed)
@@ -511,6 +556,14 @@ impl State {
             tracing::debug!(peer = %t.to, "relay: refused, not a game session");
             return;
         };
+        if self.forwarding.insert((t.from, to.port())) {
+            // Nobody listening (tests, a server without sessions) is no error.
+            let _ = self.forwards.send(Forward {
+                session_port: to.port(),
+                from: a.local,
+                transport: a.transport.into(),
+            });
+        }
         self.stats.bytes.fetch_add(t.data.len() as u64, Ordering::Relaxed);
         if let Err(e) = a.socket.send_to(&t.data, to).await {
             tracing::debug!(error = %e, peer = %to, "relay: sending to a game session");

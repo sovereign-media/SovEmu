@@ -4,7 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sovemu_relay::{Config, Peers, Relay, mint};
+use sovemu_relay::{Config, Forward, Peers, Relay, Transport, mint};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use turn_client_proto::api::{TurnConfig, TurnEvent, TurnPollRet, TurnRecvRet};
@@ -260,8 +260,14 @@ async fn recv(session: &UdpSocket) -> (Vec<u8>, SocketAddr) {
     (buf[..n].to_vec(), from)
 }
 
-async fn relays_both_ways(mut client: Client, relay: &Relay, session: &UdpSocket) {
+async fn relays_both_ways(
+    mut client: Client,
+    relay: &Relay,
+    session: &UdpSocket,
+    transport: Transport,
+) {
     let port = session.local_addr().unwrap().port();
+    let mut forwards = relay.forwards();
     let relayed = client.allocate().await;
     assert_eq!(
         relayed.ip(),
@@ -275,6 +281,13 @@ async fn relays_both_ways(mut client: Client, relay: &Relay, session: &UdpSocket
     let (data, from) = recv(session).await;
     assert_eq!(data, b"ping");
     assert!(from.ip().is_loopback(), "reached over loopback: {from}");
+    // The session is told where the relayed client's packets come from, and how it reached
+    // the relay; once for this allocation and session, however much more is sent.
+    let forward = forwards.try_recv().expect("the forward is reported before it is sent");
+    assert_eq!(forward, Forward { session_port: port, from, transport });
+    client.send(advertised(port), b"again").await;
+    assert_eq!(recv(session).await.0, b"again");
+    assert!(forwards.try_recv().is_err(), "reported once");
 
     session.send_to(b"pong", from).await.unwrap();
     let (peer, data) = client.receive().await;
@@ -286,14 +299,14 @@ async fn relays_both_ways(mut client: Client, relay: &Relay, session: &UdpSocket
 async fn relays_a_udp_client_to_a_session_and_back() {
     let (relay, session) = setup(4).await;
     let client = Client::udp(&relay, credentials()).await;
-    relays_both_ways(client, &relay, &session).await;
+    relays_both_ways(client, &relay, &session, Transport::Udp).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn relays_a_tcp_client_to_a_session_and_back() {
     let (relay, session) = setup(4).await;
     let client = Client::tcp(&relay, credentials()).await;
-    relays_both_ways(client, &relay, &session).await;
+    relays_both_ways(client, &relay, &session, Transport::Tcp).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
