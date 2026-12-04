@@ -325,9 +325,15 @@ the audio, within the floor and ceiling; over TCP to the relay, 60% of that), an
 starts from the measured value. Without it every stream started at `SovEmu__Streaming__Video__Kbps`:
 on a slow link several cuts followed, each a stall, and on a fast one ten seconds of a softer
 picture. The client is told how the check goes in `0x83` messages (its loading bar's "Checking
-your connection") and the result again in the pipeline. The path is classed as it goes: `lan`
-(a private address), `direct`, or relayed (the relay forwards over loopback), with the relay's
-transport, `relay-udp`, `relay-tcp` or `relay-tls`, from the client's stats.
+your connection") and the result again in the pipeline. How the client is connected is the
+worker's alone to say (`link.rs`, `Route`), from the pair ICE nominated (str0m's peer stats, every
+200 ms), never from the client's stats: `lan` (a private address, the session's IPv6 /64, or the
+server's own machine), `direct`, or through the relay, `relay-udp` or `relay-tcp`, with whose
+address each end is. Only the relay knows a client is relayed and how it reaches the relay, so it
+says so (`Relay::forwards`): the first time an allocation sends to a session, Play passes the
+address the worker sees it at and the transport to that worker (`Request::Relayed`). When the
+pair moves, the worker logs it and tells the client again, and a check under way starts over if
+the move was onto or off the same network (#391, #393).
 
 **Keyframe requests** (`SovEmu.Worker/src/keyframes.rs`). A client that loses packets it cannot
 get resent asks for a keyframe, and in a burst of loss it asks several times within a round trip.

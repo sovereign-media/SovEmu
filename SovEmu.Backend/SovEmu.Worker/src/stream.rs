@@ -8,7 +8,8 @@
 //! a frame if one is due. Emulation runs only while a client is connected, so the game pauses
 //! when nobody is watching.
 
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use crate::sysdir::SystemDir;
 use crate::udp::Udp;
 use anyhow::{Context, Result, anyhow};
 use sovemu_ipc::{CoreCategory, CoreOption, LoadPhase};
-use sovemu_ipc::{ExitReason, Request};
+use sovemu_ipc::{ExitReason, RelayTransport, Request};
 use sovemu_media::AudioEncoder;
 use sovemu_protocol::loading::Stage;
 use sovemu_protocol::{ClientFacts, ClientStats, Notice, SdpKind, SessionDescription};
@@ -35,7 +36,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig,
 use crate::adapt::{Adaptation, ClientSample, LimitChange, Limits};
 use crate::client::{Client, Heard};
 use crate::health::{self, Health};
-use crate::link::{BestRtt, PathClass, Probe, Stop};
+use crate::link::{BestRtt, PathClass, Probe, Route, Stop};
 use crate::pacing::{MediaClock, Pacer};
 use crate::persist::{Persist, Screenshot};
 use crate::rewind::Rewind;
@@ -228,14 +229,18 @@ pub(crate) struct Session {
     /// a round trip well up on it during the check means the link is full.
     probe_lost: Option<u64>,
     probe_rtt: BestRtt,
-    /// Where the client's link goes: as the worker saw it, refined by what the client says.
-    path: Option<PathClass>,
-    client_path: Option<String>,
+    /// How the client is connected ([`Route`]), and the selected pair it was worked out from:
+    /// the client's address and the session's.
+    route: Option<Route>,
+    pair: Option<(SocketAddr, Option<IpAddr>)>,
+    /// The addresses the built-in relay forwards clients' packets from, and how each client
+    /// reaches it (`Request::Relayed`). Kept across clients: an allocation outlives a reconnect.
+    relayed: HashMap<SocketAddr, RelayTransport>,
     /// The check's result once done, and when a `link` report last went out.
     link: Option<Link>,
     link_sent_at: Option<Instant>,
-    /// The finished check's `path` changed (the client named the relay's transport): the
-    /// control channel is told again.
+    /// The finished check's route changed (the selected pair moved): the control channel is
+    /// told again.
     link_changed: bool,
     /// The current client's loading bar ([`sovemu_protocol::loading`]), until its first picture.
     loading: LoadingBar,
@@ -377,8 +382,9 @@ impl Session {
             probe_lan_budget: Duration::from_millis(u64::from(config.probe_lan_ms)),
             probe_lost: None,
             probe_rtt: BestRtt::default(),
-            path: None,
-            client_path: None,
+            route: None,
+            pair: None,
+            relayed: HashMap::new(),
             link: None,
             link_sent_at: None,
             link_changed: false,
@@ -508,6 +514,11 @@ impl Session {
                 Ok(false)
             }
             Request::Offer { .. } => Err("offers are not control requests".into()),
+            Request::Relayed { from, transport, .. } => {
+                tracing::debug!(from = %from, transport = ?transport, "the relay forwards a client");
+                self.relayed.insert(*from, *transport);
+                Ok(false)
+            }
         }
     }
 }
@@ -712,6 +723,15 @@ pub(crate) fn run(
                         tracing::info!("shutting down on request");
                         return Ok(ExitReason::Stopped);
                     }
+                    // The relay named an address it forwards from: the client there may be
+                    // the current one.
+                    if let Request::Relayed { .. } = request
+                        && let Some(p) = &mut peer
+                        && p.connected
+                        && let Some(pair) = session.pair
+                    {
+                        session.locate(p, pair, Instant::now());
+                    }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -892,8 +912,8 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                 Event::Connected => {
                     tracing::info!("client connected");
                     p.connected = true;
-                    let (remote, local) = (p.remote, p.local);
-                    session.start_probe(p, remote, local, Instant::now());
+                    let pair = p.remote.map(|remote| (remote, p.local.map(|l| l.ip())));
+                    session.start_probe(p, pair, Instant::now());
                 }
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                     return Ok(None);
@@ -946,7 +966,17 @@ fn drive(p: &mut Peer, socket: &Udp, session: &mut Session) -> Result<Option<Ins
                         Heard::Nothing => {}
                     }
                 }
-                Event::PeerStats(stats) => session.probe_peer_stats(&stats, Instant::now()),
+                Event::PeerStats(stats) => {
+                    let now = Instant::now();
+                    // The pair ICE nominated, not the last packet's source: a client keeps
+                    // checking its other pairs, and those checks come from their addresses.
+                    if let Some(pair) = &stats.selected_candidate_pair
+                        && p.connected
+                    {
+                        session.locate(p, (pair.remote.addr, Some(pair.local.addr.ip())), now);
+                    }
+                    session.probe_peer_stats(&stats, now);
+                }
                 Event::KeyframeRequest(_) => {
                     // One keyframe for a burst of requests, and none for a request sent
                     // before the last keyframe could have arrived.
@@ -1000,7 +1030,7 @@ impl Drop for Session {
 impl Session {
     /// The client's view of the stream, once a second: the bitrate follows it, and the server
     /// and the log get it.
-    fn handle_stats(&mut self, stats: ClientStats, facts: ClientFacts) {
+    fn handle_stats(&mut self, mut stats: ClientStats, facts: ClientFacts) {
         let now = Instant::now();
         if self.stats_at.is_some_and(|at| now.duration_since(at) < STATS_SPACING) {
             return;
@@ -1009,10 +1039,9 @@ impl Session {
         if let Some(rtt_ms) = stats.net_rtt_ms {
             self.keyframes.round_trip(rtt_ms);
         }
-        if stats.path.is_some() && stats.path != self.client_path {
-            self.client_path.clone_from(&stats.path);
-            self.refine_link_path();
-        }
+        // The path is the worker's to say: what a client still sends of its own is replaced
+        // with it, for the server and the log.
+        stats.path = self.route.map(|r| r.path.name().into());
         self.probe_stats(&stats, now);
         let sample = ClientSample {
             fps: stats.fps,
@@ -1054,13 +1083,38 @@ impl Session {
         self.events.push(StreamEvent::ClientStats(stats, facts));
     }
 
-    /// The finished check's `path`, with the relay's transport the client has since named.
-    fn refine_link_path(&mut self) {
-        let path = self.path.map(|c| c.with_client(self.client_path.as_deref()));
-        if let (Some(link), Some(path)) = (&mut self.link, path)
-            && link.path != path.name()
-        {
-            link.path = path.name().into();
+    /// How the client is connected, worked out from a selected pair.
+    fn route_of(&self, (remote, local): (SocketAddr, Option<IpAddr>)) -> Route {
+        Route::of(remote, local, self.relayed.get(&remote).copied())
+    }
+
+    /// The client's selected pair is `pair` (its address, the session's), as the worker's
+    /// statistics name it, or the relay has since named an address: when how the client is
+    /// connected has changed, the log says so and so does the client's next `link`. A check
+    /// under way starts again if the move was onto or off the same network, as its budget and
+    /// starting point depend on it.
+    fn locate(&mut self, p: &mut Peer, pair: (SocketAddr, Option<IpAddr>), now: Instant) {
+        self.pair = Some(pair);
+        let route = self.route_of(pair);
+        let Some(was) = self.route.replace(route) else { return };
+        if was == route {
+            return;
+        }
+        tracing::info!(
+            from = was.path.name(),
+            to = route.path.name(),
+            client_end = route.client_end.name(),
+            server_end = route.server_end.name(),
+            "the connection moved"
+        );
+        if self.probing() {
+            if (was.path == PathClass::Lan) != (route.path == PathClass::Lan) {
+                self.start_probe(p, Some(pair), now);
+            }
+            return;
+        }
+        if let Some(link) = &mut self.link {
+            describe(link, Some(route));
             self.link_changed = true;
         }
     }
@@ -1142,37 +1196,41 @@ impl Session {
         self.probe.is_some()
     }
 
-    /// The client has connected from `remote`: check its link before the stream starts, unless
-    /// checks are off. The estimator pads toward the most the stream may use; on the same
-    /// network it starts there too, with a shorter budget.
+    /// The client has connected over `pair` (its address, the session's): check its link
+    /// before the stream starts, unless checks are off. The estimator pads toward the most the
+    /// stream may use; on the same network it starts there too, with a shorter budget.
     fn start_probe(
         &mut self,
         p: &mut Peer,
-        remote: Option<SocketAddr>,
-        local: Option<SocketAddr>,
+        pair: Option<(SocketAddr, Option<IpAddr>)>,
         now: Instant,
     ) {
-        self.path = remote.map(|r| PathClass::of(r.ip(), local.map(|l| l.ip())));
+        self.pair = pair;
+        self.route = pair.map(|pair| self.route_of(pair));
         let limits = self.adaptation.limits();
         if !Probe::wanted(self.probe_budget) {
-            self.link = Some(Link {
+            let mut link = Link {
                 state: Link::DONE.into(),
-                path: self.path.map(|c| c.name().into()).unwrap_or_default(),
                 start_kbps: limits.start_kbps,
                 stopped_by: "off".into(),
                 ..Link::default()
-            });
+            };
+            describe(&mut link, self.route);
+            self.link = Some(link);
             return;
         }
         let ceiling = u64::from(limits.max_kbps + self.audio_kbps);
         let mut probe = Probe::new(self.probe_budget, ceiling, now);
-        if self.path == Some(PathClass::Lan) {
+        let lan = self.route.is_some_and(|r| r.path == PathClass::Lan);
+        if lan {
             probe.shorten(self.probe_lan_budget);
             p.rtc.bwe().reset(Bitrate::kbps(ceiling * 9 / 10));
         }
         p.rtc.bwe().set_bitrate(Bitrate::kbps(u64::from(limits.min_kbps)), Bitrate::kbps(ceiling));
         tracing::info!(
-            path = self.path.map(PathClass::name),
+            path = self.route.map(|r| r.path.name()),
+            client_end = self.route.map(|r| r.client_end.name()),
+            server_end = self.route.map(|r| r.server_end.name()),
             budget_ms = probe.budget().as_millis() as u64,
             ceiling_kbps = ceiling,
             "checking the client's connection"
@@ -1231,15 +1289,14 @@ impl Session {
     fn poll_probe(&mut self, p: &mut Peer, now: Instant) {
         let Some(probe) = &mut self.probe else { return };
         let done = probe.done(now);
-        let path = self.path.map(|c| c.with_client(self.client_path.as_deref()));
-        let report = Link {
+        let mut report = Link {
             state: Link::PROBING.into(),
             elapsed_ms: probe.elapsed(now).as_millis() as u32,
             budget_ms: probe.budget().as_millis() as u32,
-            path: path.map(|c| c.name().into()).unwrap_or_default(),
             estimate_kbps: probe.estimate_kbps().unwrap_or(0) as u32,
             ..Link::default()
         };
+        describe(&mut report, self.route);
         match done {
             None => {
                 if self.link_sent_at.is_none_or(|at| now.duration_since(at) >= LINK_REPORT) {
@@ -1256,7 +1313,7 @@ impl Session {
     fn finish_probe(&mut self, p: &mut Peer, why: Stop, report: Link, now: Instant) {
         let Some(probe) = self.probe.take() else { return };
         let limits = self.adaptation.limits();
-        let path = self.path.map(|c| c.with_client(self.client_path.as_deref()));
+        let path = self.route.map(|r| r.path);
         let measured = probe.estimate_kbps().filter(|_| why != Stop::Unavailable);
         let start = measured.map_or(limits.start_kbps, |kbps| {
             crate::link::start_kbps(
@@ -1302,8 +1359,8 @@ impl Session {
         self.probe = None;
         self.probe_lost = None;
         self.probe_rtt = BestRtt::default();
-        self.path = None;
-        self.client_path = None;
+        self.route = None;
+        self.pair = None;
         self.link = None;
         self.link_sent_at = None;
         self.link_changed = false;
@@ -1636,6 +1693,14 @@ impl Session {
     pub(crate) fn take_events(&mut self) -> Vec<StreamEvent> {
         std::mem::take(&mut self.events)
     }
+}
+
+/// Writes how the client is connected into a `link`: the path and both ends, empty while not
+/// known.
+fn describe(link: &mut Link, route: Option<Route>) {
+    link.path = route.map(|r| r.path.name().into()).unwrap_or_default();
+    link.client_end = route.map(|r| r.client_end.name().into()).unwrap_or_default();
+    link.server_end = route.map(|r| r.server_end.name().into()).unwrap_or_default();
 }
 
 /// A held state is loaded after this many frames even if the core has drawn nothing (ten seconds

@@ -15,6 +15,10 @@
 //! - **UDP allocations only.** Clients may reach it over TCP; what it relays is UDP (TURN-TCP,
 //!   RFC 6062, is refused).
 //! - **Allocations are capped** ([`Config::max_allocations`]).
+//! - **It says what it forwards** ([`Relay::forwards`]): the first time an allocation sends to a
+//!   session, the address the session sees its packets come from and how the client reached
+//!   the relay. Only the relay knows either: a session cannot tell a relayed client from one on
+//!   the server's own machine, and the relay forwards UDP whichever transport the client used.
 //!
 //! [`turn-server-proto`]: https://docs.rs/turn-server-proto
 
@@ -24,7 +28,7 @@ mod relay;
 
 pub use credentials::{Credentials, mint};
 pub use peers::Peers;
-pub use relay::{Relay, Stats};
+pub use relay::{Forward, Relay, Stats, Transport};
 
 use std::net::SocketAddr;
 

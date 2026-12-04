@@ -47,6 +47,19 @@ pub enum Request {
     SetCheats { id: u64, codes: Vec<String> },
     /// Flush battery saves and exit.
     Shutdown { id: u64 },
+    /// The built-in relay forwards a client's packets to this session from `from` (the address
+    /// the worker sees them come from), having been reached over `transport`. Sent the first
+    /// time an allocation sends to the session: the worker cannot tell a relayed client from
+    /// one on the server's own machine (or, with workers on one address, on the LAN) by itself.
+    Relayed { id: u64, from: std::net::SocketAddr, transport: RelayTransport },
+}
+
+/// How a client reaches the built-in relay, in [`Request::Relayed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayTransport {
+    Udp,
+    Tcp,
 }
 
 impl Request {
@@ -58,7 +71,8 @@ impl Request {
             | Self::Reset { id }
             | Self::SetDisc { id, .. }
             | Self::SetCheats { id, .. }
-            | Self::Shutdown { id } => *id,
+            | Self::Shutdown { id }
+            | Self::Relayed { id, .. } => *id,
         }
     }
 }
@@ -272,6 +286,16 @@ mod tests {
         let disc: Request = serde_json::from_str(r#"{"type":"set_disc","id":3,"disc":1}"#).unwrap();
         assert_eq!(disc, Request::SetDisc { id: 3, disc: 1 });
         assert_eq!(disc.id(), 3);
+        let relayed = Request::Relayed {
+            id: 4,
+            from: "127.0.0.1:41000".parse().unwrap(),
+            transport: RelayTransport::Tcp,
+        };
+        assert_eq!(
+            serde_json::to_string(&relayed).unwrap(),
+            r#"{"type":"relayed","id":4,"from":"127.0.0.1:41000","transport":"tcp"}"#
+        );
+        assert_eq!(relayed.id(), 4);
         assert_eq!(
             serde_json::to_string(&Reply::ClientConnected).unwrap(),
             r#"{"type":"client_connected"}"#

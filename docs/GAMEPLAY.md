@@ -164,7 +164,6 @@ types and keys are ignored.
 | `frames_dropped` | video frames dropped since the stream began | adapts to it |
 | `decode_ms` | decode time per frame | adapts to it; prices codecs at the device's next start |
 | `net_rtt_ms` | the selected candidate pair's round trip | paces keyframes and the link check by it |
-| `path` | `direct`, `relay-udp`, `relay-tcp` or `relay-tls`, from the selected pair | merges the relay's transport into the link's `path` |
 | `packets_lost` | video and audio packets lost since the stream began; a negative count is read as 0 | logs it |
 | `jitter_ms`, `kbps`, `width`, `height` | as received | logs them |
 | `input_rtt_p50_ms`, `input_rtt_p95_ms`, `input_to_frame_ms`, `estimate_ms` | from the acks (section 4) and the client's estimate of button to pixel | logs them |
@@ -173,13 +172,21 @@ types and keys are ignored.
 
 | `type` | When | Keys |
 |---|---|---|
-| `link` | as the channel opens if the check has a result; a few times a second while it runs; once done; again if its `path` changes | `state` (`probing`, then `done`), `elapsed_ms`, `budget_ms`, `path` (`lan`, `direct`, `relay`, `relay-udp`, `relay-tcp`, `relay-tls`; empty while not known), `estimate_kbps`, `start_kbps`, `stopped_by` (`ceiling`, `steady`, `trouble`, `budget`, `unavailable`, `off`), `rtt_ms` |
+| `link` | as the channel opens if the check has a result; a few times a second while it runs; once done; again if the connection moves | `state` (`probing`, then `done`), `elapsed_ms`, `budget_ms`, `path` (`lan`, `direct`, `relay-udp`, `relay-tcp`), `client_end` (`host`, `nat`, `relay`), `server_end` (`host`, `public`, `relay`), each empty while not known, `estimate_kbps`, `start_kbps`, `stopped_by` (`ceiling`, `steady`, `trouble`, `budget`, `unavailable`, `off`), `rtt_ms` |
 | `pipeline` | when the stream starts, and when any of it changes | `renderer`, `renderer_software`, `video` (`codec`, `encoder`, `hardware`, `fallbacks`, `width`, `height`, `fps`, `kbps`, `limited_by`, `estimate_kbps`), `audio` (`codec`, `source_hz`, `kbps`), `run_ahead` |
 | `loading` | from the connection check to the first picture: on each change of stage and every 250 ms, then once `playing` | `stage` (`checking`, `booting`, `continuing`, `playing`), `fraction`, `label`, `detail` (section 7) |
 | `notice` | when the video bitrate the player is told of moves | `kind` (`slow_connection`, `device_behind`, `connection_improved`, `higher_quality`), `line` |
 
 Before a new client's picture starts, the worker checks its link: no video comes while `link`
-is `probing`. Show `link.path`; it is the worker's, with the relay's transport merged in.
+is `probing`. How the player is connected is the worker's to say, from the pair ICE selected,
+and it says it again whenever that pair moves (from the relay to a direct path, say): show
+`link`'s, never one worked out from the client's own candidate statistics. `path` is the
+summary (`lan`: the same network or the server's own machine; `direct`: from elsewhere,
+straight to the server; `relay-udp`, `relay-tcp`: through the built-in relay, reached over UDP
+or TCP). `client_end` is whose address the client's end is: its own (`host`), its router's as a
+STUN server finds it (`nat`), or the relay's. `server_end` is the server's own (`host`), its
+router's public address forwarded to it (`public`), or the relay's. A client does not send its
+own `path` in `stats`; the worker ignores one that does.
 `estimate_kbps` moves by itself without a new `pipeline`. Show a `notice`'s `line` for 5 s; its
 `kind` picks the icon: a weak signal for `slow_connection`, a rising one for
 `connection_improved`, a gauge for `device_behind` and `higher_quality`.

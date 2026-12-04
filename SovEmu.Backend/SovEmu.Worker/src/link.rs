@@ -1,5 +1,5 @@
 //! The check of a player's connection before the stream starts (#243): where the link goes
-//! ([`PathClass`]), how long to measure it, when the measurement is done ([`Probe`]), and the
+//! ([`Route`]), how long to measure it, when the measurement is done ([`Probe`]), and the
 //! rate the stream then starts at ([`start_kbps`]).
 //!
 //! While a new client is checked the game does not run and no video is sent: str0m pads the
@@ -8,8 +8,10 @@
 //! configured one and adapting from there: on a slow link that is several cuts (each a stall)
 //! saved, and on a fast one ten seconds of a softer picture.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
+
+use sovemu_ipc::RelayTransport;
 
 use crate::adapt::Limits;
 
@@ -28,27 +30,90 @@ const MOVE: f64 = 0.05;
 /// Where a client's link goes, from its selected candidate pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PathClass {
-    /// The same network: the client's own private address reached the worker.
+    /// The same network, or the server's own machine.
     Lan,
-    /// From elsewhere, straight to the server (its public address, or one STUN found).
+    /// From elsewhere, straight to the server (its public address, or a global IPv6 one).
     Direct,
-    /// Through the relay, before the client has said over what.
-    Relay,
+    /// Through the built-in relay, which the client reaches over UDP or TCP.
     RelayUdp,
     RelayTcp,
-    RelayTls,
 }
 
 impl PathClass {
-    /// How the worker sees the link: the relay forwards to its sessions over loopback, so a
-    /// relayed client comes from a loopback address; a private address is the server's own
-    /// network, and so is a global IPv6 address in the same /64 as the session's own (`local`,
-    /// the address the client sent to): one home network's prefix. Anything else is direct.
-    pub(crate) fn of(remote: IpAddr, local: Option<IpAddr>) -> Self {
-        if remote.is_loopback() {
-            return Self::Relay;
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Lan => "lan",
+            Self::Direct => "direct",
+            Self::RelayUdp => "relay-udp",
+            Self::RelayTcp => "relay-tcp",
         }
-        let private = match remote {
+    }
+
+    /// Over TCP to the relay.
+    fn over_tcp(self) -> bool {
+        self == Self::RelayTcp
+    }
+}
+
+/// One end of the selected pair: whose address it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The machine's own address.
+    Host,
+    /// The client's router's address, as a STUN server finds it.
+    Nat,
+    /// The server's router's public address, forwarded to the server.
+    Public,
+    /// The built-in relay.
+    Relay,
+}
+
+impl End {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Nat => "nat",
+            Self::Public => "public",
+            Self::Relay => "relay",
+        }
+    }
+}
+
+/// How a client is connected, as the worker sees its selected pair: the path, and whose
+/// address each end is. The worker alone says it (the client's view of the server's end is
+/// only WebRTC's guess at a candidate type), and says it again when the pair moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) path: PathClass,
+    pub(crate) client_end: End,
+    pub(crate) server_end: End,
+}
+
+impl Route {
+    /// The route to a client at `remote`, its packets sent to the session's `local` address.
+    ///
+    /// The relay says which addresses it forwards from, and how the client reaches it
+    /// (`relayed`): from wherever it reaches the sessions, loopback or the one address workers
+    /// listen on. Any other loopback address is the server's own machine; a private address
+    /// is the server's own network, and so is a global IPv6 address in the same /64 as the
+    /// session's own (one home network's prefix). Anything else is direct: over IPv4 from the
+    /// client's router to the server's (its public address, forwarded to it, unless the session
+    /// has a public address of its own), over IPv6 from one machine to the other.
+    pub(crate) fn of(
+        remote: SocketAddr,
+        local: Option<IpAddr>,
+        relayed: Option<RelayTransport>,
+    ) -> Self {
+        let route = |path, client_end, server_end| Self { path, client_end, server_end };
+        if let Some(transport) = relayed {
+            let path = match transport {
+                RelayTransport::Udp => PathClass::RelayUdp,
+                RelayTransport::Tcp => PathClass::RelayTcp,
+            };
+            return route(path, End::Relay, End::Relay);
+        }
+        let lan = match remote.ip() {
+            ip if ip.is_loopback() => true,
             // Not 100.64.0.0/10: that is a carrier's NAT or a VPN, not the server's network.
             IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
             IpAddr::V6(v6) => {
@@ -57,42 +122,22 @@ impl PathClass {
                     || matches!(local, Some(IpAddr::V6(ours)) if same_64(v6, ours))
             }
         };
-        if private { Self::Lan } else { Self::Direct }
-    }
-
-    /// Takes in what the client says of its path (`ClientStats::path`): only it can tell the
-    /// relay's transports apart, as the relay forwards UDP whichever the client used. A client
-    /// on loopback that says it is not relayed is on the server's own machine. What the worker
-    /// saw for itself stands otherwise.
-    pub(crate) fn with_client(self, client: Option<&str>) -> Self {
-        match (self, client) {
-            (Self::Relay | Self::RelayUdp | Self::RelayTcp | Self::RelayTls, Some(said)) => {
-                match said {
-                    "relay-udp" => Self::RelayUdp,
-                    "relay-tcp" => Self::RelayTcp,
-                    "relay-tls" => Self::RelayTls,
-                    "direct" => Self::Lan,
-                    _ => self,
-                }
+        if lan {
+            return route(PathClass::Lan, End::Host, End::Host);
+        }
+        match remote.ip() {
+            IpAddr::V4(_) => {
+                let forwarded = match local {
+                    Some(IpAddr::V4(ours)) => {
+                        ours.is_private() || ours.is_link_local() || ours.is_loopback()
+                    }
+                    _ => true,
+                };
+                let server_end = if forwarded { End::Public } else { End::Host };
+                route(PathClass::Direct, End::Nat, server_end)
             }
-            _ => self,
+            IpAddr::V6(_) => route(PathClass::Direct, End::Host, End::Host),
         }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Lan => "lan",
-            Self::Direct => "direct",
-            Self::Relay => "relay",
-            Self::RelayUdp => "relay-udp",
-            Self::RelayTcp => "relay-tcp",
-            Self::RelayTls => "relay-tls",
-        }
-    }
-
-    /// Over TCP (or TLS, also TCP) to the relay.
-    fn over_tcp(self) -> bool {
-        matches!(self, Self::RelayTcp | Self::RelayTls)
     }
 }
 
@@ -294,40 +339,54 @@ mod tests {
         assert!(lossy(Some(0.05)));
     }
 
-    #[test]
-    fn classes_a_path_by_where_the_client_comes_from() {
-        // The relay hands its traffic to sessions over loopback: that is how a relayed client
-        // is known without asking it.
-        let of = |remote: &str| PathClass::of(remote.parse().unwrap(), None);
-        assert_eq!(of("127.0.0.1"), PathClass::Relay);
-        assert_eq!(of("::1"), PathClass::Relay);
-        assert_eq!(of("192.168.2.79"), PathClass::Lan);
-        assert_eq!(of("10.0.2.16"), PathClass::Lan);
-        assert_eq!(of("fd12::5"), PathClass::Lan);
-        assert_eq!(of("fe80::1c2b:3aff:fe4d:5e6f"), PathClass::Lan);
-        assert_eq!(of("99.69.84.25"), PathClass::Direct);
-        assert_eq!(of("2a02:8071:5e1:1::7"), PathClass::Direct);
-        // Over IPv6 a player at home sends to the session's global address from one of the
-        // same network: the same /64.
-        let ours = Some("2a02:8071:5e1:1:2c3:4dff:fe5e:6f70".parse().unwrap());
-        let from = |remote: &str| PathClass::of(remote.parse().unwrap(), ours);
-        assert_eq!(from("2a02:8071:5e1:1::7"), PathClass::Lan);
-        assert_eq!(from("2a02:8071:5e1:2::7"), PathClass::Direct, "another /64");
-        assert_eq!(from("2600::7"), PathClass::Direct);
-        assert_eq!(from("99.69.84.25"), PathClass::Direct);
+    fn route(remote: &str, local: Option<&str>, relayed: Option<RelayTransport>) -> Route {
+        let remote = SocketAddr::new(remote.parse().unwrap(), 41000);
+        Route::of(remote, local.map(|l| l.parse().unwrap()), relayed)
+    }
+
+    fn ends(path: PathClass, client_end: End, server_end: End) -> Route {
+        Route { path, client_end, server_end }
     }
 
     #[test]
-    fn only_the_client_tells_the_relays_transports_apart() {
-        assert_eq!(PathClass::Relay.with_client(Some("relay-tcp")), PathClass::RelayTcp);
-        assert_eq!(PathClass::Relay.with_client(Some("relay-udp")), PathClass::RelayUdp);
-        assert_eq!(PathClass::Relay.with_client(None), PathClass::Relay);
-        // A relayed client always knows it is: one on loopback that is not is on the server's
-        // own machine.
-        assert_eq!(PathClass::Relay.with_client(Some("direct")), PathClass::Lan);
-        // A client that thinks it is relayed is not believed over what the worker saw: a
-        // stale report from before ICE changed its pair says nothing of this one.
-        assert_eq!(PathClass::Direct.with_client(Some("relay-tcp")), PathClass::Direct);
+    fn routes_a_client_by_where_its_packets_come_from() {
+        let lan = ends(PathClass::Lan, End::Host, End::Host);
+        let home = Some("192.168.2.10");
+        // The same network, and the server's own machine.
+        assert_eq!(route("192.168.2.79", home, None), lan);
+        assert_eq!(route("10.0.2.16", home, None), lan);
+        assert_eq!(route("fd12::5", None, None), lan);
+        assert_eq!(route("fe80::1c2b:3aff:fe4d:5e6f", None, None), lan);
+        assert_eq!(route("127.0.0.1", Some("127.0.0.1"), None), lan);
+        assert_eq!(route("::1", None, None), lan);
+        // From a router elsewhere to the session's private address: the server's router
+        // forwarded its public address (#391's phone on mobile data, and SovEmu.Android#194).
+        let through_routers = ends(PathClass::Direct, End::Nat, End::Public);
+        assert_eq!(route("99.69.84.25", home, None), through_routers);
+        assert_eq!(route("100.72.1.9", home, None), through_routers, "a carrier's NAT");
+        // A session with a public address of its own is reached at it.
+        assert_eq!(
+            route("99.69.84.25", Some("203.0.113.9"), None),
+            ends(PathClass::Direct, End::Nat, End::Host)
+        );
+        // Over IPv6 one machine reaches the other's own address; at home, from the same /64.
+        let ours = Some("2a02:8071:5e1:1:2c3:4dff:fe5e:6f70");
+        assert_eq!(route("2a02:8071:5e1:1::7", ours, None), lan);
+        let v6 = ends(PathClass::Direct, End::Host, End::Host);
+        assert_eq!(route("2a02:8071:5e1:2::7", ours, None), v6, "another /64");
+        assert_eq!(route("2600::7", ours, None), v6);
+    }
+
+    #[test]
+    fn only_the_relay_says_a_client_is_relayed() {
+        let udp = ends(PathClass::RelayUdp, End::Relay, End::Relay);
+        let tcp = ends(PathClass::RelayTcp, End::Relay, End::Relay);
+        // Over loopback, when workers listen on every address...
+        assert_eq!(route("127.0.0.1", Some("127.0.0.1"), Some(RelayTransport::Udp)), udp);
+        assert_eq!(route("127.0.0.1", Some("127.0.0.1"), Some(RelayTransport::Tcp)), tcp);
+        // ...and from the one address they listen on, private as it is.
+        let home = Some("192.168.2.10");
+        assert_eq!(route("192.168.2.10", home, Some(RelayTransport::Tcp)), tcp);
     }
 
     #[test]

@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime};
 use http::HeaderMap;
 
 use sovemu_config::Config;
+use sovemu_ipc::{RelayTransport, Request};
+use sovemu_sessions::workers::Workers;
 
 /// The relay's port, over UDP and TCP: TURN's own, so it is the one to forward. Tests take any
 /// free port, as they run side by side (the server's through the `test-support` feature).
@@ -72,6 +74,44 @@ pub async fn start(config: &Config) -> Result<Option<Arc<RelayState>>, sovemu_as
             );
             Ok(None)
         }
+    }
+}
+
+/// Tells each session's worker what the relay forwards to it, as it begins: only the relay can
+/// say a client is relayed, and how it reaches the relay (`Request::Relayed`). Runs until the
+/// relay stops.
+pub fn tell_sessions(relay: &RelayState, workers: Arc<Workers>) {
+    let mut forwards = relay.relay.forwards();
+    tokio::spawn(async move {
+        loop {
+            let forward = match forwards.recv().await {
+                Ok(forward) => forward,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                    tracing::warn!(missed, "relayed clients not told to their sessions");
+                    continue;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            };
+            let Some(session) = workers.at_port(forward.session_port) else {
+                tracing::debug!(port = forward.session_port, "relayed to no session");
+                continue;
+            };
+            let (from, transport) = (forward.from, transport(forward.transport));
+            // Answered at once, but not waited for: the next forward may be another session's.
+            tokio::spawn(async move {
+                let told = session.request(|id| Request::Relayed { id, from, transport }).await;
+                if let Err(e) = told {
+                    tracing::debug!(error = %e, session = %session.id, "telling a session of a relayed client");
+                }
+            });
+        }
+    });
+}
+
+fn transport(t: sovemu_relay::Transport) -> RelayTransport {
+    match t {
+        sovemu_relay::Transport::Udp => RelayTransport::Udp,
+        sovemu_relay::Transport::Tcp => RelayTransport::Tcp,
     }
 }
 
