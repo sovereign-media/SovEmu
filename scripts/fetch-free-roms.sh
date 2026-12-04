@@ -38,7 +38,8 @@ itch() {
 # A disc's path inside the zip is its `.cue` and `.bin`, comma-separated: both are copied, named
 # as the library file, and the cue is pointed at the renamed bin.
 while IFS='|' read -r system name sum url inner licence; do
-  [ -n "$system" ] || continue
+  # Blank lines and comments (`#`) in the list below are skipped.
+  case "$system" in '' | '#'*) continue ;; esac
   out="$dest/$system/$name"
   if [ -f "$out" ]; then echo "have  $system/$name"; continue; fi
   mkdir -p "$dest/$system"
@@ -46,7 +47,15 @@ while IFS='|' read -r system name sum url inner licence; do
   case "$url" in itch:*) url="$(itch "${url#itch:}")" ;; esac
   curl --fail --silent --show-error --location -o "$file" "$url"
   got="$(sha256 "$file")"
-  [ "$got" = "$sum" ] || { echo "checksum mismatch for $name: $got" >&2; exit 1; }
+  if [ "$got" != "$sum" ]; then
+    # A rolling release (`continuous`) is rebuilt in place and keeps no old builds: a new build
+    # is skipped with a warning, never kept unverified. Anything else is an error.
+    case "$url" in
+      */releases/download/continuous/*)
+        echo "skip  $system/$name: the rolling release was rebuilt (sha256 $got)" >&2; continue ;;
+    esac
+    echo "checksum mismatch for $name: $got" >&2; exit 1
+  fi
   if [ -n "$inner" ]; then
     rm -rf "$tmp/zip" && mkdir "$tmp/zip" && unzip -q "$file" -d "$tmp/zip"
     case "$inner" in
@@ -76,9 +85,9 @@ n64|240p Test Suite.z64|5b10602187a2c65f87cacbab7f2e70bde1240ee75792eb60ac3eaf8f
 dreamcast|240p Test Suite.cdi|630cd8aed3f0481ccc4c0351f9bddf53cb99ff360820c60427be3ebd30bde9f7|itch:artemiourbina/240p-test-suite/6581879|240pSuite.cdi|GPL-2.0, ArtemioUrbina/240pTestSuite
 # 3D gameplay for the encoder bench (#342): the author's own games, MIT, his terrain procedural and
 # his textures made for them. They come from a rolling "continuous" release, so a new build means
-# new checksums here. Both boot through the author's shared splash (a joke licence screen with a
+# new checksums here (until then the script skips them). Both boot through the author's shared splash (a joke licence screen with a
 # borrowed character) for under 20 frames; the clips' lead-ins leave it out.
-dreamcast|Ridgeline.cdi|9781d96c12f6ea49e1a2df6df8bfbdd816ce8851f80395757a6005e84a67f384|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/ridgeline.cdi||MIT, richstokes/dreamcast-homebrew
-dreamcast|Gravity Wave.cdi|4a6df3230b1e5905b15224bdcfe722a88eaa3b3560bcd60f3caa5d54a6ad7960|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/gravity-wave.cdi||MIT, richstokes/dreamcast-homebrew
+dreamcast|Ridgeline.cdi|2e5543ad4fb8df0cd66cb46e5b986841dbae374f0314980d93c05e528cd67a6f|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/ridgeline.cdi||MIT, richstokes/dreamcast-homebrew
+dreamcast|Gravity Wave.cdi|729e11146fb4f2c6e94fbd197a0ad4df58ea12156ccd709f49e62f2f416b4543|https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/gravity-wave.cdi||MIT, richstokes/dreamcast-homebrew
 gamecube|240p Test Suite.iso|c263a18be2250bebb839e9ca1fcd3e457c0fdd7144968f1f485c8d090d90eb38|itch:artemiourbina/240p-test-suite/17035732|GameCube-240pSuite-1.20.iso|GPL-2.0, ArtemioUrbina/240pTestSuite
 EOF
