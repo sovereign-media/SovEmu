@@ -70,18 +70,39 @@ pub struct NewUser {
     pub role: Role,
 }
 
-pub(crate) fn hash_password(password: &str) -> Result<String> {
-    let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|e| Error::internal(format!("hashing a password: {e}")))
+/// Password hashes worked out at once, one per CPU: a hash takes tens of milliseconds of CPU and
+/// 19 MiB, so a burst of sign-in attempts waits here instead of using every core and the memory.
+static HASHING: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+    tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, |n| n.get()))
+});
+
+/// Runs argon2 on a blocking thread, never the async runtime's, behind [`HASHING`].
+async fn argon2<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let _permit = HASHING.acquire().await.map_err(Error::internal)?;
+    tokio::task::spawn_blocking(work).await.map_err(Error::internal)
 }
 
-pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
-    PasswordHash::new(hash)
-        .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
-        .unwrap_or(false)
+pub(crate) async fn hash_password(password: &str) -> Result<String> {
+    let password = password.to_owned();
+    argon2(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|h| h.to_string())
+            .map_err(|e| Error::internal(format!("hashing a password: {e}")))
+    })
+    .await?
+}
+
+pub(crate) async fn verify_password(password: &str, hash: &str) -> bool {
+    let (password, hash) = (password.to_owned(), hash.to_owned());
+    argon2(move || {
+        PasswordHash::new(&hash)
+            .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn validate(username: &str, password: &str) -> Result<()> {
@@ -104,7 +125,7 @@ fn validate_password(password: &str) -> Result<()> {
 
 pub(crate) async fn create_user(pool: &SqlitePool, new: &NewUser) -> Result<User> {
     validate(&new.username, &new.password)?;
-    let hash = hash_password(&new.password)?;
+    let hash = hash_password(&new.password).await?;
     let result = sqlx::query_as::<_, User>(
         "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)
          RETURNING id, username, role",
@@ -131,7 +152,7 @@ pub(crate) async fn create_first_admin(
     password: &str,
 ) -> Result<User> {
     validate(username, password)?;
-    let hash = hash_password(password)?;
+    let hash = hash_password(password).await?;
     sqlx::query_as::<_, User>(
         "INSERT INTO users (username, password_hash, role)
          SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
@@ -197,7 +218,7 @@ pub(crate) async fn set_role(pool: &SqlitePool, id: i64, role: Role) -> Result<(
 pub(crate) async fn set_password(pool: &SqlitePool, id: i64, password: &str) -> Result<()> {
     validate_password(password)?;
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
-        .bind(hash_password(password)?)
+        .bind(hash_password(password).await?)
         .bind(id)
         .execute(pool)
         .await?;
@@ -244,7 +265,7 @@ pub(crate) async fn ensure(
         return Ok((user.id, Ensured { created: true, password_changed: false }));
     };
     let mut ensured = Ensured::default();
-    if !verify_password(password, &hash) {
+    if !verify_password(password, &hash).await {
         set_password(pool, id, password).await?;
         ensured.password_changed = true;
         tracing::info!(user.name = %username, "updated a password from the environment");
@@ -275,13 +296,27 @@ pub(crate) async fn prune(pool: &SqlitePool, keep: &[String]) -> Result<Vec<i64>
 mod tests {
     use super::*;
 
-    #[test]
-    fn passwords_hash_and_verify() {
-        let hash = hash_password("correct horse").unwrap();
+    #[tokio::test]
+    async fn passwords_hash_and_verify() {
+        let hash = hash_password("correct horse").await.unwrap();
         assert!(hash.starts_with("$argon2"));
-        assert!(verify_password("correct horse", &hash));
-        assert!(!verify_password("wrong horse", &hash));
-        assert!(!verify_password("x", "not a hash"));
+        assert!(verify_password("correct horse", &hash).await);
+        assert!(!verify_password("wrong horse", &hash).await);
+        assert!(!verify_password("x", "not a hash").await);
+    }
+
+    /// Hashing never runs on the async runtime's threads: a current-thread runtime still answers
+    /// while a hash is being worked out.
+    #[tokio::test(flavor = "current_thread")]
+    async fn hashing_leaves_the_runtime_free() {
+        let hash = tokio::spawn(async { hash_password("correct horse").await.unwrap() });
+        let mut ticks = 0;
+        while !hash.is_finished() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            ticks += 1;
+        }
+        assert!(hash.await.unwrap().starts_with("$argon2"));
+        assert!(ticks > 0, "the runtime ran other work while hashing");
     }
 
     #[test]

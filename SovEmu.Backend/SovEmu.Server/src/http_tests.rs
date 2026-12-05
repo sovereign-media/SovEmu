@@ -497,12 +497,19 @@ async fn throttles_guessing_and_serves_ops_routes() {
 /// A sign-in attempt from `peer`, with `forwarded` as its `X-Forwarded-For`: the OAuth error
 /// code, or "" on success.
 async fn login_from(h: &Harness, peer: &str, forwarded: Option<&str>, user: &str) -> String {
+    login_with(h, peer, forwarded, user, "wrong-password").await
+}
+
+/// [`login_from`] with a password of the test's choosing.
+async fn login_with(
+    h: &Harness,
+    peer: &str,
+    forwarded: Option<&str>,
+    user: &str,
+    password: &str,
+) -> String {
     let body = url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([
-            ("client_id", "sovemu-native"),
-            ("username", user),
-            ("password", "wrong-password"),
-        ])
+        .extend_pairs([("client_id", "sovemu-native"), ("username", user), ("password", password)])
         .finish();
     let mut request = Request::builder()
         .method("POST")
@@ -544,6 +551,32 @@ async fn throttles_each_address_across_usernames_behind_a_trusted_proxy() {
         );
     }
     assert_eq!(login_from(&h, "192.0.2.5", Some("10.9.9.9"), "i").await, "too_many_requests");
+}
+
+/// Guessing a username's password from one address slows down that address, not the account's
+/// owner elsewhere; guessing from many addresses at once slows down the username everywhere
+/// but where its owner has signed in before.
+#[tokio::test]
+async fn a_strangers_guesses_do_not_lock_the_owner_out() {
+    let extra = ["--login-max-failures", "1"];
+    let mut h = Harness::new_with("guessing", false, extra.map(String::from).to_vec()).await;
+    h.sign_up_admin().await;
+    let ok = |s: String| assert_eq!(s, "", "signs in");
+    ok(login_with(&h, "192.0.2.1", None, "admin", "password123").await);
+    // One stranger: their own attempts wait, the owner's do not.
+    assert_eq!(login_from(&h, "198.51.100.7", None, "admin").await, "invalid_grant");
+    assert_eq!(login_from(&h, "198.51.100.7", None, "admin").await, "too_many_requests");
+    ok(login_with(&h, "192.0.2.50", None, "admin", "password123").await);
+    // Many strangers: past the username's limit across addresses (10 here, the first stranger's
+    // failure among them), a new address waits, and the owner's earlier ones do not.
+    for i in 0..9 {
+        let peer = format!("203.0.113.{i}");
+        assert_eq!(login_from(&h, &peer, None, "admin").await, "invalid_grant", "{peer}");
+    }
+    let new = login_with(&h, "203.0.113.200", None, "admin", "password123").await;
+    assert_eq!(new, "too_many_requests");
+    ok(login_with(&h, "192.0.2.1", None, "admin", "password123").await);
+    ok(login_with(&h, "192.0.2.50", None, "admin", "password123").await);
 }
 
 #[tokio::test]
