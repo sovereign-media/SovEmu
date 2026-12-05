@@ -4803,3 +4803,29 @@ async fn setup_makes_one_admin_when_raced() {
     let admins = h.state.identity.users().await.unwrap();
     assert_eq!(admins.len(), 1, "{admins:?}");
 }
+
+/// The browser's sign-in cookie is `Secure` when setup came over HTTPS (here, a reverse proxy's
+/// `X-Forwarded-Proto`), and not over plain HTTP, where a browser would never send it back. Every
+/// response asks browsers to keep to HTTPS (which they ignore over HTTP).
+#[tokio::test]
+async fn the_sign_in_cookie_is_secure_over_https() {
+    let cookie = |name: &'static str, https: bool| async move {
+        let h = Harness::new(name, false).await;
+        let body = json!({"query": SETUP, "variables": {"u": "admin", "p": "password123"}});
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/graphql")
+            .header(header::CONTENT_TYPE, "application/json");
+        if https {
+            request = request.header("x-forwarded-proto", "https");
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let response = router(h.state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.headers()["strict-transport-security"], "max-age=15552000");
+        response.headers()[header::SET_COOKIE].to_str().unwrap().to_owned()
+    };
+    let https = cookie("cookie_https", true).await;
+    assert!(https.ends_with("; Secure"), "{https}");
+    let http = cookie("cookie_http", false).await;
+    assert!(!http.contains("Secure"), "{http}");
+}

@@ -125,7 +125,7 @@ pub(crate) struct Lifetimes {
     pub(crate) refresh_retry: Duration,
 }
 
-fn authority_of(url: &str) -> crate::Result<String> {
+pub(crate) fn authority_of(url: &str) -> crate::Result<String> {
     let bad = |why: String| crate::Error::Config(format!("SovEmu__Http__PublicUrl {url}: {why}"));
     let parsed = url::Url::parse(url).map_err(|e| bad(e.to_string()))?;
     let host = parsed.host_str().ok_or_else(|| bad("no host".into()))?;
@@ -653,7 +653,7 @@ async fn signin(
             return to_login(next, &[("username", &form.username), ("error", e.message())]);
         }
     };
-    match identity.sign_in_browser(user.id).await {
+    match identity.sign_in_browser(user.id, &headers).await {
         Ok(cookie) => {
             let mut response = redirect(next);
             response.headers_mut().insert(SET_COOKIE, cookie);
