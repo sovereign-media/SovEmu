@@ -123,6 +123,28 @@ pub(crate) async fn create_user(pool: &SqlitePool, new: &NewUser) -> Result<User
     }
 }
 
+/// First-run setup's admin: created only if there is no account yet, in one statement, so two
+/// setups at once cannot both make one (the loser is [`Error::Conflict`]).
+pub(crate) async fn create_first_admin(
+    pool: &SqlitePool,
+    username: &str,
+    password: &str,
+) -> Result<User> {
+    validate(username, password)?;
+    let hash = hash_password(password)?;
+    sqlx::query_as::<_, User>(
+        "INSERT INTO users (username, password_hash, role)
+         SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
+         RETURNING id, username, role",
+    )
+    .bind(username)
+    .bind(hash)
+    .bind(Role::Admin)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| Error::Conflict("setup is already done".into()))
+}
+
 pub(crate) async fn user_by_id(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
     Ok(sqlx::query_as::<_, User>("SELECT id, username, role FROM users WHERE id = ?")
         .bind(id)

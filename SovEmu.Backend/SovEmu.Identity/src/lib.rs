@@ -263,13 +263,15 @@ impl Identity {
 
     /// First-run setup: creates the admin account and signs the browser in at the server (the
     /// web client then finishes signing in without the password). Only while there are no
-    /// accounts. The user, and the `Set-Cookie` value.
+    /// accounts: the check and the insert are one statement, so a race has one winner. The user,
+    /// and the `Set-Cookie` value.
     pub async fn setup(&self, creds: Credentials) -> Result<(User, HeaderValue)> {
+        // Checked first as well, so a server that is set up answers without hashing a password.
         if !self.setup_required().await? {
             return Err(Error::Conflict("setup is already done".into()));
         }
-        let new = NewUser { username: creds.username, password: creds.password, role: Role::Admin };
-        let user = accounts::create_user(&self.inner.db, &new).await?;
+        let user =
+            accounts::create_first_admin(&self.inner.db, &creds.username, &creds.password).await?;
         let cookie = self.sign_in_browser(user.id).await?;
         Ok((user, cookie))
     }
