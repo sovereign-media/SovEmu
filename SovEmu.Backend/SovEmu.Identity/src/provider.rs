@@ -49,6 +49,7 @@ use sha2::{Digest, Sha256};
 
 use crate::accounts::Credentials;
 use crate::consent;
+use crate::question::Question;
 use crate::store::SqliteStorage;
 use crate::{ClientIp, Identity, sessions};
 
@@ -659,34 +660,19 @@ async fn end_session(
 
 /// A page asking whether to sign out, whose button posts the same parameters back.
 fn confirm_logout(params: &HashMap<String, String>) -> Response {
-    let fields: String = ["post_logout_redirect_uri", "state"]
-        .iter()
-        .filter_map(|name| params.get(*name).map(|value| (name, value)))
-        .map(|(name, value)| {
-            format!(r#"<input type="hidden" name="{name}" value="{}">"#, html_escape(value))
-        })
+    let fields: Vec<(&str, &str)> = ["post_logout_redirect_uri", "state"]
+        .into_iter()
+        .filter_map(|name| params.get(name).map(|value| (name, value.as_str())))
         .collect();
-    let page = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign out of SovEmu?</title>
-<style>body{{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0}}
-form{{text-align:center}}button{{font:inherit;padding:.6em 1.6em;margin:.4em;border-radius:.4em;border:0;cursor:pointer}}
-.go{{background:#3b82f6;color:#fff}}a{{color:#9cf}}</style></head>
-<body><form method="post" action="/oauth/logout"><h1>Sign out of SovEmu?</h1>{fields}
-<p><button class="go" type="submit">Sign out</button></p><p><a href="/">Stay signed in</a></p></form></body></html>"#
-    );
-    let mut response = axum::response::Html(page).into_response();
-    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
-/// Text made safe inside an HTML attribute.
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\'', "&#39;")
+    Question {
+        title: "Sign out of SovEmu?",
+        text: "",
+        action: "/oauth/logout",
+        fields: &fields,
+        go: "Sign out",
+        back: "Stay signed in",
+    }
+    .page()
 }
 
 #[derive(Debug, Deserialize)]
