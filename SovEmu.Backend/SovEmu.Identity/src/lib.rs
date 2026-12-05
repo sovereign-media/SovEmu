@@ -115,7 +115,8 @@ pub struct Config {
     /// How long a sign-in lasts (an app's, from signing in; the browser's at the server), in
     /// days. 0: until it is revoked.
     pub session_days: u32,
-    /// Whether the browser's sign-in cookie is `Secure` (served over HTTPS).
+    /// Whether the browser's sign-in cookie is always `Secure`. Otherwise it is `Secure` when the
+    /// sign-in came over HTTPS.
     pub secure_cookies: bool,
     /// Whether the apps may sign in with a password (`POST /oauth/password`).
     pub password_sign_in: bool,
@@ -265,20 +266,27 @@ impl Identity {
     /// web client then finishes signing in without the password). Only while there are no
     /// accounts: the check and the insert are one statement, so a race has one winner. The user,
     /// and the `Set-Cookie` value.
-    pub async fn setup(&self, creds: Credentials) -> Result<(User, HeaderValue)> {
+    pub async fn setup(
+        &self,
+        creds: Credentials,
+        headers: &HeaderMap,
+    ) -> Result<(User, HeaderValue)> {
         // Checked first as well, so a server that is set up answers without hashing a password.
         if !self.setup_required().await? {
             return Err(Error::Conflict("setup is already done".into()));
         }
         let user =
             accounts::create_first_admin(&self.inner.db, &creds.username, &creds.password).await?;
-        let cookie = self.sign_in_browser(user.id).await?;
+        let cookie = self.sign_in_browser(user.id, headers).await?;
         Ok((user, cookie))
     }
 
-    async fn sign_in_browser(&self, user_id: i64) -> Result<HeaderValue> {
+    /// Signs the browser that sent `headers` in. Its cookie is `Secure` when the request came
+    /// over HTTPS, or always with `SovEmu__Http__SecureCookies`.
+    async fn sign_in_browser(&self, user_id: i64, headers: &HeaderMap) -> Result<HeaderValue> {
         let c = &self.inner.config;
-        sessions::start(&self.inner.db, user_id, c.session_days.max(1), c.secure_cookies).await
+        let secure = c.secure_cookies || sessions::over_https(headers, &c.public_urls);
+        sessions::start(&self.inner.db, user_id, c.session_days.max(1), secure).await
     }
 
     /// Checks a username and password: the sign-in form's and the password fallback's one

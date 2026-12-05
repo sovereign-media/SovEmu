@@ -34,6 +34,29 @@ pub(crate) fn cookie_token(headers: &HeaderMap) -> Option<String> {
     })
 }
 
+/// Whether a request reached the server over HTTPS, so the cookie it gets can be `Secure`:
+/// a reverse proxy said so (`X-Forwarded-Proto` or `Forwarded`), the page that sent it is an
+/// `https` one (`Origin`), or it was sent to the host of an `https` public URL (`Host`, which a
+/// proxy passes on). Each of these is the client's to set, which is fine: a client that lies
+/// only gets a cookie its own browser won't send back, or one it sends over plain HTTP.
+pub(crate) fn over_https(headers: &HeaderMap, public_urls: &[String]) -> bool {
+    let header = |name| headers.get(name).and_then(|v: &HeaderValue| v.to_str().ok());
+    let proto = header("x-forwarded-proto")
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    let forwarded = header("forwarded")
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|f| f.split(';').any(|pair| pair.trim().eq_ignore_ascii_case("proto=https")));
+    let origin = header("origin").is_some_and(|o| o.to_ascii_lowercase().starts_with("https://"));
+    let host = header("host").is_some_and(|host| {
+        public_urls
+            .iter()
+            .filter(|u| u.to_ascii_lowercase().starts_with("https://"))
+            .any(|u| crate::provider::authority_of(u).is_ok_and(|a| a.eq_ignore_ascii_case(host)))
+    });
+    proto || forwarded || origin || host
+}
+
 /// Signs a browser in: a new session, and the `Set-Cookie` value for it.
 pub(crate) async fn start(
     db: &SqlitePool,
@@ -103,6 +126,27 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn tells_a_request_over_https() {
+        let urls = ["https://games.example.com".to_owned(), "http://192.168.1.10:8080".to_owned()];
+        let over = |pairs: &[(&'static str, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.insert(*name, HeaderValue::from_str(value).unwrap());
+            }
+            over_https(&headers, &urls)
+        };
+        assert!(over(&[("x-forwarded-proto", "https")]));
+        assert!(over(&[("x-forwarded-proto", "HTTPS, http")]));
+        assert!(over(&[("forwarded", "for=1.2.3.4;proto=https;host=games.example.com")]));
+        assert!(over(&[("origin", "https://games.example.com")]));
+        assert!(over(&[("host", "Games.Example.com")]));
+        // The LAN address is plain HTTP: a `Secure` cookie there would never come back.
+        assert!(!over(&[("host", "192.168.1.10:8080"), ("origin", "http://192.168.1.10:8080")]));
+        assert!(!over(&[("x-forwarded-proto", "http")]));
+        assert!(!over(&[]));
+    }
 
     #[test]
     fn reads_the_session_cookie() {
