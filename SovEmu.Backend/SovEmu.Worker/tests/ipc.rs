@@ -25,7 +25,13 @@ impl Worker {
         let rom = dir.join("Game (USA).sovtest");
         let log = dir.join("worker.log");
         std::fs::write(&rom, [0u8; 32]).unwrap();
+        // A temp folder of its own, which its sandbox lets it write: the saves and states below
+        // are outside it, as they are in the image, so only their own rules let them be written.
+        let tmp = dir.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sovemu-worker"))
+            .env("TMPDIR", &tmp)
+            .env("RUST_LOG", "sovemu_worker=debug")
             .arg("session")
             .arg("--core")
             .arg(test_core())
@@ -131,6 +137,11 @@ fn control_requests_and_save_states() {
     assert_eq!(std::fs::metadata(dir.join("states/slot1.state")).unwrap().len(), 16);
     assert!(!dir.join("states/slot1.png").exists(), "no frame has been shown yet");
     assert_eq!(worker.send(Request::LoadState { id: 5, slot: 1 }), Reply::Done { id: 5 });
+    // All of that inside the session's sandbox, where the kernel has one.
+    let log = read_log(&worker.log);
+    if landlock() {
+        assert!(log.contains("sandboxed") && !log.contains("not sandboxed"), "{log}");
+    }
 
     // Shutdown replies, then exits. Nothing was played, so there is no auto state.
     assert_eq!(worker.send(Request::Shutdown { id: 6 }), Reply::Done { id: 6 });
@@ -160,4 +171,11 @@ fn exits_when_stdin_closes() {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Whether this kernel enforces a session's sandbox (Landlock), as `sovemu-worker sandbox` says.
+fn landlock() -> bool {
+    let out = Command::new(env!("CARGO_BIN_EXE_sovemu-worker")).arg("sandbox").output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    report["enforced"] != "none"
 }

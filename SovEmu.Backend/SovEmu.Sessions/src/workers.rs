@@ -114,6 +114,12 @@ pub struct WorkerConfig {
     pub observer: Arc<dyn Observer>,
     /// A cgroup per worker, where the server's is delegated to it (see [`crate::limits`]).
     pub cgroups: Option<Cgroups>,
+    /// Whether sessions run in their sandbox (`SovEmu__Sessions__Sandbox`; see
+    /// [`crate::sandbox`]), and the folders it lets them read beside their own files and the
+    /// BIOS folder: where games are played from (the library, its mirror or cache, the disc
+    /// playlists).
+    pub sandbox: bool,
+    pub sandbox_read: Vec<PathBuf>,
 }
 
 /// The public address the home router forwards to each session port (UPnP or NAT-PMP), shared
@@ -933,6 +939,14 @@ impl Workers {
             .arg(launch.limits.memory_mb.to_string())
             .arg("--open-files-limit")
             .arg(launch.limits.open_files.to_string());
+        if self.config.sandbox {
+            // The session's own folders (core, game, saves, system folder) it works out itself.
+            for dir in std::iter::once(&self.config.bios_dir).chain(&self.config.sandbox_read) {
+                command.arg("--sandbox-read").arg(dir);
+            }
+        } else {
+            command.arg("--no-sandbox");
+        }
         if let Some((patch, name)) = &launch.patch {
             command.arg("--patch").arg(patch).arg("--patch-name").arg(name);
         }
@@ -1384,6 +1398,8 @@ done
             log_format: "text",
             observer,
             cgroups: None,
+            sandbox: true,
+            sandbox_read: Vec::new(),
         })
     }
 

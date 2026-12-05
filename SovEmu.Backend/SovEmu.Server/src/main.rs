@@ -103,6 +103,29 @@ async fn cache_headers(request: Request, next: Next) -> Response {
     response
 }
 
+/// Where games are played from, which a session's sandbox lets it read: the library (its
+/// mirror, and the source it mirrors), the cache of copies, and the disc playlists the server
+/// writes.
+fn played_from(config: &Config, paths: &sovemu_config::paths::DataPaths) -> Vec<PathBuf> {
+    let mut dirs = vec![config.roms_dir.clone(), paths.cache_games(), paths.disc_playlists()];
+    dirs.extend(config.source_dir.clone());
+    dirs
+}
+
+/// Marks the server not dumpable, so its `/proc/<pid>/` entries (its environment, which holds
+/// the secrets, its open files, its memory) belong to root: a process without `CAP_SYS_PTRACE`,
+/// such as a session's worker running as the same user, can no longer read them. A session's
+/// sandbox (`sovemu-worker`'s sandbox.rs) closes the server's files but not these. The server
+/// reads its own entries as before, and writes no core dumps (it never needed them).
+fn close_proc() {
+    #[cfg(target_os = "linux")]
+    if let Err(e) =
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+    {
+        tracing::warn!(error = %e, "cannot keep sessions from reading the server's /proc entries");
+    }
+}
+
 /// The workers' cgroups, when `SovEmu__Sessions__Limits__Cgroups` is on and the server's cgroup
 /// is delegated to it; logged either way, since without one CPU and thread limits do nothing.
 fn worker_cgroups(enabled: bool) -> Option<sovemu_sessions::limits::Cgroups> {
@@ -259,6 +282,11 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
     let test_settings =
         encoders::TestSettings { video: config.video(), threads: 1, screen_content: true };
     let encoders = encoders::test(&worker_bin, test_settings, &workers::worker_env()).await;
+    let sandbox = match config.sandbox {
+        true => sovemu_sessions::sandbox::check(&worker_bin, &workers::worker_env()).await,
+        false => Err("off".into()),
+    };
+    sovemu_sessions::sandbox::log(config.sandbox, sandbox);
     tracing::info!(
         took_ms = encoders.took_ms,
         working = encoders.encoders.iter().filter(|e| e.works).count(),
@@ -317,6 +345,8 @@ pub async fn build_state(mut config: Config) -> Result<AppState> {
         log_format: config.log_format.as_arg(),
         observer: Arc::new(sovemu_sessions::Observers(observers)),
         cgroups: worker_cgroups(config.limit_cgroups),
+        sandbox: config.sandbox,
+        sandbox_read: played_from(&config, &paths),
     });
     let cache_dir = paths.cache_games();
     let cache_bytes = match config.library_mode {
@@ -632,6 +662,7 @@ fn main() -> Result<()> {
     }
     let buffer = logs::install(config.log_buffer_lines);
     let telemetry = telemetry::init(config.log_format, config.otel_endpoint.as_deref(), buffer)?;
+    close_proc();
     let result =
         tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(config));
     // Outside the runtime: the exporters' HTTP client blocks while it flushes.

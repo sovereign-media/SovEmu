@@ -13,6 +13,7 @@
 //! - `connection-test` answers one WebRTC offer on a game port as a game is, checks the link as
 //!   a game's start does, says what it found and what it means for a game, and echoes the
 //!   client's data channel: a player's connection test.
+//! - `sandbox` enters a session's sandbox and says what it is and what it lets in.
 
 mod adapt;
 mod client;
@@ -34,6 +35,7 @@ mod probe;
 mod replay;
 mod rewind;
 mod runahead;
+mod sandbox;
 mod schedule;
 mod serve;
 mod session;
@@ -117,6 +119,19 @@ enum Command {
     /// Answer one WebRTC offer (JSON lines on stdin/stdout) with a peer that has no media, and
     /// echo its data channels: the admin's connection test.
     ConnectionTest(ConnectionTestArgs),
+    /// Enter a session's sandbox (sandbox.rs) and print, as JSON, how much of it this kernel
+    /// enforces and which of the `--try-read` paths could still be read inside it.
+    Sandbox(SandboxArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct SandboxArgs {
+    /// A folder or file the sandbox lets in, as the server's `--sandbox-read` for a session.
+    #[arg(long)]
+    read: Vec<PathBuf>,
+    /// A path to try to read once inside.
+    #[arg(long)]
+    try_read: Vec<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -282,6 +297,15 @@ struct SessionArgs {
     /// Directory for this game's save states (`slotN.state`, `slotN.png`).
     #[arg(long)]
     state_dir: Option<PathBuf>,
+
+    /// A folder (or file) the session's sandbox lets the core read beside its own (sandbox.rs):
+    /// the library and the server's copies of it, the BIOS folder.
+    #[arg(long)]
+    sandbox_read: Vec<PathBuf>,
+
+    /// Run without the sandbox (`SovEmu__Sessions__Sandbox=false`).
+    #[arg(long)]
+    no_sandbox: bool,
 
     /// Video bitrate a stream starts at, kbit/s; it then follows the connection and the client.
     #[arg(long, default_value_t = 5000)]
@@ -666,6 +690,10 @@ fn main() -> ExitCode {
         Command::Gpu(args) => gpu::run(args.require),
         Command::Encoders(args) => encoders::run(args.budget_ms, args.video.encoder()),
         Command::ConnectionTest(args) => connection_test::run(args),
+        Command::Sandbox(args) => sandbox::report(&args.read, &args.try_read).and_then(|r| {
+            println!("{}", serde_json::to_string(&r)?);
+            Ok(())
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
