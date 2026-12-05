@@ -47,6 +47,9 @@ When a poll fails:
   answer is lost: poll, and `NOT_FOUND` then means it never began.
 - **An error the server answered** (`NOT_FOUND`, `UNAUTHENTICATED` after renewing): the start
   is over; say so.
+- **`beginSession` answered `TOO_MANY_REQUESTS`**: the player has two games starting already,
+  or has started ten in the last minute. Nothing began; show the message, and let the player
+  try again.
 - **`READY` without a `session`**: another start of this player's replaced the game. The start
   is over.
 

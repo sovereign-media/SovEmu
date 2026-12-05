@@ -47,6 +47,25 @@ impl TokenKey {
         })
     }
 
+    /// The claims of an ID token this key signed, whether or not it has expired (a sign-out's
+    /// `id_token_hint` may have). `None` for anything else.
+    pub(crate) fn verified_claims(&self, token: &str) -> Option<Value> {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let mut parts = token.split('.');
+        let (header, claims, signature) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let public = oauth_as::jwt::Jwk::from_json(&self.jwks()["keys"][0]).ok()?;
+        let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
+        let input = format!("{header}.{claims}");
+        if !oauth_as::jwt::verify_es256(&public, input.as_bytes(), &signature) {
+            return None;
+        }
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).ok()?).ok()
+    }
+
     /// The public key as a JSON Web Key Set.
     pub(crate) fn jwks(&self) -> Value {
         let set = Jwks { keys: vec![self.key.public_jwk()] };
@@ -78,6 +97,19 @@ mod tests {
         let signature = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
         assert!(verify_es256(&public, input.as_bytes(), &signature));
         assert!(!verify_es256(&public, b"tampered", &signature));
+    }
+
+    #[test]
+    fn reads_back_only_its_own_tokens() {
+        let key = TokenKey::from_secret("a secret");
+        let token = key.sign(&json!({"sub": "7"}));
+        assert_eq!(key.verified_claims(&token).unwrap()["sub"], "7");
+        assert_eq!(TokenKey::from_secret("another").verified_claims(&token), None);
+        let (head, rest) = token.split_once('.').unwrap();
+        let (_, signature) = rest.split_once('.').unwrap();
+        let forged = format!("{head}.{}.{signature}", URL_SAFE_NO_PAD.encode(br#"{"sub":"1"}"#));
+        assert_eq!(key.verified_claims(&forged), None);
+        assert_eq!(key.verified_claims("not a token"), None);
     }
 
     #[test]

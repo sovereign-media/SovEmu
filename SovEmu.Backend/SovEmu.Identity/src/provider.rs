@@ -317,7 +317,7 @@ pub(crate) fn router(identity: Identity) -> Router {
         .route("/.well-known/openid-configuration", get(openid_configuration))
         .route("/oauth/jwks", get(jwks))
         .route("/oauth/userinfo", get(userinfo).post(userinfo))
-        .route("/oauth/logout", get(logout))
+        .route("/oauth/logout", get(logout).post(logout_confirmed))
         .route("/oauth/signin", post(signin))
         .route("/oauth/password", post(password))
         .route("/oauth/token", post(token))
@@ -546,18 +546,59 @@ async fn userinfo(State(identity): State<Identity>, headers: HeaderMap) -> Respo
     }
 }
 
-/// RP-initiated logout: ends the browser's sign-in, then returns to `post_logout_redirect_uri` if
-/// it is this server's home page (else to `/`). The app revokes its own tokens.
+/// RP-initiated logout. With an `id_token_hint` this server signed for the browser's signed-in
+/// user (the web client sends one), it ends the browser's sign-in at once; otherwise it asks
+/// first, on a page whose button posts to [`logout_confirmed`], so another site linking here
+/// cannot sign anyone out. Then it returns to `post_logout_redirect_uri` if that is this
+/// server's home page (else to `/`). The app revokes its own tokens.
 async fn logout(
     State(identity): State<Identity>,
     headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
 ) -> Response {
-    let cookie = match sessions::end(&identity.inner.db, &headers).await {
+    let signed_in = match sessions::user(&identity.inner.db, &headers).await {
+        Ok(user) => user.map(|(user, _)| user),
+        Err(e) => return crate::web_error(&e),
+    };
+    let Some(user) = signed_in else {
+        // Nobody signed in at the server: nothing to end, so nothing to ask.
+        return end_session(&identity, &headers, &params).await;
+    };
+    let hinted = params
+        .get("id_token_hint")
+        .and_then(|t| identity.inner.key.verified_claims(t))
+        .is_some_and(|claims| claims["sub"].as_str().and_then(|s| s.parse().ok()) == Some(user.id));
+    if hinted {
+        return end_session(&identity, &headers, &params).await;
+    }
+    confirm_logout(&params)
+}
+
+/// The confirmation page's button: ends the browser's sign-in, if the form came from this
+/// server's own page.
+async fn logout_confirmed(
+    State(identity): State<Identity>,
+    headers: HeaderMap,
+    Form(params): Form<HashMap<String, String>>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "Sign-out refused: the form came from another site")
+            .into_response();
+    }
+    end_session(&identity, &headers, &params).await
+}
+
+/// Ends the browser's sign-in at the server and sends it on.
+async fn end_session(
+    identity: &Identity,
+    headers: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> Response {
+    let cookie = match sessions::end(&identity.inner.db, headers).await {
         Ok(cookie) => cookie,
         Err(e) => return crate::web_error(&e),
     };
-    let home = identity.inner.provider.issuer(&headers).map(|i| format!("{}/", i.url));
+    let home = identity.inner.provider.issuer(headers).map(|i| format!("{}/", i.url));
     let to = match params.get("post_logout_redirect_uri") {
         Some(uri) if Some(uri) == home.as_ref() => match params.get("state") {
             Some(state) => {
@@ -572,6 +613,38 @@ async fn logout(
     let mut response = redirect(&to);
     response.headers_mut().insert(SET_COOKIE, cookie);
     response
+}
+
+/// A page asking whether to sign out, whose button posts the same parameters back.
+fn confirm_logout(params: &HashMap<String, String>) -> Response {
+    let fields: String = ["post_logout_redirect_uri", "state"]
+        .iter()
+        .filter_map(|name| params.get(*name).map(|value| (name, value)))
+        .map(|(name, value)| {
+            format!(r#"<input type="hidden" name="{name}" value="{}">"#, html_escape(value))
+        })
+        .collect();
+    let page = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign out of SovEmu?</title>
+<style>body{{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0}}
+form{{text-align:center}}button{{font:inherit;padding:.6em 1.6em;margin:.4em;border-radius:.4em;border:0;cursor:pointer}}
+.go{{background:#3b82f6;color:#fff}}a{{color:#9cf}}</style></head>
+<body><form method="post" action="/oauth/logout"><h1>Sign out of SovEmu?</h1>{fields}
+<p><button class="go" type="submit">Sign out</button></p><p><a href="/">Stay signed in</a></p></form></body></html>"#
+    );
+    let mut response = axum::response::Html(page).into_response();
+    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Text made safe inside an HTML attribute.
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;")
 }
 
 #[derive(Debug, Deserialize)]

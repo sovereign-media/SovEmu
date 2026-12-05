@@ -31,6 +31,10 @@ pub(super) struct Backups {
     pub(super) files: Vec<BackupFile>,
 }
 
+/// How long a backup's download link works. A backup holds the database and the server's keys,
+/// so its link, unlike artwork's, lasts minutes; the Backups page asks again for fresh ones.
+const BACKUP_URL_MINUTES: u64 = 15;
+
 #[derive(Default)]
 pub(super) struct BackupsQuery;
 
@@ -55,7 +59,11 @@ impl BackupsQuery {
             files: files
                 .into_iter()
                 .map(|f| BackupFile {
-                    url: state.assets.sign(me.id, &format!("/media/backups/{}", f.name)),
+                    url: state.assets.sign_briefly(
+                        me.id,
+                        &format!("/media/backups/{}", f.name),
+                        BACKUP_URL_MINUTES,
+                    ),
                     name: f.name,
                     bytes: f.bytes as f64,
                     created: f.created,
