@@ -31,6 +31,10 @@ tower-http = { version = "0.6", features = ["fs", "compression-gzip", "compressi
 tracing = "0.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 
+# The server marks itself not dumpable (main.rs, `close_proc`).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+
 [dev-dependencies]
 serde_json = "1"
 url = "2"

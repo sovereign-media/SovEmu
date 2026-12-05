@@ -444,6 +444,15 @@ pub struct Config {
           action = clap::ArgAction::Set)]
     pub limit_cgroups: bool,
 
+    /// Run each session's worker in a sandbox (Landlock): it may read its game, the library and
+    /// the BIOS folder, and write only its player's saves, never the server's database, secrets
+    /// or other players' saves. Needs Linux 5.13 or later with Landlock on; elsewhere sessions
+    /// run without it, and the server says so as it starts. Off only to rule it out when a
+    /// game will not start.
+    #[arg(long, env = "SovEmu__Sessions__Sandbox", default_value_t = true,
+          action = clap::ArgAction::Set)]
+    pub sandbox: bool,
+
     /// Fast-forward speed (frames emulated per frame shown).
     #[arg(long, env = "SovEmu__Sessions__FastForward", default_value_t = 4)]
     pub fast_forward: u32,

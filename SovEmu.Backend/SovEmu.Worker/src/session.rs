@@ -38,7 +38,14 @@ pub(crate) fn run(args: SessionArgs) -> Result<()> {
     str0m::crypto::from_feature_flags().install_process_default();
     let stdout = sovemu_retro_host::take_stdout().context("keeping stdout for replies")?;
     let out = Out(Arc::new(Mutex::new(stdout)));
-    // Before anything of the core's runs.
+    // Before anything of the core's runs, and before any thread starts (sandbox.rs).
+    if !args.no_sandbox {
+        let status = enter_sandbox(&args).map_err(|e| {
+            out.send(&Reply::Failed { message: format!("{e:#}") });
+            e
+        })?;
+        crate::sandbox::log(&status);
+    }
     let abort_out = out.clone();
     crate::limits::apply(args.memory_limit_mb, args.open_files_limit, move || {
         abort_out.send(&Reply::Exiting { reason: ExitReason::MemoryLimit });
@@ -231,4 +238,24 @@ fn dispatch(request: Request, commands: &mpsc::Sender<Command>, out: &Out, repli
             });
         }
     }
+}
+
+/// Shuts the session in to its own files (sandbox.rs): the save and state folders are made
+/// first, since only a folder that exists can be allowed.
+fn enter_sandbox(args: &SessionArgs) -> Result<crate::sandbox::Status> {
+    let mut write = vec![args.save_dir.as_path(), args.system_dir.as_path()];
+    write.extend(args.state_dir.as_deref());
+    for dir in [Some(&args.save_dir), args.state_dir.as_ref()].into_iter().flatten() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let mut read = args.sandbox_read.clone();
+    read.extend(args.replay_frames.clone());
+    let policy = crate::sandbox::Policy::session(
+        &args.core,
+        args.rom.as_deref(),
+        args.patch.as_deref(),
+        &read,
+        &write,
+    );
+    crate::sandbox::enter(&policy)
 }

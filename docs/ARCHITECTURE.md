@@ -223,6 +223,18 @@ the core runs is ever without them:
   `pids.max` and `cpu.max`; the kernel's kill shows as `over_limit` too. A stock Docker or
   Kubernetes container mounts the cgroup tree read-only, or writable only by root (Docker's
   `--security-opt writable-cgroups=true`), so there it has none, and says so at startup.
+- **Its own files, and nothing else** (`SovEmu.Worker/src/sandbox.rs`,
+  `SovEmu__Sessions__Sandbox`). A core is C parsing a file a player chose, and the worker runs
+  as the server's user, so before anything of the core's runs, while it is still one thread,
+  the worker shuts itself in with Landlock: it may read the system, its core's folder, its game's
+  folder, the library (and the server's mirror, cache and disc playlists) and the BIOS folder,
+  and write only its player's save and state folders for the game, its system folder, the temp
+  folder, `/dev` and Mesa's shader cache. Never `server.json`, the database or another
+  player's saves. No TCP either (the stream is UDP), and no signals to processes outside it. The
+  server marks itself not dumpable, so its `/proc/<pid>/` entries (its environment, which holds
+  its secrets, and its open files), which Landlock leaves readable, belong to root. Landlock
+  needs no privileges, but needs Linux 5.13 or later with it enabled; without it sessions run as
+  before, and the server says at startup which it is (`sovemu-worker sandbox`).
 
 The defaults are several times what each system's sessions were measured to use, with rewind,
 run-ahead and the encoder running ([docs/research/worker-limits-2026-11.md](research/worker-limits-2026-11.md)):
@@ -425,7 +437,7 @@ The target is under ~80 ms from button press to photon on a good network. The la
   `ioctl`s on DRM nodes, NVIDIA's injected driver, Mesa's threads) across 22 cores, Mesa and
   NVIDIA releases, where a missed call kills a game at random. What a compromised core could
   actually reach is files, not syscalls: a worker has no secrets in its environment, but runs as
-  the server's user and could read `/sov-data`. If that needs closing, the tool is Landlock
-  (read the cores, the library and the BIOS folder; write only the player's save folder), not
-  seccomp.
+  the server's user and could read `/sov-data`. That is closed with Landlock (read the cores,
+  the library and the BIOS folder; write only the player's save folder), not seccomp: see
+  [What a worker may use](#what-a-worker-may-use).
 

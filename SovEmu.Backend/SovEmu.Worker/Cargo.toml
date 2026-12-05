@@ -31,6 +31,10 @@ tiny_http = "0.12.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "chrono"] }
 
+# The session's sandbox (sandbox.rs): Landlock, the kernel's unprivileged access control.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+
 [lints]
 workspace = true
 

@@ -16,6 +16,7 @@ pub mod connection_test;
 pub mod encoders;
 pub mod gpu;
 pub mod limits;
+pub mod sandbox;
 pub mod starts;
 pub mod workers;
 

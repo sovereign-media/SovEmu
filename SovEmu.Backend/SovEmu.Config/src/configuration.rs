@@ -184,6 +184,7 @@ fn group(env: &str) -> Option<Group> {
         | "SovEmu__Sessions__Rewind__MaxMegabytes"
         | "SovEmu__Sessions__Limits__OpenFiles"
         | "SovEmu__Sessions__Limits__Cgroups"
+        | "SovEmu__Sessions__Sandbox"
         | "SovEmu__Sessions__FastForward"
         | "SovEmu__Streaming__Video__KeyframeInterval"
         | "SovEmu__Streaming__Debug__VideoDropPercent"
@@ -342,7 +343,8 @@ fn tier(env: &str) -> Option<Tier> {
         | "SovEmu__Sessions__StopTimeoutSeconds"
         | "SovEmu__Sessions__Rewind__MaxMegabytes"
         | "SovEmu__Sessions__Limits__OpenFiles"
-        | "SovEmu__Sessions__Limits__Cgroups" => Tuning,
+        | "SovEmu__Sessions__Limits__Cgroups"
+        | "SovEmu__Sessions__Sandbox" => Tuning,
         "SovEmu__Authentication__SessionDays"
         | "SovEmu__Authentication__Tokens__AccessTokenMinutes"
         | "SovEmu__Authentication__Tokens__RefreshRetrySeconds"
