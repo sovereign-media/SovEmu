@@ -38,6 +38,12 @@ const TCP_QUEUE: usize = 256;
 const EVENTS: usize = 1024;
 /// [`Forward`]s kept for a listener that has fallen behind: one or two per relayed player.
 const FORWARDS: usize = 64;
+/// Allocations one player may hold at once: one or two per client they play on, and room for a
+/// client reconnecting before its old ones expire. Without it, one player's credentials could
+/// take every allocation the relay allows.
+const PER_PLAYER: usize = 6;
+/// Tries at a relay socket outside the session ports before giving up on the allocation.
+const BIND_TRIES: usize = 16;
 
 /// How a client reaches the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,6 +146,7 @@ impl Relay {
             secret: config.secret,
             max_allocations: config.max_allocations,
             known: HashSet::new(),
+            players: HashMap::new(),
             tcp_clients: HashMap::new(),
             allocations: HashMap::new(),
             forwarding: HashSet::new(),
@@ -205,6 +212,10 @@ struct TcpClient {
 
 #[derive(Debug)]
 struct Allocation {
+    /// The client it belongs to (whether over TCP, and its address), and the player (the user part of
+    /// its credentials).
+    client: (bool, SocketAddr),
+    player: String,
     socket: Arc<UdpSocket>,
     /// The socket's own address: where the sessions see its packets come from.
     local: SocketAddr,
@@ -226,6 +237,8 @@ struct State {
     /// Usernames already given to the servers (by whether it is the TCP one): their passwords
     /// are added the first time a client uses them.
     known: HashSet<(bool, String)>,
+    /// The player each client (whether over TCP, and its address) last signed a message as.
+    players: HashMap<(bool, SocketAddr), String>,
     tcp_clients: HashMap<SocketAddr, TcpClient>,
     /// By relayed address, as clients are told it (the advertised address and the socket's port).
     allocations: HashMap<SocketAddr, Allocation>,
@@ -285,7 +298,7 @@ impl State {
             Event::Udp { from, data } => {
                 // STUN messages start with two zero bits; channel data (0x40-0x7f) carries none.
                 if data.first().is_some_and(|b| *b < 0x40)
-                    && !self.authorize(TransportType::Udp, &data)
+                    && !self.authorize(TransportType::Udp, from, &data)
                 {
                     tracing::debug!(client = %from, "relay: expired or malformed credentials");
                     return;
@@ -348,12 +361,14 @@ impl State {
     /// Whether a client's STUN message may go on to the server: one with no username (the first
     /// allocate, a binding request) does, and so does one naming credentials this server minted
     /// that have not expired, whose password the server is given here the first time one arrives
-    /// signed with it.
+    /// signed with it. Expired ones still do from a client holding an allocation, whose username
+    /// the relay learned while it was current: a game that is playing keeps its relay (its
+    /// refreshes and permissions), and only a new allocation needs current credentials.
     ///
     /// A client signing in with RFC 8489's anonymous USERHASH instead of a USERNAME is refused
     /// by the server (no password is known for it until its username has been seen): browsers
     /// and the apps' WebRTC send a USERNAME.
-    fn authorize(&mut self, transport: TransportType, data: &[u8]) -> bool {
+    fn authorize(&mut self, transport: TransportType, from: SocketAddr, data: &[u8]) -> bool {
         let Ok(msg) = Message::from_bytes(data) else {
             // Not ours to judge: the server answers it (or not) as the protocol says.
             return true;
@@ -362,18 +377,25 @@ impl State {
             return true;
         };
         let username = username.username();
-        if !credentials::current(username, SystemTime::now()) {
-            return false;
-        }
         let key = (transport == TransportType::Tcp, username.to_owned());
-        if !self.known.contains(&key) {
-            // Learned only from a message signed with the username's password, so a stranger
-            // making up usernames (UDP needs no handshake) cannot grow `known` without end. An
-            // unsigned or wrongly signed one still goes on: the server answers it with a 401.
-            if let Some(password) = signed_password(&self.secret, &msg, username) {
-                self.known.insert(key);
-                self.server(transport).add_user(username.to_owned(), password);
+        if !credentials::current(username, SystemTime::now()) {
+            let playing = self.allocations.values().any(|a| a.client == (key.0, from));
+            return playing && self.known.contains(&key);
+        }
+        // Learned only from a message signed with the username's password, so a stranger making
+        // up usernames or addresses (UDP needs no handshake) cannot grow `known` or `players`
+        // without end. An unsigned or wrongly signed one still goes on: the server answers it
+        // with a 401.
+        let Some(password) = signed_password(&self.secret, &msg, username) else { return true };
+        if let Some(player) = credentials::player(username) {
+            if self.players.len() >= self.max_allocations * 4 {
+                let allocated: HashSet<_> = self.allocations.values().map(|a| a.client).collect();
+                self.players.retain(|client, _| allocated.contains(client));
             }
+            self.players.insert((key.0, from), player.to_owned());
+        }
+        if self.known.insert(key) {
+            self.server(transport).add_user(username.to_owned(), password);
         }
         true
     }
@@ -407,7 +429,7 @@ impl State {
                 Ok(None) => break,
             }
         }
-        messages.iter().all(|m| self.authorize(TransportType::Tcp, m))
+        messages.iter().all(|m| self.authorize(TransportType::Tcp, from, m))
     }
 
     /// Runs both servers until neither has anything to do now: opens and closes what they ask
@@ -516,12 +538,19 @@ impl State {
             );
             return Err(SocketAllocateError::InsufficientCapacity);
         }
-        let socket =
-            UdpSocket::bind(SocketAddr::new(self.peers.local(), 0)).await.map_err(|e| {
-                tracing::warn!(error = %e, "opening a relay socket");
-                SocketAllocateError::InsufficientCapacity
-            })?;
-        let local = socket.local_addr().map_err(|_| SocketAllocateError::InsufficientCapacity)?;
+        // An allocation is asked for signed (the server answers the first, unsigned, with 401),
+        // so the player is known by now.
+        let tcp = transport == TransportType::Tcp;
+        let player = self.players.get(&(tcp, client)).cloned().unwrap_or_default();
+        let theirs = self.allocations.values().filter(|a| a.player == player).count();
+        if theirs >= PER_PLAYER {
+            tracing::warn!(client = %client, player = %player, open = theirs, "relay allocation refused: this player holds too many");
+            return Err(SocketAllocateError::InsufficientCapacity);
+        }
+        let (socket, local) = relay_socket(&self.peers).await.map_err(|e| {
+            tracing::warn!(error = %e, "opening a relay socket");
+            SocketAllocateError::InsufficientCapacity
+        })?;
         let relayed = SocketAddr::new(advertised, local.port());
         let socket = Arc::new(socket);
         let cancel = self.cancel.child_token();
@@ -531,7 +560,10 @@ impl State {
             self.events.clone(),
             cancel.clone(),
         ));
-        self.allocations.insert(relayed, Allocation { socket, local, transport, cancel });
+        self.allocations.insert(
+            relayed,
+            Allocation { client: (tcp, client), player, socket, local, transport, cancel },
+        );
         self.stats.allocations.store(self.allocations.len(), Ordering::Relaxed);
         tracing::info!(client = %client, transport = %transport, relayed = %relayed, "relay allocation opened");
         Ok(relayed)
@@ -576,6 +608,25 @@ impl State {
             tracing::debug!(error = %e, peer = %to, "relay: sending to a game session");
         }
     }
+}
+
+/// A relay socket beside the sessions, never on one of their ports: one there would stop a
+/// game starting on it. The system picks the port; one in the sessions' range is held while
+/// the next is asked for, so it is not given again.
+async fn relay_socket(peers: &Peers) -> std::io::Result<(UdpSocket, SocketAddr)> {
+    let mut held = Vec::new();
+    for _ in 0..BIND_TRIES {
+        let socket = UdpSocket::bind(SocketAddr::new(peers.local(), 0)).await?;
+        let local = socket.local_addr()?;
+        if !peers.is_session_port(local.port()) {
+            return Ok((socket, local));
+        }
+        held.push(socket);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrInUse,
+        "every port the system offered is a session's",
+    ))
 }
 
 /// Reads datagrams from a socket until cancelled: the relay's own (`relayed` none, from clients),
@@ -742,5 +793,18 @@ mod tests {
             signed_password(secret, &Message::from_bytes(&unsigned).unwrap(), username),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn relay_sockets_keep_off_the_session_ports() {
+        let peers = |ports| Peers {
+            advertised: "192.0.2.10".parse().unwrap(),
+            bind: "0.0.0.0".parse().unwrap(),
+            ports,
+        };
+        let (_socket, local) = relay_socket(&peers((50000, 50009))).await.unwrap();
+        assert!(!(50000..=50009).contains(&local.port()), "{local}");
+        // Every port a session's: no socket, rather than one on a session's port.
+        assert!(relay_socket(&peers((1, u16::MAX))).await.is_err());
     }
 }

@@ -4,7 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sovemu_relay::{Config, Forward, Peers, Relay, Transport, mint};
+use sovemu_relay::{Config, Forward, Peers, Relay, Transport, mint, password};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use turn_client_proto::api::{TurnConfig, TurnEvent, TurnPollRet, TurnRecvRet};
@@ -372,4 +372,54 @@ async fn caps_allocations() {
         .await;
     assert!(!matches!(got, Some(TurnEvent::AllocationCreated(..))), "{got:?}");
     assert_eq!(relay.stats().allocations(), 1);
+}
+
+/// Whether a new client with these credentials is given an allocation.
+async fn allocates(relay: &Relay, credentials: TurnCredentials) -> bool {
+    let mut client = Client::udp(relay, credentials).await;
+    let got = client
+        .until(|e| {
+            matches!(e, TurnEvent::AllocationCreated(..) | TurnEvent::AllocationCreateFailed(_))
+        })
+        .await;
+    // Kept open, so its allocation stays the player's.
+    std::mem::forget(client);
+    matches!(got, Some(TurnEvent::AllocationCreated(..)))
+}
+
+#[tokio::test]
+async fn caps_each_players_allocations() {
+    let (relay, _session) = setup(20).await;
+    for i in 0..6 {
+        assert!(allocates(&relay, credentials()).await, "allocation {i}");
+    }
+    assert!(!allocates(&relay, credentials()).await, "a seventh for the same player");
+    let other = mint(SECRET, "8", Duration::from_secs(3600), SystemTime::now());
+    assert!(allocates(&relay, TurnCredentials::new(&other.username, &other.password)).await);
+    assert_eq!(relay.stats().allocations(), 7);
+}
+
+/// Credentials that expire `secs` from now (minted ones last to the hour).
+fn expiring(secs: u64) -> TurnCredentials {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + secs;
+    let username = format!("{at}:7");
+    TurnCredentials::new(&username, &password(SECRET, &username))
+}
+
+/// A client holding an allocation keeps its relay once its credentials expire (a game that is
+/// playing goes on); a new one can't get an allocation with them.
+#[tokio::test]
+async fn expired_credentials_keep_an_allocation_but_make_no_new_one() {
+    let (relay, session) = setup(4).await;
+    let credentials = expiring(3);
+    let mut playing = Client::udp(&relay, credentials.clone()).await;
+    playing.allocate().await;
+    let until = SystemTime::now() + Duration::from_secs(4);
+    while SystemTime::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // A new permission is a signed request, made with the expired credentials.
+    let session_at = advertised(session.local_addr().unwrap().port());
+    playing.permit(session_at.ip()).await;
+    assert!(!allocates(&relay, credentials).await, "a new client with expired credentials");
 }

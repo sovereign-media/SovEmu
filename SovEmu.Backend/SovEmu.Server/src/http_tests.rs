@@ -2769,11 +2769,11 @@ async fn players_get_relay_credentials_of_their_own() {
         ]),
         "at the request's host, without its HTTP port"
     );
-    // `<expiry>:<user id>`, a day ahead (rounded up to the hour).
+    // `<expiry>:<user id>`, an hour ahead (rounded up to the hour).
     let username = servers[0]["username"].as_str().unwrap();
     let (expiry, user) = username.split_once(':').unwrap();
     let ahead = expiry.parse::<f64>().unwrap() - sovemu_db::now_unix() as f64;
-    assert!((24.0 * 3600.0..25.0 * 3600.0).contains(&ahead), "{username}");
+    assert!((3600.0..2.0 * 3600.0).contains(&ahead), "{username}");
     assert_eq!(user, "7", "{username}");
     assert!(!servers[0]["credential"].as_str().unwrap().is_empty());
     // The key is kept, so credentials survive a restart.
