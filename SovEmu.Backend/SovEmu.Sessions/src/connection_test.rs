@@ -24,7 +24,7 @@ use crate::workers::Workers;
 pub const TEST_SECONDS: u64 = 30;
 
 /// The longest the check of the link takes, once connected.
-const BUDGET_MS: u64 = 5000;
+const BUDGET_MS: u64 = 10_000;
 
 /// Tests running at once, server-wide: each holds a game port.
 const MAX_RUNNING: usize = 2;

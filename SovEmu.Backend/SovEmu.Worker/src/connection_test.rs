@@ -277,6 +277,7 @@ impl Test {
                 let Some(probe) = &mut self.probe else { return };
                 match kind {
                     BweKind::Twcc { estimate, can_probe: true } => {
+                        tracing::debug!(kbps = estimate.as_u64() / 1000, "estimate");
                         probe.estimate(estimate.as_u64(), now)
                     }
                     // No transport-wide feedback: nothing to measure with.
@@ -292,10 +293,20 @@ impl Test {
     fn start(&mut self, now: Instant) {
         self.pair = self.heard;
         self.route = self.pair.map(|pair| self.route_of(pair));
-        let ceiling = u64::from(self.limits.max_kbps + self.audio_kbps);
+        // The estimate a game needs to start at the stream's ceiling: it starts at a share of
+        // the estimate (`link::start_kbps`), so a link that reaches only the ceiling itself
+        // would start a game below it.
+        let ceiling = (f64::from(self.limits.max_kbps + self.audio_kbps)
+            / crate::link::ESTIMATE_SHARE)
+            .ceil() as u64;
         let mut probe = Probe::new(self.budget, ceiling, now);
         if !self.video {
             probe.unavailable(now);
+        } else if self.route.is_some_and(|r| r.path == PathClass::Lan) {
+            // As a game's start on the same network: the estimate starts near the target, which
+            // the link still has to be seen to carry. From elsewhere it climbs from the floor,
+            // about 5% every 150 ms, which is why the check may take 10 s.
+            self.rtc.bwe().reset(Bitrate::kbps(ceiling * 9 / 10));
         }
         // Padding is sustained a quarter over the ceiling, not only probed toward it as a game's
         // start does: nobody is waiting to play, a link only shows what it carries when it is

@@ -262,7 +262,7 @@ offers it on a screen of its own, never from the player.
    `TOO_MANY_REQUESTS` when two tests already run on the server, when this player has one
    running, or when they have started five in ten minutes; show the error's message as it is.
 4. Once connected, the worker pads the video toward the stream's ceiling (no frame is sent) and
-   reports the check on `control` as `link`, as section 5 describes, for up to 5 s. When it is
+   reports the check on `control` as `link`, as section 5 describes, for up to 10 s. When it is
    done, `link` comes with `state: done` and then `test_result`.
 5. Send pings on the echo channel throughout (a sequence number and the send time, as text): the
    worker sends each back unchanged. Ten or more, sent 100 ms apart from the moment the channel

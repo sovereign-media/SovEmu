@@ -208,7 +208,7 @@ struct ConnectionTestArgs {
     audio_kbps: u32,
 
     /// The longest the check of the link may take, milliseconds.
-    #[arg(long, default_value_t = 5000)]
+    #[arg(long, default_value_t = 10_000)]
     budget_ms: u64,
 }
 
