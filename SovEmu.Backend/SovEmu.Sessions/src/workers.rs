@@ -696,11 +696,15 @@ impl Session {
 }
 
 #[derive(Debug, Default)]
-struct Inner {
+pub(crate) struct Inner {
     sessions: HashMap<String, Arc<Session>>,
-    free_ports: BTreeSet<u16>,
+    pub(crate) free_ports: BTreeSet<u16>,
     /// One lock per user, held for the whole of a start (stopping the old session included).
     starting: HashMap<i64, Arc<tokio::sync::Mutex<()>>>,
+    /// The connection tests running, by port (`connection_test.rs`).
+    pub(crate) tests: HashMap<u16, crate::connection_test::Running>,
+    /// When each user's recent tests started, oldest first.
+    pub(crate) tests_started: HashMap<i64, std::collections::VecDeque<std::time::Instant>>,
 }
 
 #[derive(Debug)]
@@ -726,7 +730,11 @@ impl Workers {
         self.config.worker_bin.clone()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    pub(crate) fn config(&self) -> &WorkerConfig {
+        &self.config
+    }
+
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -1454,14 +1462,75 @@ sleep 0.3
         let dir = dir("conntest");
         let workers = workers_with(&dir, ANSWERING, Duration::from_secs(5), Arc::new(()));
         let offer = SessionDescription { kind: sovemu_protocol::SdpKind::Offer, sdp: "v=0".into() };
-        let answer = workers.test_connection(offer).await.unwrap();
+        let answer = workers.test_connection(offer, 1).await.unwrap();
         assert_eq!(answer.sdp, "v=0 test");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.starts_with("connection-test --udp 127.0.0.1:4000"), "{args}");
         assert!(args.contains("--timeout 30"), "{args}");
+        assert!(
+            args.contains("--video-max-kbps 2000 --audio-kbps 64"),
+            "the stream's ceiling: {args}"
+        );
         assert_eq!(workers.ports_in_use(), 1, "held while the worker runs");
         settle(&workers, 2).await;
         assert_eq!(workers.count(), 0, "a test is not a session");
+    }
+
+    #[tokio::test]
+    async fn connection_tests_are_limited_per_user_and_server_wide() {
+        let dir = dir("conntest-limits");
+        let workers = workers_with(&dir, ANSWERING, Duration::from_secs(5), Arc::new(()));
+        let offer =
+            || SessionDescription { kind: sovemu_protocol::SdpKind::Offer, sdp: "v=0".into() };
+        let refused = |e: Error| match e {
+            Error::Refused(why) => why,
+            e => panic!("expected a refusal: {e}"),
+        };
+        workers.test_connection(offer(), 1).await.unwrap();
+        let why = refused(workers.test_connection(offer(), 1).await.unwrap_err());
+        assert!(why.contains("already running for you"), "{why}");
+        workers.test_connection(offer(), 2).await.unwrap();
+        // Both ports are held now, but the limit on running tests says so before the pool does.
+        let why = refused(workers.test_connection(offer(), 3).await.unwrap_err());
+        assert!(why.contains("Two connection tests are running"), "{why}");
+        settle(&workers, 2).await;
+
+        // Five starts in ten minutes (the first was above), then no more.
+        let now = Instant::now();
+        let (tell, _told) = tokio::sync::mpsc::unbounded_channel();
+        for _ in 0..4 {
+            let port = workers.admit_test(1, tell.clone(), now).unwrap();
+            workers.end_test(port);
+        }
+        let why = refused(workers.admit_test(1, tell.clone(), now).unwrap_err());
+        assert!(why.contains("five connection tests in ten minutes"), "{why}");
+        let later = now + Duration::from_secs(601);
+        let port = workers.admit_test(1, tell, later).expect("the window has passed");
+        workers.end_test(port);
+    }
+
+    #[tokio::test]
+    async fn the_relay_reaches_a_running_test_on_its_port() {
+        let dir = dir("conntest-relay");
+        let script = r#"#!/bin/sh
+read offer
+echo '{"type":"answer","id":1,"answer":{"type":"answer","sdp":"v=0 test"}}'
+read relayed
+echo "$relayed" > "$(dirname "$0")/relayed"
+"#;
+        let workers = workers_with(&dir, script, Duration::from_secs(5), Arc::new(()));
+        let offer = SessionDescription { kind: sovemu_protocol::SdpKind::Offer, sdp: "v=0".into() };
+        workers.test_connection(offer, 1).await.unwrap();
+        let relayed = Request::Relayed {
+            id: 0,
+            from: "127.0.0.1:61000".parse().unwrap(),
+            transport: sovemu_ipc::RelayTransport::Tcp,
+        };
+        assert!(!workers.tell_test(40001, relayed.clone()), "no test on that port");
+        assert!(workers.tell_test(40000, relayed));
+        settle(&workers, 2).await;
+        let line = std::fs::read_to_string(dir.join("relayed")).unwrap();
+        assert!(line.contains(r#""type":"relayed""#) && line.contains("tcp"), "{line}");
     }
 
     #[tokio::test]
@@ -1494,7 +1563,7 @@ sleep 0.3
         let workers =
             workers_with(&dir, "#!/bin/sh\nexit 3\n", Duration::from_secs(5), Arc::new(()));
         let offer = SessionDescription { kind: sovemu_protocol::SdpKind::Offer, sdp: "v=0".into() };
-        let e = workers.test_connection(offer).await.unwrap_err();
+        let e = workers.test_connection(offer, 1).await.unwrap_err();
         assert!(matches!(e, Error::Exited), "{e}");
         settle(&workers, 2).await;
     }
@@ -1506,7 +1575,7 @@ sleep 0.3
         workers.start(launch(&dir, 1, 1)).await.unwrap();
         workers.start(launch(&dir, 2, 2)).await.unwrap();
         let offer = SessionDescription { kind: sovemu_protocol::SdpKind::Offer, sdp: "v=0".into() };
-        let e = workers.test_connection(offer).await.unwrap_err();
+        let e = workers.test_connection(offer, 1).await.unwrap_err();
         assert!(matches!(e, Error::NoPort(2)), "{e}");
         workers.stop_all().await;
         settle(&workers, 2).await;

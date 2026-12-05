@@ -1,4 +1,4 @@
-//! Streaming: the settings that shape every game's stream, and the admin's connection test.
+//! Streaming: the settings that shape every game's stream, and the players' connection test.
 
 use super::server::ConfigSetting;
 use super::*;
@@ -123,12 +123,15 @@ pub(super) struct StreamingMutation;
 
 #[Object]
 impl StreamingMutation {
-    /// Admins: tests this browser's connection to the game streams. Give an offer (SDP) with a
-    /// data channel; the answer (SDP) comes from a peer on a free game port, answered as a game
-    /// is, which echoes whatever the data channel carries for `testSeconds`. The browser reads
-    /// the round trip and the path (direct, or through a relay) from its own end.
+    /// Tests this client's connection to the game streams, for any signed-in player. Give
+    /// an offer (SDP) with a receive-only video track and the `control` data channel, as for a
+    /// game; the answer (SDP) comes from a peer on a free game port, answered as a game is. It
+    /// checks the link as a game's start does, reports it on `control` (`link`, then
+    /// `test_result`), and echoes any other data channel, for about 30 seconds.
+    /// `TOO_MANY_REQUESTS` when too many tests run or the player has run too many lately: the
+    /// message says which, in words to show.
     async fn test_connection(&self, ctx: &Context<'_>, sdp: String) -> Result<String> {
-        let user = admin(ctx).await?;
+        let user = user(ctx).await?;
         sovemu_ops::streaming::test_connection(&state(ctx).ops, &user, sdp).await.api()
     }
 }

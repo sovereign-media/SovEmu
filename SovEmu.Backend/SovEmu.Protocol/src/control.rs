@@ -232,6 +232,8 @@ pub enum ControlOut {
     Loading(crate::loading::Progress),
     /// A change of the stream's quality worth telling the player of.
     Notice(Notice),
+    /// The connection test's verdict, once its check is done (`connection-test` only).
+    TestResult(TestResult),
     /// A message of a kind this client does not know.
     #[serde(other)]
     Unknown,
@@ -244,6 +246,22 @@ pub struct Notice {
     /// `slow_connection`, `device_behind`, `connection_improved` or `higher_quality`.
     pub kind: String,
     pub line: String,
+}
+
+/// The connection test's verdict: how well a game would stream over the link just checked, as
+/// the server judges it. A client shows `line` as it is, and takes its icon from `level` alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestResult {
+    /// `good` (games stream at the best quality the server sends), `limited` (they stream, at
+    /// a lower quality, or the speed could not be measured) or `slow` (too slow for a game).
+    pub level: String,
+    pub line: String,
+}
+
+impl TestResult {
+    pub const GOOD: &str = "good";
+    pub const LIMITED: &str = "limited";
+    pub const SLOW: &str = "slow";
 }
 
 impl Notice {
@@ -312,6 +330,10 @@ mod tests {
                 ControlOut::decode(&case.json).unwrap_or_else(|e| panic!("{}: {e}", case.name));
             // What the worker writes reads back the same.
             assert_eq!(ControlOut::decode(&decoded.encode()).unwrap(), decoded, "{}", case.name);
+            // A message a client knows is not read as an unknown one.
+            if !case.name.starts_with("unknown") {
+                assert_ne!(decoded, ControlOut::Unknown, "{}", case.name);
+            }
         }
     }
 

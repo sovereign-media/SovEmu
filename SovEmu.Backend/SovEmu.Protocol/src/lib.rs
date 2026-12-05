@@ -20,7 +20,7 @@ mod vectors;
 
 pub use control::{
     AudioPath, CONTROL_CHANNEL, ClientFacts, ClientStats, ControlIn, ControlOut, Fallback, Link,
-    Notice, Pipeline, VideoPath,
+    Notice, Pipeline, TestResult, VideoPath,
 };
 pub use controller::{Analog, ControllerState, INPUT_CHANNEL, MAX_PORTS, StateAck, seq_is_newer};
 pub use signal::{SdpKind, SessionDescription};

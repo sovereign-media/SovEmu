@@ -1697,7 +1697,7 @@ impl Session {
 
 /// Writes how the client is connected into a `link`: the path and both ends, empty while not
 /// known.
-fn describe(link: &mut Link, route: Option<Route>) {
+pub(crate) fn describe(link: &mut Link, route: Option<Route>) {
     link.path = route.map(|r| r.path.name().into()).unwrap_or_default();
     link.client_end = route.map(|r| r.client_end.name().into()).unwrap_or_default();
     link.server_end = route.map(|r| r.server_end.name().into()).unwrap_or_default();

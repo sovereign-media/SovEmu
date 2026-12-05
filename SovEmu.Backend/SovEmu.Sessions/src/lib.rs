@@ -164,6 +164,9 @@ pub enum Error {
     Timeout(&'static str),
     /// A reply that does not answer the request.
     Unexpected(String),
+    /// A connection test not started, in words for the player: too many running, or too many
+    /// of theirs lately.
+    Refused(&'static str),
     Io(std::io::Error),
     Json(serde_json::Error),
 }
@@ -187,6 +190,7 @@ impl std::fmt::Display for Error {
             Self::Closed => f.write_str("worker stdin closed"),
             Self::Timeout(what) => f.write_str(what),
             Self::Unexpected(reply) => write!(f, "unexpected reply {reply}"),
+            Self::Refused(why) => f.write_str(why),
             Self::Io(e) => e.fmt(f),
             Self::Json(e) => e.fmt(f),
         }

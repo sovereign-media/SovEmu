@@ -16,7 +16,7 @@ use sovemu_ipc::RelayTransport;
 use crate::adapt::Limits;
 
 /// The share of the estimate the stream may use, as `adapt.rs` takes it.
-const ESTIMATE_SHARE: f64 = 0.85;
+pub(crate) const ESTIMATE_SHARE: f64 = 0.85;
 
 /// Over TCP to the relay, retransmissions hide loss until the queue is long: the start keeps
 /// well under the estimate.

@@ -36,6 +36,7 @@
     { "name": "pipeline", "json": "{\"type\":\"pipeline\",\"renderer_software\":false,\"video\":{\"codec\":\"vp9\",\"encoder\":\"libvpx\",\"hardware\":false,\"width\":256,\"height\":224,\"fps\":60.0988,\"kbps\":5000,\"limited_by\":\"\",\"estimate_kbps\":9000},\"audio\":{\"codec\":\"opus\",\"source_hz\":32040.5,\"kbps\":128},\"run_ahead\":0}" },
     { "name": "loading, booting", "json": "{\"type\":\"loading\",\"stage\":\"booting\",\"fraction\":0.98,\"label\":\"Starting the game\",\"detail\":\"4 s\"}" },
     { "name": "notice", "json": "{\"type\":\"notice\",\"kind\":\"slow_connection\",\"line\":\"Slow connection. Playing at a lower quality.\"}" },
+    { "name": "test_result", "json": "{\"type\":\"test_result\",\"level\":\"limited\",\"line\":\"Games will play here, at a lower picture quality: they would start at 6.5 Mbit/s, of the 12.5 Mbit/s this server sends at most.\"}" },
     { "name": "unknown type", "json": "{\"type\":\"something_new\"}" }
   ]
 }

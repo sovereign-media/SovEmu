@@ -10,8 +10,9 @@
 //!   WAV file and a timing summary).
 //! - `probe` loads cores and reports what they say about themselves.
 //! - `gpu` finds the GPUs this process can render with, by rendering with each.
-//! - `connection-test` answers one WebRTC offer on a game port and echoes its data channel, so
-//!   an admin can check a browser reaches the streams.
+//! - `connection-test` answers one WebRTC offer on a game port as a game is, checks the link as
+//!   a game's start does, says what it found and what it means for a game, and echoes the
+//!   client's data channel: a player's connection test.
 
 mod adapt;
 mod client;
@@ -196,6 +197,19 @@ struct ConnectionTestArgs {
     /// Seconds before it gives up, connected or not.
     #[arg(long, default_value_t = 30)]
     timeout: u64,
+
+    /// The stream's floor and ceiling, and its sound, kbit/s, as sessions get them: the check
+    /// pads toward the ceiling, and the verdict says what a game would start at.
+    #[arg(long, default_value_t = 300)]
+    video_min_kbps: u32,
+    #[arg(long, default_value_t = 12_500)]
+    video_max_kbps: u32,
+    #[arg(long, default_value_t = 128)]
+    audio_kbps: u32,
+
+    /// The longest the check of the link may take, milliseconds.
+    #[arg(long, default_value_t = 10_000)]
+    budget_ms: u64,
 }
 
 /// `--gpu`: `auto`, `software`, `off` (refuse GPU cores) or a render node.

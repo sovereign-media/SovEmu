@@ -36,18 +36,20 @@ pub fn settings(state: &Ops) -> Vec<Setting> {
     })
 }
 
-/// Answers the admin's browser's offer (SDP) with a connection-test worker on a free game port;
-/// returns its answer (SDP).
+/// Answers a player's offer (SDP) with a connection-test worker on a free game port (#395);
+/// returns its answer (SDP). Refused, with words to show, when too many tests run or the player
+/// has run too many lately.
 pub async fn test_connection(state: &Ops, user: &User, sdp: String) -> crate::Result<String> {
     let offer = SessionDescription { kind: SdpKind::Offer, sdp };
-    match state.workers.test_connection(offer).await {
+    match state.workers.test_connection(offer, user.id).await {
         Ok(answer) => {
-            tracing::info!(admin = %user.username, "connection test started");
+            tracing::info!(user = %user.username, "connection test started");
             Ok(answer.sdp)
         }
         Err(e) => {
-            tracing::warn!(admin = %user.username, error = %e, "connection test could not start");
+            tracing::warn!(user = %user.username, error = %e, "connection test could not start");
             Err(match e {
+                SessionError::Refused(why) => Error::too_many_requests(why),
                 SessionError::NoPort(_) => Error::unavailable(e.to_string()),
                 SessionError::Worker(message) => Error::bad_request(message),
                 e => Error::bad_gateway(e.to_string()),
