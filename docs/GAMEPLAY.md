@@ -28,7 +28,8 @@ password fallback where `passwordEndpoint` is set. Every API call is `POST /grap
 1. Make a start id: 8 to 64 letters, digits, `-` or `_` (a UUID will do).
 2. `beginSession(gameId, startId, slot)` starts the game and answers at once with its first
    `StartStatus`, which carries `iceServers` for this game's connections (the relay's
-   credentials last a day: use these, not older ones). Build the peer connection and gather its
+   credentials last one to two hours: use these, not older ones; a game already relayed keeps its
+   relay after they expire). Build the peer connection and gather its
    candidates now, while the game loads (section 3). Give `slot` to continue from that save (0
    is the auto save): it is loaded before the start is reported ready. A user has one game at
    a time: beginning another ends the one that was running, saving it first.
