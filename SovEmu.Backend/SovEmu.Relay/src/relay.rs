@@ -7,10 +7,10 @@
 //! packets rather than holding up everyone else's).
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -38,6 +38,16 @@ const TCP_QUEUE: usize = 256;
 const EVENTS: usize = 1024;
 /// [`Forward`]s kept for a listener that has fallen behind: one or two per relayed player.
 const FORWARDS: usize = 64;
+/// How long a new TCP client has to send something. A TURN client asks for its allocation as soon
+/// as it connects.
+const TCP_FIRST_MESSAGE: Duration = Duration::from_secs(10);
+/// How long a TCP client may then go without sending anything. A client that is playing never
+/// does: besides the game's input, WebRTC checks the path every few seconds (RFC 7675) and
+/// gives it up after 30 s without an answer.
+const TCP_IDLE: Duration = Duration::from_secs(60);
+/// TCP clients from one address at once: a few players behind one router, each with a
+/// connection or two. Without it, one address could take every connection the relay allows.
+const TCP_PER_ADDRESS: usize = 8;
 
 /// How a client reaches the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -614,7 +624,8 @@ async fn read_udp(
     }
 }
 
-/// Accepts TCP clients until cancelled, up to `limit` at once.
+/// Accepts TCP clients until cancelled, up to `limit` at once and [`TCP_PER_ADDRESS`] from any
+/// one address.
 async fn accept_tcp(
     listener: TcpListener,
     limit: usize,
@@ -622,6 +633,7 @@ async fn accept_tcp(
     cancel: CancellationToken,
 ) {
     let open = Arc::new(AtomicUsize::new(0));
+    let per_address = Arc::new(Mutex::new(HashMap::<IpAddr, usize>::new()));
     loop {
         let (stream, from) = tokio::select! {
             () = cancel.cancelled() => return,
@@ -637,6 +649,10 @@ async fn accept_tcp(
             tracing::warn!(client = %from, "relay: too many TCP clients, refused");
             continue;
         }
+        let Some(slot) = AddressSlot::take(&per_address, from.ip()) else {
+            tracing::debug!(client = %from, "relay: too many TCP clients from this address, refused");
+            continue;
+        };
         let _ = stream.set_nodelay(true);
         let (writer, rx) = mpsc::channel(TCP_QUEUE);
         let conn = cancel.child_token();
@@ -646,6 +662,7 @@ async fn accept_tcp(
         open.fetch_add(1, Ordering::Relaxed);
         let (events, open) = (events.clone(), open.clone());
         tokio::spawn(async move {
+            let _slot = slot;
             tcp_client(stream, from, rx, events.clone(), conn).await;
             open.fetch_sub(1, Ordering::Relaxed);
             let _ = events.send(Event::TcpClosed { from }).await;
@@ -653,7 +670,39 @@ async fn accept_tcp(
     }
 }
 
-/// One TCP client: forwards what it sends, writes what the relay queues, until either side ends.
+/// One of an address's [`TCP_PER_ADDRESS`] connections, given back when dropped.
+#[derive(Debug)]
+struct AddressSlot {
+    counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl AddressSlot {
+    fn take(counts: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
+        let mut map = counts.lock().unwrap_or_else(|e| e.into_inner());
+        let n = map.entry(ip).or_default();
+        if *n >= TCP_PER_ADDRESS {
+            return None;
+        }
+        *n += 1;
+        Some(Self { counts: counts.clone(), ip })
+    }
+}
+
+impl Drop for AddressSlot {
+    fn drop(&mut self) {
+        let mut map = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = map.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.ip);
+            }
+        }
+    }
+}
+
+/// One TCP client: forwards what it sends, writes what the relay queues, until either side ends,
+/// or the client sends nothing for [`TCP_FIRST_MESSAGE`] after connecting or [`TCP_IDLE`] after.
 async fn tcp_client(
     stream: TcpStream,
     from: SocketAddr,
@@ -663,12 +712,19 @@ async fn tcp_client(
 ) {
     let (mut read, mut write) = stream.into_split();
     let mut buf = vec![0; DATAGRAM];
+    let quiet = tokio::time::sleep(TCP_FIRST_MESSAGE);
+    tokio::pin!(quiet);
     loop {
         tokio::select! {
             () = cancel.cancelled() => break,
+            () = &mut quiet => {
+                tracing::debug!(client = %from, "relay: TCP client sent nothing, closing");
+                break;
+            }
             n = read.read(&mut buf) => match n {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    quiet.as_mut().reset(tokio::time::Instant::now() + TCP_IDLE);
                     if events.send(Event::Tcp { from, data: buf[..n].to_vec() }).await.is_err() {
                         break;
                     }
@@ -742,5 +798,57 @@ mod tests {
             signed_password(secret, &Message::from_bytes(&unsigned).unwrap(), username),
             None
         );
+    }
+
+    /// A connected pair: the relay's end (accepted) and the client's.
+    async fn tcp_pair() -> (TcpStream, SocketAddr, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (server, from) = listener.accept().await.unwrap();
+        (server, from, client)
+    }
+
+    /// Runs [`tcp_client`] on `server` and returns once it closes the connection, with how
+    /// long that took (time is paused: it moves only to the next timer).
+    async fn closes_after(server: TcpStream, from: SocketAddr, client: &mut TcpStream) -> Duration {
+        let (events, mut rx) = mpsc::channel(16);
+        let (_writer, queue) = mpsc::channel(1);
+        let start = tokio::time::Instant::now();
+        let task = tokio::spawn(tcp_client(server, from, queue, events, CancellationToken::new()));
+        // Drain what the client forwards, so it never waits on the relay.
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let mut buf = [0; 16];
+        assert_eq!(client.read(&mut buf).await.unwrap(), 0, "the relay closes the connection");
+        task.await.unwrap();
+        start.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closes_a_tcp_client_that_sends_nothing() {
+        let (server, from, mut client) = tcp_pair().await;
+        let took = closes_after(server, from, &mut client).await;
+        assert!(took >= TCP_FIRST_MESSAGE && took < TCP_IDLE, "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closes_a_tcp_client_once_it_goes_quiet() {
+        let (server, from, mut client) = tcp_pair().await;
+        client.write_all(b"hello").await.unwrap();
+        let took = closes_after(server, from, &mut client).await;
+        assert!(took >= TCP_IDLE, "{took:?}");
+    }
+
+    #[test]
+    fn caps_tcp_clients_per_address() {
+        let counts = Arc::new(Mutex::new(HashMap::new()));
+        let (a, b): (IpAddr, IpAddr) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        let mut slots: Vec<_> =
+            (0..TCP_PER_ADDRESS).map(|_| AddressSlot::take(&counts, a).unwrap()).collect();
+        assert!(AddressSlot::take(&counts, a).is_none());
+        assert!(AddressSlot::take(&counts, b).is_some(), "another address is unaffected");
+        slots.pop();
+        assert!(AddressSlot::take(&counts, a).is_some(), "a closed connection frees its slot");
+        drop(slots);
+        assert!(counts.lock().unwrap().is_empty(), "{counts:?}");
     }
 }
