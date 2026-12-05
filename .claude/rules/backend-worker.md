@@ -69,7 +69,8 @@ Subcommands: `session` (one game driven by the server over JSON lines on stdin/s
 `SovEmu.Ipc`, streaming over WebRTC with str0m on one UDP port), `serve` (the same loop
 with its own HTTP, for development and tests), `headless` (PNG frames, a WAV, a timing summary),
 `probe` (cores' info as JSON), `gpu`, `encoders` (times every video encoder, the server's startup
-test) and `connection-test` (answers one browser's offer and echoes its data channel).
+test) and `connection-test` (a player's connection test: answers one client's offer as a game is,
+checks the link as a game's start does, sends `link` and `test_result`, and echoes its data channel).
 
 The main loop is `stream.rs`; `udp.rs` the session's sockets (IPv4, and IPv6 on the same port
 where the host has a global address); `video.rs` the codec per client; `session.rs` the IPC; `persist.rs`

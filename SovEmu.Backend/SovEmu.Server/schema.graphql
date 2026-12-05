@@ -2529,10 +2529,13 @@ type Mutation {
 	"""
 	setBackground(id: String!): Boolean!
 	"""
-	Admins: tests this browser's connection to the game streams. Give an offer (SDP) with a
-	data channel; the answer (SDP) comes from a peer on a free game port, answered as a game
-	is, which echoes whatever the data channel carries for `testSeconds`. The browser reads
-	the round trip and the path (direct, or through a relay) from its own end.
+	Tests this client's connection to the game streams, for any signed-in player. Give
+	an offer (SDP) with a receive-only video track and the `control` data channel, as for a
+	game; the answer (SDP) comes from a peer on a free game port, answered as a game is. It
+	checks the link as a game's start does, reports it on `control` (`link`, then
+	`test_result`), and echoes any other data channel, for about 30 seconds.
+	`TOO_MANY_REQUESTS` when too many tests run or the player has run too many lately: the
+	message says which, in words to show.
 	"""
 	testConnection(sdp: String!): String!
 	"""

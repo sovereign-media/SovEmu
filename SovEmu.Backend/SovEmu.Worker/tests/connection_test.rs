@@ -154,3 +154,84 @@ fn says_why_it_cannot_answer_a_bad_offer() {
     assert!(message.contains("bad offer"), "{message}");
     assert!(!child.wait().unwrap().success());
 }
+
+/// A player's test (#395): the client offers receive-only video and the `control` channel, as for
+/// a game. The worker pads the video to measure the link, reports the check as `link`, then gives
+/// its verdict in `test_result`; on loopback the path is the home network and the link reaches the
+/// ceiling.
+#[test]
+fn measures_the_link_and_gives_a_verdict() {
+    use sovemu_protocol::{CONTROL_CHANNEL, ControlOut, Link};
+    use str0m::media::{Direction, MediaKind};
+
+    str0m::crypto::from_feature_flags().install_process_default();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let local = socket.local_addr().unwrap();
+    let mut rtc = RtcConfig::new().clear_codecs().enable_vp9(true).build(Instant::now());
+    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut api = rtc.sdp_api();
+    api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+    let control = api.add_channel(CONTROL_CHANNEL.into());
+    let (offer, pending) = api.apply().expect("an offer");
+
+    let (mut child, reply) = start_with(
+        SessionDescription { kind: SdpKind::Offer, sdp: offer.to_sdp_string() },
+        &["--video-max-kbps", "2000", "--audio-kbps", "64", "--budget-ms", "4000"],
+    );
+    let Reply::Answer { answer, .. } = reply else { panic!("expected an answer: {reply:?}") };
+    assert!(answer.sdp.contains("m=video"), "a video track to pad:\n{}", answer.sdp);
+    rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer.sdp).unwrap()).unwrap();
+
+    let started = Instant::now();
+    let mut buf = vec![0u8; 4096];
+    let mut links: Vec<Link> = Vec::new();
+    let verdict = loop {
+        assert!(started.elapsed() < Duration::from_secs(15), "no verdict within 15 s: {links:?}");
+        let timeout = match rtc.poll_output().unwrap() {
+            Output::Transmit(t) => {
+                socket.send_to(&t.contents, t.destination).unwrap();
+                continue;
+            }
+            Output::Event(Event::ChannelData(data)) if data.id == control => {
+                match ControlOut::decode(std::str::from_utf8(&data.data).unwrap()).unwrap() {
+                    ControlOut::Link(link) => links.push(link),
+                    ControlOut::TestResult(result) => break result,
+                    other => panic!("unexpected {other:?}"),
+                }
+                continue;
+            }
+            Output::Event(_) => continue,
+            Output::Timeout(t) => t,
+        };
+        let wait = timeout
+            .saturating_duration_since(Instant::now())
+            .clamp(Duration::from_millis(1), Duration::from_millis(20));
+        socket.set_read_timeout(Some(wait)).unwrap();
+        if let Ok((n, source)) = socket.recv_from(&mut buf) {
+            rtc.handle_input(Input::Receive(
+                Instant::now(),
+                Receive {
+                    proto: Protocol::Udp,
+                    source,
+                    destination: local,
+                    contents: buf[..n].try_into().unwrap(),
+                },
+            ))
+            .unwrap();
+        }
+        rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+    };
+
+    let done = links.last().expect("the check's result before the verdict");
+    assert_eq!(done.state, Link::DONE, "{links:?}");
+    assert_eq!(
+        (done.path.as_str(), done.client_end.as_str(), done.server_end.as_str()),
+        ("lan", "host", "host")
+    );
+    assert!(done.estimate_kbps > 0, "measured: {done:?}");
+    assert_ne!(done.stopped_by, "unavailable", "{done:?}");
+    assert!(links.iter().any(|l| l.state == Link::PROBING), "progress first: {links:?}");
+    assert!(!verdict.line.is_empty() && !verdict.level.is_empty(), "{verdict:?}");
+    let _ = child.kill();
+    let _ = child.wait();
+}

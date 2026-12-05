@@ -92,11 +92,15 @@ pub fn tell_sessions(relay: &RelayState, workers: Arc<Workers>) {
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             };
+            let (from, transport) = (forward.from, transport(forward.transport));
             let Some(session) = workers.at_port(forward.session_port) else {
-                tracing::debug!(port = forward.session_port, "relayed to no session");
+                // A player's connection test runs on a game port too (#395).
+                let relayed = Request::Relayed { id: 0, from, transport };
+                if !workers.tell_test(forward.session_port, relayed) {
+                    tracing::debug!(port = forward.session_port, "relayed to no session");
+                }
                 continue;
             };
-            let (from, transport) = (forward.from, transport(forward.transport));
             // Answered at once, but not waited for: the next forward may be another session's.
             tokio::spawn(async move {
                 let told = session.request(|id| Request::Relayed { id, from, transport }).await;

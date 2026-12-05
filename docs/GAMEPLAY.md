@@ -176,6 +176,7 @@ types and keys are ignored.
 | `pipeline` | when the stream starts, and when any of it changes | `renderer`, `renderer_software`, `video` (`codec`, `encoder`, `hardware`, `fallbacks`, `width`, `height`, `fps`, `kbps`, `limited_by`, `estimate_kbps`), `audio` (`codec`, `source_hz`, `kbps`), `run_ahead` |
 | `loading` | from the connection check to the first picture: on each change of stage and every 250 ms, then once `playing` | `stage` (`checking`, `booting`, `continuing`, `playing`), `fraction`, `label`, `detail` (section 7) |
 | `notice` | when the video bitrate the player is told of moves | `kind` (`slow_connection`, `device_behind`, `connection_improved`, `higher_quality`), `line` |
+| `test_result` | the connection test only (section 9): once its check is done, and again if the connection moves | `level` (`good`, `limited`, `slow`), `line` |
 
 Before a new client's picture starts, the worker checks its link: no video comes while `link`
 is `probing`. How the player is connected is the worker's to say, from the pair ICE selected,
@@ -246,3 +247,31 @@ a hint of its own to a long wait for the first picture (how to open its menu).
 | `stats` | once a second |
 | Input round trips kept | 60 |
 | Idle timeout of a game no client is connected to | 300 s |
+
+## 9. The connection test
+
+A player can test their connection outside a game, over the path a game's stream takes. The test
+connects as a game does and checks the link as a game's start does, with no game. Each client
+offers it on a screen of its own, never from the player.
+
+1. Ask for `iceServers` (the STUN servers and the relay, with this player's credentials), as for
+   a game.
+2. Make an offer as for a game: a receive-only video track (VP9, with its RTX), the `control`
+   channel, and one more data channel of any other label for the echo. Gather as section 3 says.
+3. `testConnection(sdp)` returns the answer. Any signed-in player may call it. It fails with
+   `TOO_MANY_REQUESTS` when two tests already run on the server, when this player has one
+   running, or when they have started five in ten minutes; show the error's message as it is.
+4. Once connected, the worker pads the video toward the stream's ceiling (no frame is sent) and
+   reports the check on `control` as `link`, as section 5 describes, for up to 5 s. When it is
+   done, `link` comes with `state: done` and then `test_result`.
+5. Send pings on the echo channel throughout (a sequence number and the send time, as text): the
+   worker sends each back unchanged. Ten or more, sent 100 ms apart from the moment the channel
+   opens, give the round trip (the median) and the jitter (the mean difference between
+   consecutive round trips); a ping not back in 2 s is lost.
+6. Close the connection when the result is shown. The worker leaves after 30 s in any case.
+
+Show `test_result`'s `line` as it is, with an icon picked by `level` alone: a check for `good`, a
+caution sign for `limited`, a warning for `slow`. The rows under it are worded as the stats
+overlay's: the speed is `link.estimate_kbps` (as `18.2 Mbit/s`), and Network, TURN server,
+Transport and Path come from `link` as in a game. A client that offers no video still gets the
+echo and the path, and `stopped_by: unavailable` with no speed.

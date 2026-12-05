@@ -3328,7 +3328,6 @@ const ADMIN_ONLY: &[&str] = &[
     "{ appearance { chosen } }",
     "{ sessionFailures { title } }",
     "{ streaming { testSeconds } }",
-    "mutation { testConnection(sdp: \"v=0\") }",
     "{ clientEventGroups { count } }",
     "{ activity { next } }",
     "{ playStatistics(range: WEEK) { from } }",
