@@ -31,20 +31,20 @@ impl Peers {
         }
     }
 
-    fn session_port(&self, port: u16) -> bool {
+    pub(crate) fn is_session_port(&self, port: u16) -> bool {
         (self.ports.0..=self.ports.1).contains(&port)
     }
 
     /// Where a client's packet for `peer` goes, if `peer` is one of the sessions.
     pub(crate) fn route(&self, peer: SocketAddr) -> Option<SocketAddr> {
-        (peer.ip() == self.advertised && self.session_port(peer.port()))
+        (peer.ip() == self.advertised && self.is_session_port(peer.port()))
             .then(|| SocketAddr::new(self.local(), peer.port()))
     }
 
     /// Who a packet the relay received from `from` is from, as the client knows it, if it came
     /// from one of the sessions.
     pub(crate) fn source(&self, from: SocketAddr) -> Option<SocketAddr> {
-        (from.ip() == self.local() && self.session_port(from.port()))
+        (from.ip() == self.local() && self.is_session_port(from.port()))
             .then(|| SocketAddr::new(self.advertised, from.port()))
     }
 }

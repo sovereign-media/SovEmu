@@ -39,8 +39,9 @@ pub fn mint(secret: &[u8], user: &str, lifetime: Duration, now: SystemTime) -> C
     Credentials { password: password(secret, &username), username, expires }
 }
 
-/// The password for `username`.
-pub(crate) fn password(secret: &[u8], username: &str) -> String {
+/// The password for `username`: what [`mint`] hands out, and what the relay works out to check
+/// a message signed with it.
+pub fn password(secret: &[u8], username: &str) -> String {
     let mut mac = Hmac::<sha1::Sha1>::new_from_slice(secret).expect("HMAC takes any key length");
     mac.update(username.as_bytes());
     base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
@@ -53,6 +54,11 @@ pub(crate) fn current(username: &str, now: SystemTime) -> bool {
         .split_once(':')
         .and_then(|(expires, _)| expires.parse::<u64>().ok())
         .is_some_and(|expires| expires > now)
+}
+
+/// The player part of a minted `username` (`<expiry>:<player>`).
+pub(crate) fn player(username: &str) -> Option<&str> {
+    username.split_once(':').map(|(_, player)| player)
 }
 
 #[cfg(test)]

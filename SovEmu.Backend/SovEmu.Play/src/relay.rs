@@ -15,9 +15,10 @@ use sovemu_sessions::workers::Workers;
 /// The relay's port, over UDP and TCP: TURN's own, so it is the one to forward. Tests take any
 /// free port, as they run side by side (the server's through the `test-support` feature).
 const PORT: u16 = if cfg!(any(test, feature = "test-support")) { 0 } else { 3478 };
-/// How long a player's credentials last (rounded up to the hour). A player's client asks for
-/// new ones each time it starts a game.
-const LIFETIME: Duration = Duration::from_secs(24 * 3600);
+/// How long a player's credentials last (rounded up to the hour, so one to two hours). A player's
+/// client asks for new ones each time it starts a game, and a game that is playing keeps its
+/// relay once they expire; so a removed account can't start using the relay after two hours.
+const LIFETIME: Duration = Duration::from_secs(3600);
 /// Allocations at once for each session port: a relayed player holds one or two, so this
 /// leaves room for a client reconnecting before its old allocations expire.
 const ALLOCATIONS_PER_SESSION: usize = 4;
