@@ -79,6 +79,10 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
         ("referrer-policy", "same-origin"),
+        // HTTPS only, from now on, for whichever host this came from over HTTPS. Browsers ignore
+        // it over plain HTTP (RFC 6797, 8.1), so a LAN address keeps working; a reverse proxy's
+        // own header is kept.
+        ("strict-transport-security", "max-age=15552000"),
         (
             "permissions-policy",
             "gamepad=(self), fullscreen=(self), camera=(), microphone=(), geolocation=()",

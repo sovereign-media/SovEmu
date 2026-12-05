@@ -468,14 +468,15 @@ pub fn md5_file(path: &Path) -> Option<String> {
 }
 
 /// The HTTP client every source uses: a product name in the user agent, and a connect timeout.
-/// Each request sets its own overall timeout (a lookup's is short, a video's long).
-pub fn http_client() -> reqwest::Client {
+/// Each request sets its own overall timeout (a lookup's is short, a video's long). Fails when
+/// TLS can't be set up: no CA certificate could be loaded (`SSL_CERT_FILE` names a file that is
+/// missing or unreadable, or the system has none).
+pub fn http_client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .user_agent(concat!("SovEmu/", env!("CARGO_PKG_VERSION")))
         .build()
-        .expect("a TLS backend is compiled in")
 }
 
 /// The sources there are, by id.
@@ -497,9 +498,31 @@ pub struct Sources {
 pub type Built = (Vec<Arc<dyn Provider>>, Vec<String>);
 
 /// The sources `sources.ids` names, in its order, and a note for each one named but not usable
-/// (ScreenScraper without developer credentials). An unknown id is an error.
+/// (ScreenScraper without developer credentials, or every source when the server can't make
+/// HTTPS connections). An unknown id is an error.
 pub fn build(sources: Sources) -> Result<Built, String> {
-    let http = http_client();
+    if let Some(other) = sources
+        .ids
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .find(|id| !id.is_empty() && !KNOWN.contains(&id.as_str()))
+    {
+        return Err(format!(
+            "SovEmu__Metadata__Sources: unknown source {other:?} (known: {})",
+            KNOWN.join(", ")
+        ));
+    }
+    let http = match http_client() {
+        Ok(http) => http,
+        Err(e) => {
+            let note = format!(
+                "no game information is looked up: the server can't make HTTPS connections \
+                 (check SSL_CERT_FILE and the system's CA certificates): {}",
+                error_chain(&e)
+            );
+            return Ok((Vec::new(), vec![note]));
+        }
+    };
     let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
     let mut notes = Vec::new();
     for id in sources.ids.iter().map(|s| s.trim().to_lowercase()) {
@@ -522,15 +545,22 @@ pub fn build(sources: Sources) -> Result<Built, String> {
                         .to_owned(),
                 ),
             },
-            other => {
-                return Err(format!(
-                    "SovEmu__Metadata__Sources: unknown source {other:?} (known: {})",
-                    KNOWN.join(", ")
-                ));
-            }
+            _ => unreachable!("unknown sources were rejected above"),
         }
     }
     Ok((providers, notes))
+}
+
+/// An error and its sources, joined: reqwest's own message ("builder error") says little.
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        text.push_str(": ");
+        text.push_str(&s.to_string());
+        source = s.source();
+    }
+    text
 }
 
 #[cfg(test)]
@@ -605,6 +635,41 @@ mod tests {
         );
         let err = build(sources(&["launchbox"], true)).err().unwrap();
         assert!(err.contains("launchbox") && err.contains("screenscraper"), "{err}");
+    }
+
+    /// Without a CA certificate (`SSL_CERT_FILE` and `SSL_CERT_DIR` naming missing ones), no source is built and
+    /// a note says why, where building the client used to panic and stop the server. Run in a
+    /// child process, so the variable is set only there.
+    #[tokio::test]
+    async fn without_ca_certificates_no_source_is_built() {
+        if std::env::var_os("SOVEMU_TEST_NO_CA").is_some() {
+            let (providers, notes) = build(Sources {
+                ids: vec!["fbneo".into(), "screenscraper".into()],
+                fbneo_dir: std::env::temp_dir(),
+                screenscraper: Some(screenscraper::Settings::new("d", "p")),
+            })
+            .unwrap();
+            assert!(providers.is_empty());
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            assert!(notes[0].contains("can't make HTTPS connections"), "{notes:?}");
+            // An unknown source is still an error, before the client is tried.
+            assert!(build(Sources { ids: vec!["launchbox".into()], ..sources_none() }).is_err());
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "info::tests::without_ca_certificates_no_source_is_built"])
+            .env("SOVEMU_TEST_NO_CA", "1")
+            .env("SSL_CERT_FILE", "/nonexistent/sovemu-test-ca.pem")
+            .env("SSL_CERT_DIR", "/nonexistent/sovemu-test-certs")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(text.contains("1 passed"), "the child ran no test: {text}");
+    }
+
+    fn sources_none() -> Sources {
+        Sources { ids: Vec::new(), fbneo_dir: std::env::temp_dir(), screenscraper: None }
     }
 
     #[test]
