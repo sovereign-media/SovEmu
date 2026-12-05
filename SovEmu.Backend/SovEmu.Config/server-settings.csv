@@ -86,7 +86,7 @@ SovEmu__Sessions__FailuresKept,housekeeping,Streaming,50,no,"Failed games the ad
 SovEmu__Home__FeaturedCount,preference,Streaming,8,no,Games in the home screen's hero (0 hides it)
 SovEmu__Home__RowLength,preference,Streaming,20,no,"Games in each home screen row (recently played, recently added, top rated)"
 SovEmu__Rendering__Gpu,setup,Streaming,auto,no,"3D rendering: auto (first working GPU, else software), software, off, or a render node (/dev/dri/renderD128)"
-SovEmu__Http__SecureCookies,setup,Operations,off,no,Set when served over HTTPS
+SovEmu__Http__SecureCookies,setup,Operations,off,no,"Always mark the sign-in cookie HTTPS-only; off, it is when the sign-in came over HTTPS"
 SovEmu__Network__TrustedProxyNetwork__<n>,setup,Operations,none,no,Reverse proxies whose X-Forwarded-For is believed: an address or range per index (__0=10.0.0.0/8)
 SovEmu__Jobs__MaintenanceIntervalMinutes,housekeeping,Operations,60,no,"Database upkeep period: expired sign-ins and old job history deleted, statistics refreshed, the write-ahead log checkpointed (0: never)"
 SovEmu__Backups__Directory,setup,Operations,<data>/backups,no,"Where backups are kept: one zip file each, holding the database, the signing keys (server.json) and every save. It holds password hashes and keys: keep it as safe as the data folder"

@@ -336,9 +336,10 @@ impl AccountsMutation {
         username: String,
         password: String,
     ) -> Result<Account> {
+        let headers = &ctx.data_unchecked::<crate::Auth>().headers;
         let (user, cookie) = state(ctx)
             .identity
-            .setup(Credentials { username, password })
+            .setup(Credentials { username, password }, headers)
             .await
             .map_err(|e| gql(e.into()))?;
         set_cookie(ctx, cookie);

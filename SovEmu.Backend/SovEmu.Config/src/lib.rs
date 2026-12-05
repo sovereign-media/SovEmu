@@ -199,7 +199,9 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Sessions__IdleTimeoutSeconds", default_value_t = 300)]
     pub idle_timeout: u64,
 
-    /// Mark the session cookie `Secure` (set when served over HTTPS).
+    /// Always mark the browser's sign-in cookie `Secure`. Off, it is `Secure` when the sign-in
+    /// came over HTTPS (a reverse proxy's `X-Forwarded-Proto`, an `https` page, or the host of an
+    /// `https` public URL), and not over plain HTTP, where the browser would never send it back.
     #[arg(long, env = "SovEmu__Http__SecureCookies")]
     pub secure_cookies: bool,
 

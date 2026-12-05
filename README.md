@@ -589,7 +589,7 @@ server_settings_file`).
 | `SovEmu__Home__RowLength` | `20` | Games in each home screen row (recently played, recently added, top rated) |
 | `SovEmu__Rendering__Gpu` | `auto` | 3D rendering: `auto` (first working GPU, else software), `software`, `off`, or a render node (`/dev/dri/renderD128`) |
 | **Operations** | | |
-| `SovEmu__Http__SecureCookies` | off | Set when served over HTTPS |
+| `SovEmu__Http__SecureCookies` | off | Always mark the sign-in cookie HTTPS-only; off, it is when the sign-in came over HTTPS |
 | `SovEmu__Network__TrustedProxyNetwork__<n>` | none | Reverse proxies whose `X-Forwarded-For` is believed: an address or range per index (`__0=10.0.0.0/8`) |
 | `SovEmu__Jobs__MaintenanceIntervalMinutes` | `60` | Database upkeep period: expired sign-ins and old job history deleted, statistics refreshed, the write-ahead log checkpointed (0: never) |
 | `SovEmu__Backups__Directory` | `<data>/backups` | Where backups are kept: one zip file each, holding the database, the signing keys (`server.json`) and every save. It holds password hashes and keys: keep it as safe as the data folder |
@@ -685,7 +685,7 @@ it, except images and videos.
 
 ### Playing away from home
 
-Expose 8080 through an HTTPS reverse proxy (and set `SovEmu__Http__SecureCookies=1`). A game's
+Expose 8080 through an HTTPS reverse proxy (with its address in `SovEmu__Http__PublicUrl`). A game's
 picture then needs a path from the player to its session, one of:
 
 - **With IPv6, nothing at all.** Where the server has a global IPv6 address (on the host's own
