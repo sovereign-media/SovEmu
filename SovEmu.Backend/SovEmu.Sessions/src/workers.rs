@@ -161,6 +161,15 @@ pub(crate) const WORKER_ENV: &[&str] = &[
     "LIBGL_ALWAYS_SOFTWARE",
 ];
 
+/// A new session's temp folder, `sovemu-session-<id>` in the server's own, readable by this
+/// user alone.
+fn session_tmp(id: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = std::env::temp_dir().join(format!("sovemu-session-{id}"));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
 /// The allow-listed part of this process's environment, for a worker.
 pub fn worker_env() -> Vec<(String, String)> {
     WORKER_ENV.iter().filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v))).collect()
@@ -807,12 +816,21 @@ impl Workers {
         port: u16,
         after_exit: Option<Box<dyn FnOnce() + Send + Sync>>,
     ) -> Result<Arc<Session>> {
-        std::fs::create_dir_all(&launch.save_dir)?;
         let id = random_id();
+        // The session's own temp folder, the worker's `TMPDIR`: the only temp folder its sandbox
+        // lets it write, so a core sees no other session's files and leaves nothing behind, as
+        // the whole folder is removed once the worker exits.
+        let tmp = match std::fs::create_dir_all(&launch.save_dir).and_then(|()| session_tmp(&id)) {
+            Ok(tmp) => tmp,
+            Err(e) => {
+                self.release_port(port);
+                return Err(e.into());
+            }
+        };
         // The system's BIOS files, wherever they are in the BIOS folder, linked under the names
-        // the core reads them by: the worker's system folder, removed once it exits. Most
-        // systems need none, so a folder that cannot be made is no reason to refuse the game.
-        let bios = std::env::temp_dir().join(format!("sovemu-bios-{id}"));
+        // the core reads them by: the worker's system folder, in its temp folder. Most systems
+        // need none, so a folder that cannot be made is no reason to refuse the game.
+        let bios = tmp.join("system");
         let linked = {
             let (dir, system, dest) =
                 (self.config.bios_dir.clone(), launch.system.clone(), bios.clone());
@@ -827,10 +845,10 @@ impl Workers {
             Err(e) => tracing::warn!(error = %e, "cannot link the BIOS files"),
         }
         let forget_bios = {
-            let bios = bios.clone();
-            // Removes the links only, never the files they point to.
+            let tmp = tmp.clone();
+            // Removes the BIOS links only, never the files they point to.
             move || {
-                let _ = std::fs::remove_dir_all(&bios);
+                let _ = std::fs::remove_dir_all(&tmp);
             }
         };
         let after_exit: Option<Box<dyn FnOnce() + Send + Sync>> = Some(match after_exit {
@@ -865,6 +883,7 @@ impl Workers {
         );
         let started = Instant::now();
         let mut command = self.worker_command("session", port);
+        command.env("TMPDIR", &tmp);
         // Workarounds the core's build needs (a Mesa extension hidden from a buggy renderer).
         let core = core_name(&launch.core);
         for (var, value) in sovemu_library::cores::worker_env(core.trim_end_matches("_libretro")) {
@@ -978,7 +997,7 @@ impl Workers {
             Ok(child) => child,
             Err(e) => {
                 self.release_port(port);
-                let _ = std::fs::remove_dir_all(&bios);
+                let _ = std::fs::remove_dir_all(&tmp);
                 if let Some(cgroup) = cgroup {
                     cgroup.remove();
                 }
@@ -1463,6 +1482,41 @@ done
         assert!(args.contains(&format!("--session-id {}", session.id)), "{args}");
         assert!(args.contains("--log-format text"), "{args}");
         workers.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn each_session_has_a_temp_folder_of_its_own_until_it_ends() {
+        let dir = dir("tmp");
+        let script = WORKER.replace("THEN", "exit 0").replacen(
+            "echo '{",
+            "echo \"$TMPDIR\" > \"$(dirname \"$0\")/tmpdir\"\ntouch \"$TMPDIR/scratch\"\necho '{",
+            1,
+        );
+        let recorder = Arc::new(Recorder::default());
+        let workers = workers_with(&dir, &script, Duration::from_secs(5), recorder.clone());
+        let session = workers.start(launch(&dir, 1, 1)).await.unwrap();
+        let tmp = PathBuf::from(std::fs::read_to_string(dir.join("tmpdir")).unwrap().trim());
+        assert_eq!(tmp, std::env::temp_dir().join(format!("sovemu-session-{}", session.id)));
+        assert!(tmp.join("scratch").exists(), "the worker writes there");
+        let mode = std::fs::metadata(&tmp).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains(&format!("--system-dir {}", tmp.join("system").display())), "{args}");
+
+        workers.stop_all().await;
+        recorder.ended(1).await;
+        settle(&workers, 2).await;
+        assert!(!tmp.exists(), "removed with what the worker left in it");
+    }
+
+    #[tokio::test]
+    async fn a_start_that_fails_before_its_worker_gives_its_port_back() {
+        let dir = dir("early-failure");
+        let workers = workers(&dir, "exit 0", Duration::from_secs(5));
+        std::fs::write(dir.join("not-a-folder"), b"").unwrap();
+        let save_dir = dir.join("not-a-folder").join("saves");
+        assert!(workers.start(Launch { save_dir, ..launch(&dir, 1, 1) }).await.is_err());
+        assert_eq!(free_ports(&workers), 2);
     }
 
     /// A connection-test worker: answers the offer, then lingers as a real one would.

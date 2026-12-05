@@ -14,6 +14,7 @@
 //! pool. It knows nothing about GraphQL.
 
 mod accounts;
+mod consent;
 mod devices;
 mod error;
 mod keys;

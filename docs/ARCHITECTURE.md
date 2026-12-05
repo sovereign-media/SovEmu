@@ -228,8 +228,9 @@ the core runs is ever without them:
   as the server's user, so before anything of the core's runs, while it is still one thread,
   the worker shuts itself in with Landlock: it may read the system, its core's folder, its game's
   folder, the library (and the server's mirror, cache and disc playlists) and the BIOS folder,
-  and write only its player's save and state folders for the game, its system folder, the temp
-  folder, `/dev` and Mesa's shader cache. Never `server.json`, the database or another
+  and write only its player's save and state folders for the game, its system folder, its own
+  temp folder (`TMPDIR`, one per session, removed when the worker exits), `/dev` and Mesa's
+  shader cache. Never `server.json`, the database or another
   player's saves. No TCP either (the stream is UDP), and no signals to processes outside it. The
   server marks itself not dumpable, so its `/proc/<pid>/` entries (its environment, which holds
   its secrets, and its open files), which Landlock leaves readable, belong to root. Landlock

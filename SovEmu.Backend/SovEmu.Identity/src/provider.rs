@@ -8,6 +8,8 @@
 //!   host who the user is, synchronously. A layer in front of `/oauth/authorize` and `/device`
 //!   reads the browser's sign-in cookie, sends a signed-out browser to the sign-in page, and
 //!   otherwise names the user to oauth-as in a header only this layer can set.
+//! - **The phone apps' consent page** ([`consent`](crate::consent)): a browser signed in
+//!   earlier is asked before a code goes to the apps' scheme, which any app can claim.
 //! - **OpenID Connect over it**: `/.well-known/openid-configuration` (oauth-as's metadata plus the
 //!   OIDC fields), an ES256 ID token added to the token endpoint's answer when `openid` was
 //!   granted, `/oauth/jwks`, `/oauth/userinfo`, and `/oauth/logout` (end session).
@@ -46,6 +48,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::accounts::Credentials;
+use crate::consent;
 use crate::store::SqliteStorage;
 use crate::{ClientIp, Identity, sessions};
 
@@ -319,6 +322,7 @@ pub(crate) fn router(identity: Identity) -> Router {
         .route("/oauth/userinfo", get(userinfo).post(userinfo))
         .route("/oauth/logout", get(logout))
         .route("/oauth/signin", post(signin))
+        .route("/oauth/consent", post(consented))
         .route("/oauth/password", post(password))
         .route("/oauth/token", post(token))
         // Everything else oauth-as serves: authorize, revoke, introspect, device authorization
@@ -385,6 +389,36 @@ fn from_oauth(response: oauth_as::http::Response) -> Response {
 /// browser's sign-in: signed out, a page request goes to the sign-in page; signed in, the user is
 /// named to oauth-as. For the authorization endpoint, a `nonce` is kept for the ID token.
 async fn forward(State(identity): State<Identity>, request: Request) -> Response {
+    authorize_or_forward(&identity, request, false).await
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsentForm {
+    request: String,
+}
+
+/// The consent page's answer: its authorization request, run now as the person agreed to it.
+async fn consented(
+    State(identity): State<Identity>,
+    headers: HeaderMap,
+    Form(form): Form<ConsentForm>,
+) -> Response {
+    if !same_origin(&headers) || safe_continue(&form.request) == "/" {
+        return (StatusCode::FORBIDDEN, "Sign-in refused: the form came from another site")
+            .into_response();
+    }
+    let Ok(mut request) =
+        Request::builder().method(Method::GET).uri(&form.request).body(Body::empty())
+    else {
+        return (StatusCode::BAD_REQUEST, "bad request").into_response();
+    };
+    *request.headers_mut() = headers;
+    request.headers_mut().remove(CONTENT_TYPE);
+    request.headers_mut().remove(axum::http::header::CONTENT_LENGTH);
+    authorize_or_forward(&identity, request, true).await
+}
+
+async fn authorize_or_forward(identity: &Identity, request: Request, consented: bool) -> Response {
     let provider = &identity.inner.provider;
     let Some(issuer) = provider.issuer(request.headers()) else { return wrong_address() };
     let (mut parts, body) = request.into_parts();
@@ -401,7 +435,15 @@ async fn forward(State(identity): State<Identity>, request: Request) -> Response
                 .any(|(k, v)| k == "prompt" && v.split(' ').any(|p| p == "login"))
         });
         match signed_in.filter(|_| !prompt_login) {
-            Some((user, _)) => {
+            Some((user, signed_in_at)) => {
+                let query = parts.uri.query().unwrap_or("");
+                if !consented
+                    && parts.method == Method::GET
+                    && consent::for_the_apps(query)
+                    && now() - signed_in_at > consent::FRESH_SIGN_IN_SECS
+                {
+                    return consent::page(&user.username, &issuer.url, &format!("{path}?{query}"));
+                }
                 let id = HeaderValue::from_str(&user.id.to_string()).expect("digits");
                 parts.headers.insert(SUBJECT, id);
             }
