@@ -88,8 +88,9 @@ have the same layout: a file in `/sov-data/artwork` replaces the built-in one at
 /sov-library/  (read-only)  the ROMs, never written
 ```
 
-Every client plays the server's menu music (`menuMusic`, signed `/media/music/<id>` URLs), so none
-ships its own: the six built-in tracks, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, found
+The clients play the server's menu music (`menuMusic`, signed `/media/music/<id>` URLs) when the
+player turns it on, which is the default on TVs; its volume is each client's own setting, never sent
+to the server. No client ships its own: the six built-in tracks, and any `.mp3` or `.m4a` in `/sov-data/artwork/music`, found
 again at each library scan. One named like a built-in track replaces it. `menuMusic` is the
 playlist: each track's file name, URL, title and artist, read from a name like
 `Song_Title(Artist).mp3` (underscores read as spaces; a name without the brackets is a title alone).
