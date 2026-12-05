@@ -24,7 +24,7 @@ use turn_server_proto::server::TurnServer;
 use turn_server_proto::stun::Instant;
 use turn_server_proto::stun::agent::Transmit;
 use turn_server_proto::types::stun::attribute::Username;
-use turn_server_proto::types::stun::message::Message;
+use turn_server_proto::types::stun::message::{LongTermKeyCredentials, Message};
 use turn_server_proto::types::tcp::{IncomingTcp, StoredTcp, TurnTcpBuffer};
 use turn_server_proto::types::{AddressFamily, TransportType};
 
@@ -347,7 +347,8 @@ impl State {
 
     /// Whether a client's STUN message may go on to the server: one with no username (the first
     /// allocate, a binding request) does, and so does one naming credentials this server minted
-    /// that have not expired, whose password the server is given here the first time.
+    /// that have not expired, whose password the server is given here the first time one arrives
+    /// signed with it.
     ///
     /// A client signing in with RFC 8489's anonymous USERHASH instead of a USERNAME is refused
     /// by the server (no password is known for it until its username has been seen): browsers
@@ -364,9 +365,15 @@ impl State {
         if !credentials::current(username, SystemTime::now()) {
             return false;
         }
-        if self.known.insert((transport == TransportType::Tcp, username.to_owned())) {
-            let password = credentials::password(&self.secret, username);
-            self.server(transport).add_user(username.to_owned(), password);
+        let key = (transport == TransportType::Tcp, username.to_owned());
+        if !self.known.contains(&key) {
+            // Learned only from a message signed with the username's password, so a stranger
+            // making up usernames (UDP needs no handshake) cannot grow `known` without end. An
+            // unsigned or wrongly signed one still goes on: the server answers it with a 401.
+            if let Some(password) = signed_password(&self.secret, &msg, username) {
+                self.known.insert(key);
+                self.server(transport).add_user(username.to_owned(), password);
+            }
         }
         true
     }
@@ -678,4 +685,62 @@ async fn tcp_client(
         }
     }
     let _ = write.shutdown().await;
+}
+
+/// The password of `username`, if `msg` carries a MESSAGE-INTEGRITY made with it: proof that its
+/// sender was given these credentials, not only their (guessable) username.
+fn signed_password(secret: &[u8], msg: &Message<'_>, username: &str) -> Option<String> {
+    let password = credentials::password(secret, username);
+    let key = LongTermKeyCredentials::new(username.to_owned(), password.clone(), REALM.to_owned());
+    msg.validate_integrity(&key.into()).is_ok().then_some(password)
+}
+
+#[cfg(test)]
+mod tests {
+    use turn_server_proto::types::stun::attribute::Realm;
+    use turn_server_proto::types::stun::message::{
+        BINDING, IntegrityAlgorithm, MessageWrite, MessageWriteExt, MessageWriteVec,
+    };
+
+    use super::*;
+
+    /// A binding request naming `username`, signed with `password` (or not signed).
+    fn request(username: &str, password: Option<&str>) -> Vec<u8> {
+        let mut msg = Message::builder_request(BINDING, MessageWriteVec::new());
+        msg.add_attribute(&Username::new(username).unwrap()).unwrap();
+        msg.add_attribute(&Realm::new(REALM).unwrap()).unwrap();
+        if let Some(password) = password {
+            let key = LongTermKeyCredentials::new(
+                username.to_owned(),
+                password.to_owned(),
+                REALM.to_owned(),
+            );
+            msg.add_message_integrity(&key.into(), IntegrityAlgorithm::Sha1).unwrap();
+        }
+        msg.finish()
+    }
+
+    #[test]
+    fn only_a_message_signed_with_the_minted_password_teaches_a_username() {
+        let secret = b"relay secret";
+        let username = "99999999999:7";
+        let password = credentials::password(secret, username);
+
+        let signed = request(username, Some(&password));
+        let msg = Message::from_bytes(&signed).unwrap();
+        assert_eq!(signed_password(secret, &msg, username), Some(password));
+
+        // A made-up username (anyone can write a future expiry) signed with a guess, or not at
+        // all: nothing is learned.
+        let guessed = request(username, Some("guess"));
+        assert_eq!(
+            signed_password(secret, &Message::from_bytes(&guessed).unwrap(), username),
+            None
+        );
+        let unsigned = request(username, None);
+        assert_eq!(
+            signed_password(secret, &Message::from_bytes(&unsigned).unwrap(), username),
+            None
+        );
+    }
 }

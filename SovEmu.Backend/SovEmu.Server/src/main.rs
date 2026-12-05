@@ -28,6 +28,7 @@ use sovemu_library::{bios, cache};
 use sovemu_ops::{Ops, activity, backup, logs, telemetry};
 use sovemu_play::{Play, decode_times, failures, play_stats, port_mapping, relay};
 use sovemu_sessions::{encoders, gpu, workers};
+use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use sovemu_sessions::workers::{WorkerConfig, Workers};
@@ -35,13 +36,23 @@ use sovemu_sessions::workers::{WorkerConfig, Workers};
 pub(crate) use sovemu_api::AppState;
 pub(crate) use sovemu_config::{Config, LibraryMode, structured};
 
+/// The most a GraphQL request may carry. async-graphql reads the body itself, past axum's
+/// `DefaultBodyLimit`, so without this anyone, signed in or not, could send one as large as the
+/// server's memory. The API takes no uploads; its largest requests are a few kilobytes.
+pub(crate) const GRAPHQL_BODY_LIMIT: usize = 1024 * 1024;
+
 pub fn router(state: AppState) -> Router {
     // The API is GraphQL. Files (artwork, videos, save screenshots) are plain HTTP, at URLs
     // the API hands out; so are sign-in (OpenID Connect defines its own routes) and the health
     // probe. Every route runs in a traced `request` span
     // (the web client's static files, the fallback, do not).
     let mut app = Router::new()
-        .route("/graphql", get(sovemu_api::graphiql).post(sovemu_api::handler))
+        .route(
+            "/graphql",
+            get(sovemu_api::graphiql)
+                .post(sovemu_api::handler)
+                .layer(RequestBodyLimitLayer::new(GRAPHQL_BODY_LIMIT)),
+        )
         // Files, at the signed URLs the API hands out (assets.rs): no cookie, the signature says
         // whose they are.
         .merge(

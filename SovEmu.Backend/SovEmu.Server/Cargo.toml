@@ -27,7 +27,7 @@ clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "signal", "io-util", "time", "net", "sync", "fs"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["fs", "compression-gzip", "compression-br"] }
+tower-http = { version = "0.6", features = ["fs", "compression-gzip", "compression-br", "limit"] }
 tracing = "0.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 

@@ -4672,3 +4672,65 @@ async fn sign_ins_cost_the_same_however_many_there_are() {
     // would add four or more.
     assert!(five <= one + 1, "five sign-ins cost what one does: {one} statements, then {five}");
 }
+
+/// A GraphQL request larger than `GRAPHQL_BODY_LIMIT` is refused before it is read into memory,
+/// whether it says its length or not, signed in or not; one just under it is answered.
+#[tokio::test]
+async fn refuses_graphql_bodies_over_the_limit() {
+    let h = Harness::new("body_limit", false).await;
+    let body = |padding: usize| {
+        format!(r#"{{"query":"{{ __typename }}","extensions":{{"p":"{}"}}}}"#, "a".repeat(padding))
+    };
+    let post = |body: Body, length: Option<usize>| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/graphql")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(length) = length {
+            request = request.header(header::CONTENT_LENGTH, length);
+        }
+        request.body(body).unwrap()
+    };
+    let small = body(crate::GRAPHQL_BODY_LIMIT - 1024);
+    let response =
+        router(h.state.clone()).oneshot(post(Body::from(small.clone()), Some(small.len()))).await;
+    assert_eq!(response.unwrap().status(), StatusCode::OK);
+
+    let large = body(crate::GRAPHQL_BODY_LIMIT + 1);
+    let response =
+        router(h.state.clone()).oneshot(post(Body::from(large.clone()), Some(large.len()))).await;
+    assert_eq!(response.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // With no Content-Length (as chunked uploads come): the read stops at the limit.
+    let response = router(h.state.clone()).oneshot(post(Body::from(large), None)).await.unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+}
+
+/// First-run setup has one winner: two at once (two visitors racing for a fresh server) make
+/// one admin, and the other is told setup is done.
+#[tokio::test]
+async fn setup_makes_one_admin_when_raced() {
+    let h = Harness::new("setup_race", false).await;
+    let setup = |name: &str| {
+        let body = json!({"query": SETUP, "variables": {"u": name, "p": "password123"}});
+        let request = Request::builder()
+            .method("POST")
+            .uri("/graphql")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let app = router(h.state.clone());
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    let (a, b) = tokio::join!(setup("first"), setup("second"));
+    let made = [&a, &b].iter().filter(|r| r["errors"].is_null()).count();
+    assert_eq!(made, 1, "{a}\n{b}");
+    let refused = if a["errors"].is_null() { &b } else { &a };
+    assert_eq!(refused["errors"][0]["extensions"]["code"], "CONFLICT", "{refused}");
+    let admins = h.state.identity.users().await.unwrap();
+    assert_eq!(admins.len(), 1, "{admins:?}");
+}
