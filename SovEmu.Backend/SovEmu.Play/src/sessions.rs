@@ -34,7 +34,11 @@ pub fn begin_session(
     if let Some(slot) = slot {
         check_slot(slot)?;
     }
-    state.workers.starts.begin(start_id, user.id, Instant::now());
+    state
+        .workers
+        .starts
+        .begin(start_id, user.id, Instant::now())
+        .map_err(|why| Error::too_many_requests(why.to_string()))?;
     let (state, user, start_id) = (state.clone(), user.clone(), start_id.to_owned());
     tokio::spawn(async move {
         let starts = &state.workers.starts;

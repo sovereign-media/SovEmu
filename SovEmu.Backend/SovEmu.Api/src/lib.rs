@@ -157,6 +157,15 @@ pub async fn handler(
     if let Some(name) = &request.operation_name {
         tracing::Span::current().record("graphql.operation.name", name.as_str());
     }
+    // The schema is described only to a signed-in user (GraphiQL, signed in with a token): an
+    // anonymous request may still ask what the sign-in screen needs. A query that asks for no
+    // `__schema` or `__type` cannot introspect, so only one that does pays for the lookup.
+    let mut request = request;
+    if (request.query.contains("__schema") || request.query.contains("__type"))
+        && state.identity.user_for_request(&auth.headers).await.ok().flatten().is_none()
+    {
+        request = request.disable_introspection();
+    }
     let request = request.data(state.clone()).data(auth).data(client);
     let response = state.schema.execute(request).await;
     log_errors(&response.errors);

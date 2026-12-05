@@ -61,8 +61,17 @@ impl AssetSigner {
         self.sign_at(user_id, url, now())
     }
 
+    /// `url` signed for `user_id` for `minutes` from now, not rounded: for a file that must not
+    /// stay reachable long (a backup holds the database and the server's keys).
+    pub fn sign_briefly(&self, user_id: i64, url: &str, minutes: u64) -> String {
+        self.sign_until(user_id, url, now() + minutes.max(1) * 60)
+    }
+
     fn sign_at(&self, user_id: i64, url: &str, now: u64) -> String {
-        let expiry = (now / 3600 + self.hours) * 3600;
+        self.sign_until(user_id, url, (now / 3600 + self.hours) * 3600)
+    }
+
+    fn sign_until(&self, user_id: i64, url: &str, expiry: u64) -> String {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
         let signature = self.signature(user_id, &decode(path), expiry);
         let join = if url.contains('?') { '&' } else { '?' };
@@ -249,6 +258,19 @@ fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brief_urls_expire_in_minutes() {
+        let signer = AssetSigner::new(b"k".to_vec(), 24);
+        let url = signer.sign_briefly(1, "/media/backups/b.zip", 15);
+        let (path, query) = url.split_once('?').unwrap();
+        let expiry: u64 =
+            query.split('&').find_map(|p| p.strip_prefix("Sov-Expiry=")).unwrap().parse().unwrap();
+        let ahead = expiry - now();
+        assert!((14 * 60..=15 * 60).contains(&ahead), "{ahead}");
+        assert_eq!(signer.verify(path, Some(query), now()), Ok(1));
+        assert_eq!(signer.verify(path, Some(query), expiry), Err(Refused::Expired));
+    }
 
     fn signer() -> AssetSigner {
         AssetSigner::new(b"test key".to_vec(), 24)

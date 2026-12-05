@@ -93,6 +93,30 @@ pub struct Starts(Mutex<HashMap<String, Start>>);
 const KEEP: Duration = Duration::from_secs(60);
 /// Unfinished ones this long (a worker that never answered is long gone by then).
 const ABANDON: Duration = Duration::from_secs(600);
+/// Games one player may start in a minute. Each start stops the player's last game and starts a
+/// worker, so a client starting games in a loop would keep the server busy doing only that.
+pub const PER_MINUTE: usize = 10;
+/// Starts one player may have under way at once: a second replaces the first (a player who
+/// changed their mind while it loaded), a third is refused.
+pub const PENDING: usize = 2;
+
+/// Why a start was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// The player has [`PENDING`] games starting already: wait for them.
+    Starting,
+    /// The player has started [`PER_MINUTE`] games in the last minute.
+    TooMany,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Starting => "games are already starting; wait for them",
+            Self::TooMany => "too many games started in the last minute; try again shortly",
+        })
+    }
+}
 
 /// A client's start id: short, and safe to put in a URL.
 pub fn valid_id(id: &str) -> bool {
@@ -105,12 +129,23 @@ impl Starts {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn begin(&self, id: &str, user_id: i64, now: Instant) {
+    /// Records a start, unless `user_id` has [`PENDING`] starting already or has started
+    /// [`PER_MINUTE`] in the last minute.
+    pub fn begin(&self, id: &str, user_id: i64, now: Instant) -> Result<(), Refused> {
         let mut map = self.map();
         map.retain(|_, s| match s.finished {
             Some(at) => now.duration_since(at) < KEEP,
             None => now.duration_since(s.began) < ABANDON,
         });
+        let theirs = || map.values().filter(|s| s.user_id == user_id);
+        if theirs().filter(|s| s.finished.is_none()).count() >= PENDING {
+            return Err(Refused::Starting);
+        }
+        // Finished starts are kept a minute, so every start of the last minute is here.
+        let recent = theirs().filter(|s| now.duration_since(s.began) < Duration::from_secs(60));
+        if recent.count() >= PER_MINUTE {
+            return Err(Refused::TooMany);
+        }
         map.insert(
             id.to_owned(),
             Start {
@@ -125,6 +160,7 @@ impl Starts {
                 finished: None,
             },
         );
+        Ok(())
     }
 
     pub fn update(
@@ -189,7 +225,7 @@ mod tests {
     fn follows_a_start_through_its_phases() {
         let starts = Starts::default();
         let t0 = Instant::now();
-        starts.begin("start-0001", 7, t0);
+        starts.begin("start-0001", 7, t0).unwrap();
         assert_eq!(starts.get("start-0001", 7, t0).unwrap().phase, Phase::Launching);
         assert!(starts.get("start-0001", 8, t0).is_none(), "another user's start is private");
 
@@ -219,7 +255,7 @@ mod tests {
     fn a_ready_start_names_its_session() {
         let starts = Starts::default();
         let t0 = Instant::now();
-        starts.begin("start-0002", 7, t0);
+        starts.begin("start-0002", 7, t0).unwrap();
         assert_eq!(starts.get("start-0002", 7, t0).unwrap().session, None);
         starts.ready("start-0002", "session-9", t0);
         let s = starts.get("start-0002", 7, t0).unwrap();
@@ -230,13 +266,13 @@ mod tests {
     fn forgets_finished_and_abandoned_starts() {
         let starts = Starts::default();
         let t0 = Instant::now();
-        starts.begin("finished-1", 1, t0);
+        starts.begin("finished-1", 1, t0).unwrap();
         starts.finish("finished-1", None, t0);
-        starts.begin("abandoned-1", 1, t0);
+        starts.begin("abandoned-1", 2, t0).unwrap();
         let later = t0 + ABANDON + Duration::from_secs(1);
-        starts.begin("new-start-1", 1, later);
+        starts.begin("new-start-1", 1, later).unwrap();
         assert!(starts.get("finished-1", 1, later).is_none());
-        assert!(starts.get("abandoned-1", 1, later).is_none());
+        assert!(starts.get("abandoned-1", 2, later).is_none());
         assert!(starts.get("new-start-1", 1, later).is_some());
     }
 
@@ -246,5 +282,24 @@ mod tests {
         assert!(!valid_id("short"));
         assert!(!valid_id("has/slash-in-it"));
         assert!(!valid_id(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn one_start_at_a_time_and_a_few_a_minute() {
+        let starts = Starts::default();
+        let t0 = Instant::now();
+        starts.begin("first-start", 7, t0).unwrap();
+        starts.begin("changed-my-mind", 7, t0).unwrap();
+        assert_eq!(starts.begin("third-start", 7, t0), Err(Refused::Starting));
+        starts.begin("someone-else", 8, t0).unwrap();
+        starts.finish("first-start", None, t0);
+        starts.finish("changed-my-mind", None, t0);
+        for i in 2..PER_MINUTE {
+            let id = format!("start-{i:04}");
+            starts.begin(&id, 7, t0).unwrap();
+            starts.finish(&id, None, t0);
+        }
+        assert_eq!(starts.begin("one-too-many", 7, t0), Err(Refused::TooMany));
+        starts.begin("a-minute-on", 7, t0 + Duration::from_secs(60)).unwrap();
     }
 }

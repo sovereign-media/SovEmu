@@ -585,10 +585,12 @@ async fn compresses_api_responses() {
     h.sign_up_admin().await;
     h.give_box_art(&[0u8; 2048]).await;
     let body = json!({"query": "{ __schema { types { name } } }"});
+    let bearer = format!("Bearer {}", h.token.clone().unwrap());
     let request = Request::builder()
         .method("POST")
         .uri("/graphql")
         .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, &bearer)
         .header(header::ACCEPT_ENCODING, "br, gzip")
         .body(Body::from(body.to_string()))
         .unwrap();
@@ -600,6 +602,7 @@ async fn compresses_api_responses() {
         .method("POST")
         .uri("/graphql")
         .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, &bearer)
         .body(Body::from(body.to_string()))
         .unwrap();
     let response = router(h.state.clone()).oneshot(request).await.unwrap();
@@ -3889,7 +3892,8 @@ async fn the_web_client_signs_in_with_the_code_flow_and_pkce() {
     let (status, body) = h.token(&exchange(&code, VERIFIER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["token_type"], "Bearer");
-    let claims = jwt_claims(body["id_token"].as_str().unwrap());
+    let id_token = body["id_token"].as_str().unwrap().to_owned();
+    let claims = jwt_claims(&id_token);
     assert_eq!(claims["iss"], "http://sovemu.test");
     assert_eq!(claims["aud"], "sovemu-web");
     assert_eq!(claims["nonce"], "n-1");
@@ -3932,10 +3936,43 @@ async fn the_web_client_signs_in_with_the_code_flow_and_pkce() {
         "the replay ended the whole sign-in"
     );
 
-    // Signing out at the server clears the cookie and goes home.
-    let (status, headers, _) = h
-        .browse("GET", "/oauth/logout?post_logout_redirect_uri=http%3A%2F%2Fsovemu.test%2F", None)
-        .await;
+    // A sign-out link without the user's ID token (another site's, say) only asks: the cookie
+    // stays until the page's button is pressed, from this server's page.
+    let home = "post_logout_redirect_uri=http%3A%2F%2Fsovemu.test%2F";
+    let (status, _, page) = h.browse("GET", &format!("/oauth/logout?{home}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Sign out of SovEmu?") && page.contains(r#"method="post""#), "{page}");
+    assert!(h.cookie.is_some(), "not signed out yet");
+    let (status, _, _) =
+        h.browse("GET", &format!("/oauth/logout?{home}&id_token_hint=x.y.z"), None).await;
+    assert_eq!(status, StatusCode::OK, "a hint this server didn't sign only asks");
+    let mut other_site = Request::builder()
+        .method("POST")
+        .uri("/oauth/logout")
+        .header(header::HOST, "sovemu.test")
+        .header(header::ORIGIN, "https://elsewhere.example")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    other_site = other_site.header(header::COOKIE, h.cookie.clone().unwrap());
+    let response = router(h.state.clone()).oneshot(other_site.body(Body::empty()).unwrap()).await;
+    assert_eq!(response.unwrap().status(), StatusCode::FORBIDDEN);
+    let pressed = [("post_logout_redirect_uri", "http://sovemu.test/")];
+    let (status, headers, _) = h.browse("POST", "/oauth/logout", Some(&pressed)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "http://sovemu.test/");
+    assert!(h.cookie.is_none());
+
+    // With the user's ID token, as the web client signs out: at once, and home.
+    let (_, headers, _) = h.browse("GET", &authorize_url(&[]), None).await;
+    assert_eq!(location(&headers).0, "/login/");
+    h.browse(
+        "POST",
+        "/oauth/signin",
+        Some(&[("username", "admin"), ("password", "password123"), ("continue", "/")]),
+    )
+    .await;
+    assert!(h.cookie.is_some(), "signed in again");
+    let (status, headers, _) =
+        h.browse("GET", &format!("/oauth/logout?{home}&id_token_hint={id_token}"), None).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], "http://sovemu.test/");
     assert!(h.cookie.is_none());
@@ -4194,6 +4231,8 @@ async fn every_page_path_gets_the_web_client_and_its_assets_are_files() {
             "no-cache",
             "{path}: the page always revalidates"
         );
+        let csp = response.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(csp.contains("script-src 'self';"), "{path}: {csp}");
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert!(body.starts_with(b"<!doctype html>"), "{path}: the web client");
     }
@@ -4766,6 +4805,27 @@ async fn setup_makes_one_admin_when_raced() {
     assert_eq!(refused["errors"][0]["extensions"]["code"], "CONFLICT", "{refused}");
     let admins = h.state.identity.users().await.unwrap();
     assert_eq!(admins.len(), 1, "{admins:?}");
+}
+
+/// The schema is described to signed-in users only; anonymous requests still get what the
+/// sign-in screens ask for.
+#[tokio::test]
+async fn only_signed_in_users_can_introspect() {
+    let mut h = Harness::new("introspection", false).await;
+    h.sign_up_admin().await;
+    let schema = "{ __schema { queryType { name } } }";
+    assert_eq!(h.ok(schema, json!({})).await["__schema"]["queryType"]["name"], "Query");
+    h.sign_out();
+    let (_, body) = h.call("POST", "/graphql", Some(json!({"query": schema}))).await;
+    assert!(body["data"].as_object().unwrap().values().all(Value::is_null), "{body}");
+    let (_, body) = h
+        .call("POST", "/graphql", Some(json!({"query": "{ __type(name: \"Query\") { name } }"})))
+        .await;
+    assert!(body["data"].as_object().unwrap().values().all(Value::is_null), "{body}");
+    let (_, body) = h
+        .call("POST", "/graphql", Some(json!({"query": "{ bootstrapConfig { webClientId } }"})))
+        .await;
+    assert!(body["data"]["bootstrapConfig"].is_object(), "{body}");
 }
 
 /// The browser's sign-in cookie is `Secure` when setup came over HTTPS (here, a reverse proxy's

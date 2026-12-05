@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{self, CACHE_CONTROL};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
@@ -28,8 +28,10 @@ use sovemu_library::{bios, cache};
 use sovemu_ops::{Ops, activity, backup, logs, telemetry};
 use sovemu_play::{Play, decode_times, failures, play_stats, port_mapping, relay};
 use sovemu_sessions::{encoders, gpu, workers};
+use tower::Layer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use sovemu_sessions::workers::{WorkerConfig, Workers};
 
@@ -84,14 +86,28 @@ pub fn router(state: AppState) -> Router {
     // path is answered with it; its fingerprinted assets are served as files, a missing one 404.
     if let Some(dir) = &state.config.web_dir {
         let page = ServeFile::new(dir.join("index.html"));
+        let pages = ServeDir::new(dir).append_index_html_on_directories(true).fallback(page);
         app = app.nest_service("/assets", ServeDir::new(dir.join("assets"))).fallback_service(
-            ServeDir::new(dir).append_index_html_on_directories(true).fallback(page),
+            SetResponseHeaderLayer::if_not_present(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(WEB_CLIENT_CSP),
+            )
+            .layer(pages),
         );
     }
     app.layer(middleware::from_fn(cache_headers))
         .layer(middleware::from_fn(ops::security_headers))
         .layer(ops::compression())
 }
+
+/// What the web client's pages may load: only this server's own scripts, styles, images, sounds
+/// and API, so a script injected into a page could neither run nor send anything elsewhere.
+/// Styles may be inline (the UI library sets some), images and sounds `data:` and `blob:`, and
+/// workers `blob:` (the frame ticker). No `form-action`: signing in through the browser ends in
+/// a redirect to an app's own scheme, which it would block.
+const WEB_CLIENT_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
+     worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
 
 /// Vite fingerprints everything under `/assets/`, so those are immutable; the page and the API
 /// must always revalidate.
