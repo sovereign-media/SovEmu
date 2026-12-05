@@ -11,8 +11,9 @@
 //!   folders a game is played from (the library, and the server's copies of it), the BIOS
 //!   folder and anything else the server names (`--sandbox-read`);
 //! - **write** the player's own save and state folders for this game, the session's system
-//!   folder, the temp folder (patched copies, merged system folders), `/dev` (GPUs, `/dev/shm`)
-//!   and Mesa's shader cache;
+//!   folder, the temp folder (patched copies, merged system folders), which for a game is the
+//!   session's own (the server sets `TMPDIR`, and removes it when the worker exits), `/dev`
+//!   (GPUs, `/dev/shm`) and Mesa's shader cache;
 //! - open no TCP connection and listen on no TCP port (UDP, the stream's, is untouched);
 //! - signal, or reach an abstract socket of, any process outside the sandbox, the server
 //!   included. Landlock also keeps it from tracing one, so `/proc/<server>/environ`, `mem` and

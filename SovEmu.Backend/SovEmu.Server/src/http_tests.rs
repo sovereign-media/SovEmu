@@ -3721,6 +3721,25 @@ impl Harness {
 
     /// A request as a browser at `http://sovemu.test` sends it: status, headers, body text.
     /// Keeps a cookie the answer sets.
+    /// A form post from a page at `origin`, with this browser's cookie: its status.
+    async fn post_from(&self, origin: &str, uri: &str, form: &[(&str, &str)]) -> StatusCode {
+        let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "sovemu.test")
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(cookie) = &self.cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        router(self.state.clone())
+            .oneshot(request.body(Body::from(body)).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
     async fn browse(
         &mut self,
         method: &str,
@@ -4504,6 +4523,56 @@ async fn phones_sign_in_through_the_browser_as_the_mobile_client() {
         status != StatusCode::SEE_OTHER || location(&headers).0 != CALLBACK,
         "a mobile code must not go to the web callback"
     );
+}
+
+#[tokio::test]
+async fn a_browser_signed_in_earlier_asks_before_signing_the_app_in() {
+    let mut h = Harness::new("oidc-mobile-consent", false).await;
+    h.sign_up_admin().await;
+    h.sign_out();
+    let request =
+        authorize_url(&[("client_id", "sovemu-mobile"), ("redirect_uri", MOBILE_REDIRECT)]);
+    let (_, headers, _) = h.browse("GET", &request, None).await;
+    let next = location(&headers).1["continue"].clone();
+    let form = [("username", "admin"), ("password", "password123"), ("continue", next.as_str())];
+    h.browse("POST", "/oauth/signin", Some(&form)).await;
+
+    // Signed in a while ago: any app could have started this, so the person is asked.
+    sqlx::query("UPDATE auth_sessions SET created_at = datetime('now', '-1 hour')")
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    let (status, headers, page) = h.browse("GET", &next, None).await;
+    assert_eq!(status, StatusCode::OK, "{headers:?}");
+    assert!(page.contains("Sign in to the SovEmu app?") && page.contains("admin"), "{page}");
+    assert!(!headers.contains_key(header::LOCATION), "no code yet");
+
+    // Another site cannot answer for them.
+    let answer = [("request", next.as_str())];
+    let status = h.post_from("https://evil.test", "/oauth/consent", &answer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Nor is the answer sent anywhere but the authorization endpoint.
+    let status =
+        h.post_from("http://sovemu.test", "/oauth/consent", &[("request", "/admin/")]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Continue: the code goes to the app.
+    let (status, headers, _) = h.browse("POST", "/oauth/consent", Some(&answer)).await;
+    assert!(status.is_redirection(), "{status}");
+    let (to, params) = location(&headers);
+    assert_eq!(to, MOBILE_REDIRECT);
+    assert!(params.contains_key("code"));
+
+    // The web client's own sign-in is never asked: its callback is this server's.
+    let (status, headers, _) = h
+        .browse(
+            "GET",
+            &authorize_url(&[("client_id", "sovemu-web"), ("redirect_uri", CALLBACK)]),
+            None,
+        )
+        .await;
+    assert!(status.is_redirection(), "{status}");
+    assert_eq!(location(&headers).0, CALLBACK);
 }
 
 #[tokio::test]
