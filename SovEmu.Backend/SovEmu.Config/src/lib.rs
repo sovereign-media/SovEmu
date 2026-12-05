@@ -338,15 +338,20 @@ pub struct Config {
     #[arg(long, env = "SovEmu__Authentication__SessionDays", default_value_t = 90)]
     pub session_days: u32,
 
-    /// Failed sign-ins per username before it is locked out (0: never).
+    /// Failed sign-ins per username from one address before its attempts there are delayed (0:
+    /// never). Each further failure doubles the wait, from 2 s up to `Lockout__Minutes`. From
+    /// every address together a username may fail ten times this many, except at an address it
+    /// has signed in from before.
     #[arg(long, env = "SovEmu__Authentication__Lockout__MaxFailures", default_value_t = sovemu_identity::MAX_FAILURES)]
     pub login_max_failures: u32,
 
-    /// How long a locked-out username waits, and the window failures are counted in.
+    /// The longest a delayed sign-in waits, and how long without a failure before the count
+    /// starts again.
     #[arg(long, env = "SovEmu__Authentication__Lockout__Minutes", default_value_t = 5)]
     pub login_lockout_minutes: u64,
 
-    /// Failed sign-ins from one address, across usernames, before it is locked out (0: never).
+    /// Failed sign-ins from one address, across usernames, before its attempts are delayed (0:
+    /// never).
     /// Behind a reverse proxy, list it in `SovEmu__Network__TrustedProxyNetwork`, or every client is the proxy.
     #[arg(long, env = "SovEmu__Authentication__Lockout__MaxFailuresPerAddress", default_value_t = sovemu_identity::MAX_FAILURES_PER_IP)]
     pub login_max_failures_per_ip: u32,

@@ -9,9 +9,9 @@ SovEmu__Http__PublicUrl__<n>,setup,Accounts,"localhost, 127.0.0.1 and SovEmu__St
 SovEmu__Authentication__PasswordSignIn,preference,Accounts,true,no,"Whether the apps may sign in with a username and password, as well as with a code shown on the screen"
 SovEmu__ClientErrors__Enabled,preference,Accounts,true,no,"Whether what goes wrong on a client (a failed connection, a stalled picture, a screen error) is logged as client event and kept for the admin Client errors page (SovEmu__ClientErrors__RetentionDays). Off, clients' reports are dropped"
 SovEmu__Authentication__TokenSigningKey,housekeeping,Accounts,"generated, in /sov-data/server.json",yes,The secret the ID-token signing key (ES256) is derived from. A secret
-SovEmu__Authentication__Lockout__MaxFailures,housekeeping,Accounts,5,no,Failed sign-ins before a username is locked out (0: never)
-SovEmu__Authentication__Lockout__MaxFailuresPerAddress,housekeeping,Accounts,20,no,"Failed sign-ins from one address, across usernames, before it is locked out (0: never)"
-SovEmu__Authentication__Lockout__Minutes,housekeeping,Accounts,5,no,How long the lockout lasts
+SovEmu__Authentication__Lockout__MaxFailures,housekeeping,Accounts,5,no,"Failed sign-ins per username from one address before its attempts there are delayed, each further failure doubling the wait (0: never)"
+SovEmu__Authentication__Lockout__MaxFailuresPerAddress,housekeeping,Accounts,20,no,"Failed sign-ins from one address, across usernames, before its attempts are delayed (0: never)"
+SovEmu__Authentication__Lockout__Minutes,housekeeping,Accounts,5,no,"The longest a delayed sign-in waits, and how long without a failure before the count starts again"
 SovEmu__Paths__Data,setup,Library,data (/sov-data),no,"Everything SovEmu writes: database, saves, artwork, cache, mirror (see [Folders](#folders))"
 SovEmu__Paths__Library,setup,Library,<data>/roms (/sov-library),no,"The library, one folder per system, read-only"
 SovEmu__Paths__Bios,setup,Library,<data>/bios,no,"BIOS files, in any layout; a read-only share is fine (see [BIOS files](#bios-files))"

@@ -169,8 +169,12 @@ struct Inner {
     config: Config,
     provider: provider::Provider,
     key: keys::TokenKey,
+    /// Failed sign-ins per username from one address (and wrong TV codes per user).
     throttle: LoginThrottle,
     ip_throttle: LoginThrottle,
+    /// Failed sign-ins per username from any address, which [`Inner::known`] skips.
+    username_throttle: LoginThrottle,
+    known: throttle::KnownAddresses,
     /// Verified against when a username does not exist, so a failure takes the same time.
     dummy_hash: String,
     lifetimes: provider::Lifetimes,
@@ -198,7 +202,12 @@ impl Identity {
             key: keys::TokenKey::from_secret(&config.token_secret),
             throttle: LoginThrottle::new(config.max_failures, config.lockout),
             ip_throttle: LoginThrottle::new(config.max_failures_per_ip, config.lockout),
-            dummy_hash: accounts::hash_password("not a real password")?,
+            username_throttle: LoginThrottle::new(
+                config.max_failures.saturating_mul(throttle::ACROSS_ADDRESSES),
+                config.lockout,
+            ),
+            known: throttle::KnownAddresses::default(),
+            dummy_hash: accounts::hash_password("not a real password").await?,
             lifetimes,
             db,
             config,
@@ -290,8 +299,9 @@ impl Identity {
     }
 
     /// Checks a username and password: the sign-in form's and the password fallback's one
-    /// check. Failures count against the username and the client address; a locked-out one is
-    /// [`Error::TooManyRequests`], wrong credentials [`Error::Unauthorized`].
+    /// check. Failures count against the username from this address, the address, and the
+    /// username from anywhere (unless it has signed in from this address before); one that must
+    /// wait is [`Error::TooManyRequests`], wrong credentials [`Error::Unauthorized`].
     pub async fn check_password(
         &self,
         creds: &Credentials,
@@ -300,11 +310,20 @@ impl Identity {
         let inner = &self.inner;
         let now = Instant::now();
         let address = client.map(|ip| ip.to_string());
+        // Without an address (in-process callers), the username alone.
+        let pair = match &address {
+            Some(a) => format!("{}@{a}", creds.username),
+            None => creds.username.clone(),
+        };
+        let known = address.as_deref().is_some_and(|a| inner.known.contains(&creds.username, a));
         let locked = inner
             .throttle
-            .check(&creds.username, now)
+            .check(&pair, now)
             .err()
-            .or_else(|| address.as_deref().and_then(|a| inner.ip_throttle.check(a, now).err()));
+            .or_else(|| address.as_deref().and_then(|a| inner.ip_throttle.check(a, now).err()))
+            .or_else(|| {
+                (!known).then(|| inner.username_throttle.check(&creds.username, now).err())?
+            });
         if let Some(wait) = locked {
             tracing::warn!(user.name = %creds.username, wait_s = wait, "sign-in refused: locked out");
             inner.config.observer.sign_in_failed(&creds.username, client, true);
@@ -315,9 +334,10 @@ impl Identity {
         let found = accounts::user_with_hash(&inner.db, &creds.username).await?;
         // Hash even for an unknown user, so timing does not reveal which usernames exist.
         let hash = found.as_ref().map_or(inner.dummy_hash.as_str(), |(_, h)| h.as_str());
-        let valid = accounts::verify_password(&creds.password, hash);
+        let valid = accounts::verify_password(&creds.password, hash).await;
         let Some((user, _)) = found.filter(|_| valid) else {
-            inner.throttle.failed(&creds.username, now);
+            inner.throttle.failed(&pair, now);
+            inner.username_throttle.failed(&creds.username, now);
             if let Some(a) = &address {
                 inner.ip_throttle.failed(a, now);
             }
@@ -325,7 +345,10 @@ impl Identity {
             inner.config.observer.sign_in_failed(&creds.username, client, false);
             return Err(Error::Unauthorized("wrong username or password".into()));
         };
-        inner.throttle.succeeded(&creds.username);
+        inner.throttle.succeeded(&pair);
+        if let Some(a) = &address {
+            inner.known.add(&creds.username, a);
+        }
         tracing::info!(user.name = %user.username, user.id = user.id, "signed in");
         inner.config.observer.signed_in(&user, client);
         Ok(user)

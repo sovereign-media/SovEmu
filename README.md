@@ -508,9 +508,9 @@ server_settings_file`).
 | `SovEmu__Authentication__PasswordSignIn` | `true` | Whether the apps may sign in with a username and password, as well as with a code shown on the screen |
 | `SovEmu__ClientErrors__Enabled` | `true` | Whether what goes wrong on a client (a failed connection, a stalled picture, a screen error) is logged as `client event` and kept for the admin Client errors page (`SovEmu__ClientErrors__RetentionDays`). Off, clients' reports are dropped |
 | `SovEmu__Authentication__TokenSigningKey` | generated, in `/sov-data/server.json` | The secret the ID-token signing key (ES256) is derived from. A secret |
-| `SovEmu__Authentication__Lockout__MaxFailures` | `5` | Failed sign-ins before a username is locked out (0: never) |
-| `SovEmu__Authentication__Lockout__MaxFailuresPerAddress` | `20` | Failed sign-ins from one address, across usernames, before it is locked out (0: never) |
-| `SovEmu__Authentication__Lockout__Minutes` | `5` | How long the lockout lasts |
+| `SovEmu__Authentication__Lockout__MaxFailures` | `5` | Failed sign-ins per username from one address before its attempts there are delayed, each further failure doubling the wait (0: never) |
+| `SovEmu__Authentication__Lockout__MaxFailuresPerAddress` | `20` | Failed sign-ins from one address, across usernames, before its attempts are delayed (0: never) |
+| `SovEmu__Authentication__Lockout__Minutes` | `5` | The longest a delayed sign-in waits, and how long without a failure before the count starts again |
 | **Library** | | |
 | `SovEmu__Paths__Data` | `data` (`/sov-data`) | Everything SovEmu writes: database, saves, artwork, cache, mirror (see [Folders](#folders)) |
 | `SovEmu__Paths__Library` | `<data>/roms` (`/sov-library`) | The library, one folder per system, read-only |
@@ -670,9 +670,13 @@ CI publishes the image to `ghcr.io/sovereign-media/sovemu` (a private package) o
 ### Health and sign-in
 
 `GET /health` answers `ok` while the database is reachable; `sovemu-server --health-check`, run in
-the container, asks it and exits 0 only on `ok` (`compose.yaml`'s health check). Sign-in locks a username out after
-`SovEmu__Authentication__Lockout__MaxFailures` failed attempts, and a client address after
-`SovEmu__Authentication__Lockout__MaxFailuresPerAddress` (across usernames), for `SovEmu__Authentication__Lockout__Minutes`.
+the container, asks it and exits 0 only on `ok` (`compose.yaml`'s health check). Sign-in delays a username's attempts from
+one address after `SovEmu__Authentication__Lockout__MaxFailures` failed attempts there, and a client
+address's after `SovEmu__Authentication__Lockout__MaxFailuresPerAddress` (across usernames): 2 s, doubling
+with each failure, up to `SovEmu__Authentication__Lockout__Minutes`. So a stranger guessing a password
+slows themselves down, not the account's owner at their own address. A username failing ten times
+its limit across every address is delayed everywhere but the addresses it has signed in from.
+Passwords are checked on blocking threads, one per CPU at a time.
 Behind a reverse proxy every request comes from the proxy, so list it in
 `SovEmu__Network__TrustedProxyNetwork`: its `X-Forwarded-For` then names the client (the last address in it
 that is not a listed proxy, so a client cannot choose its own). Anyone else's
