@@ -2882,10 +2882,11 @@ type Query {
 	home: Home!
 	"""
 	Games from every system matching every word of `text` (title, file title, developer,
-	publisher or genre; case and accents ignored), a group per system for a search page's
-	rows: each the system's best 20, best first (titles starting with it, then titles holding
-	every word, then the rest), and the systems in the order of their best match. No group
-	for a system with no match; none for a blank query.
+	publisher, genre, tags, series or themes, as a system page's filter; case and accents
+	ignored), a group per system for a search page's rows: each the system's best 20, best
+	first (titles starting with it, then titles holding every word, then the rest), and the
+	systems in the order of their best match. No group for a system with no match; none for a
+	blank query.
 	"""
 	searchBySystem(text: String!): [SearchGroup!]!
 	"""
