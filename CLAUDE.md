@@ -40,6 +40,9 @@ The detail for each part loads from `.claude/rules/` when you work on its files 
 - **One image** (`SovEmu.Backend/Dockerfile`), Debian x86_64, the same for every host.
 - **The logo comes from `brand/`.** `brand/generate.mjs` writes every client's icons, favicons,
   banner and brand mark from one drawing; change it and run it, never edit an output.
+- **The icons are Lucide, at the web's version, everywhere.** The web imports `lucide-react`;
+  `icons/generate.mjs` writes the apps' copies (Android's `Lucide.kt`, iOS's `Lucide.xcassets`)
+  from the list in `icons/icons.json`. Never an SF Symbol or a Material icon.
 - **Long text goes through a file.** Commit messages and PR or issue bodies are written with the
   Write tool to `test-results/<task>.md` (named for the task) and passed with `-F` /
   `--body-file`, never a heredoc.
