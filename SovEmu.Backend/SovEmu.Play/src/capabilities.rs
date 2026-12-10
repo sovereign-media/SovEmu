@@ -1,10 +1,10 @@
 //! What a client says it can decode and show: one complete, versioned document, sent whole with
-//! every `sessionOffer` and kept against the sign-in's device (`SovEmu.Identity`, as JSON). As
-//! Sovereign's `ClientCapabilities`, but far smaller: there are no source files here, so only the
-//! decoders and the display are left.
+//! every `sessionOffer`, from which the session's codec is chosen. As Sovereign's
+//! `ClientCapabilities`, but far smaller: there are no source files here, so only the decoders and
+//! the display are left.
 //!
-//! Every reader is strict: a document of another version is refused with a message for the
-//! player, and a stored one that no longer reads is treated as absent, never guessed at.
+//! The reader is strict: a document of another version is refused with a message for the player,
+//! never guessed at.
 
 use serde::{Deserialize, Serialize};
 
@@ -51,26 +51,24 @@ impl VideoCodec {
 }
 
 /// How a client decodes one codec: the decoder it would use for a game's stream.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
-#[cfg_attr(feature = "graphql", graphql(input_name = "VideoDecoderInput"))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(name = "VideoDecoderInput"))]
 pub struct VideoDecoder {
     pub codec: VideoCodec,
     /// The device's hardware decodes it; false for a decoder that runs on the CPU.
     pub hardware: bool,
     /// The decoder hands over each frame as soon as it is decoded, holding none back.
     pub low_latency: bool,
-    /// The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs and the admin's
-    /// view: nothing is decided from it. Kept to 80 characters.
+    /// The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs: nothing is decided
+    /// from it. Kept to 80 characters.
     pub name: Option<String>,
 }
 
 /// The screen a client shows games on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
-#[cfg_attr(feature = "graphql", graphql(input_name = "DisplayInput"))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(name = "DisplayInput"))]
 pub struct Display {
     /// In physical pixels.
     pub width: i32,
@@ -81,10 +79,9 @@ pub struct Display {
 
 /// Everything a client declares about what it can play: one complete document, sent whole with
 /// every `sessionOffer`. The server never reads a missing fact as permission.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
-#[cfg_attr(feature = "graphql", graphql(input_name = "ClientCapabilitiesInput"))]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "graphql", derive(async_graphql::InputObject))]
+#[cfg_attr(feature = "graphql", graphql(name = "ClientCapabilitiesInput"))]
 pub struct ClientCapabilities {
     /// The document's shape: 1. A document of any other version is refused (`BAD_REQUEST`,
     /// with a message asking the player to update the app).
@@ -125,16 +122,6 @@ impl ClientCapabilities {
             return Err("capabilities describe a display that cannot be".into());
         }
         Ok(self)
-    }
-
-    /// The document as it is kept.
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("a capabilities document is plain data")
-    }
-
-    /// A kept document, if it still reads as one of this server's version.
-    pub fn from_json(json: &str) -> Option<Self> {
-        serde_json::from_str::<Self>(json).ok()?.checked().ok()
     }
 
     /// The decoders in a line, for logs: `vp8 software, h264 hardware low-latency`.
@@ -191,10 +178,9 @@ pub mod tests {
     }
 
     #[test]
-    fn a_whole_document_of_this_version_is_kept_and_read_back() {
+    fn a_whole_document_of_this_version_is_read() {
         let document = mi_tv().checked().unwrap();
-        assert_eq!(ClientCapabilities::from_json(&document.to_json()), Some(document.clone()));
-        assert!(document.to_json().contains(r#""codec":"h264","hardware":true,"lowLatency":true"#));
+        assert_eq!(document, mi_tv());
         assert_eq!(
             document.summary(),
             "vp8 software, h264 hardware low-latency, vp9 hardware low-latency, \
@@ -206,10 +192,6 @@ pub mod tests {
     fn another_version_is_refused_with_a_message_for_the_player() {
         let error = ClientCapabilities { version: 2, ..mi_tv() }.checked().unwrap_err();
         assert!(error.contains("version 2") && error.ends_with("Update the app."), "{error}");
-        // A kept document of another version is absent, not guessed at.
-        let kept = ClientCapabilities { version: 2, ..mi_tv() }.to_json();
-        assert_eq!(ClientCapabilities::from_json(&kept), None);
-        assert_eq!(ClientCapabilities::from_json("{}"), None);
     }
 
     #[test]

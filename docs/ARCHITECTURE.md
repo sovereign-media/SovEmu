@@ -289,8 +289,7 @@ With the offer a client sends its **capabilities**: one complete, versioned docu
 can decode and show (a row for each video codec: decoded in hardware or not, with a low-latency
 mode or not, and the decoder's name; and its display), as Sovereign's clients do
 (`SovEmu.Server/src/capabilities.rs`). The server refuses a document of another version with a
-message asking the player to update the app, keeps a good one against the sign-in's device
-(`sign_in_capabilities`, shown on `signIns`), and logs it with the session. Choosing each
+message asking the player to update the app, and logs a good one with the session. Choosing each
 session's codec from it is `codec.rs` (below); a client that sends no document is still served,
 with VP9. The web client asks the browser's Media Capabilities about a WebRTC stream of
 each codec (`src/lib/capabilities.ts`): `powerEfficient` is its word for hardware, and since a

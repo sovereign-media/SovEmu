@@ -99,8 +99,7 @@ pub async fn set(
     } else {
         sqlx::query(
             "INSERT INTO display_filters (user_id, system, filter) VALUES (?, ?, ?)
-             ON CONFLICT(user_id, system) DO UPDATE SET filter = excluded.filter,
-               updated_at = datetime('now')",
+             ON CONFLICT(user_id, system) DO UPDATE SET filter = excluded.filter",
         )
         .bind(user.id)
         .bind(system)

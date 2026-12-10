@@ -34,8 +34,8 @@ pub async fn record(
     match found {
         Found::Link(media, source) => {
             sqlx::query(
-                "INSERT INTO game_media (game_id, kind, source, ref, state, checked_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'queued', datetime('now'), datetime('now'))
+                "INSERT INTO game_media (game_id, kind, source, ref, state, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 'queued', datetime('now'))
                  ON CONFLICT (game_id, kind) DO UPDATE SET
                    state = CASE WHEN game_media.state = 'downloaded'
                                   AND game_media.ref IS excluded.ref
@@ -48,7 +48,7 @@ pub async fn record(
                                   AND game_media.ref IS excluded.ref
                              THEN game_media.error ELSE NULL END,
                    source = excluded.source, ref = excluded.ref,
-                   checked_at = excluded.checked_at, updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at",
             )
             .bind(game_id)
             .bind(kind.key())
@@ -60,8 +60,8 @@ pub async fn record(
         // A file downloaded before is kept; otherwise the game has none.
         Found::None(source) => {
             sqlx::query(
-                "INSERT INTO game_media (game_id, kind, source, state, checked_at, updated_at)
-                 VALUES (?1, ?2, ?3, 'none', datetime('now'), datetime('now'))
+                "INSERT INTO game_media (game_id, kind, source, state, updated_at)
+                 VALUES (?1, ?2, ?3, 'none', datetime('now'))
                  ON CONFLICT (game_id, kind) DO UPDATE SET
                    state = CASE WHEN game_media.state = 'downloaded' THEN 'downloaded'
                                 ELSE 'none' END,
@@ -70,7 +70,7 @@ pub async fn record(
                    source = CASE WHEN game_media.state = 'downloaded' THEN game_media.source
                                  ELSE excluded.source END,
                    attempts = 0, error = NULL,
-                   checked_at = excluded.checked_at, updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at",
             )
             .bind(game_id)
             .bind(kind.key())

@@ -8,8 +8,6 @@ use super::*;
 pub(super) struct EncoderTiming {
     pub(super) width: i32,
     pub(super) height: i32,
-    /// Frames timed.
-    pub(super) frames: i32,
     /// Milliseconds a frame, on average: colour conversion, any upload to a GPU, and the encode.
     pub(super) mean_ms: f64,
     /// Milliseconds a frame at the 95th percentile.
@@ -68,7 +66,6 @@ impl From<&sovemu_sessions::encoders::EncoderTest> for EncoderTest {
                     .map(|t| EncoderTiming {
                         width: t.width as i32,
                         height: t.height as i32,
-                        frames: t.frames as i32,
                         mean_ms: t.mean_ms,
                         p95_ms: t.p95_ms,
                     })

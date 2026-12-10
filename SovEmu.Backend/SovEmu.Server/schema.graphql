@@ -1,6 +1,5 @@
 type ActiveSession {
 	id: ID!
-	userId: Int!
 	"""
 	The player; null if the account has been deleted since.
 	"""
@@ -582,10 +581,6 @@ type BootstrapConfig {
 	Where the mobile client's sign-in comes back to, the apps' own scheme.
 	"""
 	mobileRedirectUri: String
-	"""
-	The device client's id, by its old name.
-	"""
-	nativeClientId: String @deprecated(reason: "Use deviceClientId.")
 	authorizationEndpoint: String
 	tokenEndpoint: String
 	revocationEndpoint: String
@@ -668,23 +663,6 @@ type Cheat {
 	description: String!
 	code: String!
 	enabled: Boolean!
-}
-
-"""
-Everything a client declares about what it can play: one complete document, sent whole with
-every `sessionOffer`. The server never reads a missing fact as permission.
-"""
-type ClientCapabilities {
-	"""
-	The document's shape: 1. A document of any other version is refused (`BAD_REQUEST`,
-	with a message asking the player to update the app).
-	"""
-	version: Int!
-	"""
-	Every video codec the client can decode, one row each: the decoder it would use.
-	"""
-	videoDecoders: [VideoDecoder!]!
-	display: Display!
 }
 
 """
@@ -830,7 +808,6 @@ type ClientStreamStats {
 	inputRttMs: Float
 	inputRttP95Ms: Float
 	netRttMs: Float
-	jitterMs: Float
 	decodeMs: Float
 	fps: Float
 	kbps: Float
@@ -1064,10 +1041,6 @@ type Decoration {
 	left: Int!
 	bottom: Int!
 	right: Int!
-	"""
-	The set it comes from (`sovemu` is the built-in one).
-	"""
-	set: String!
 }
 
 """
@@ -1108,21 +1081,6 @@ type DecorationsReport {
 	"""
 	folders: [String!]!
 	systems: [SystemDecoration!]!
-}
-
-"""
-The screen a client shows games on.
-"""
-type Display {
-	"""
-	In physical pixels.
-	"""
-	width: Int!
-	height: Int!
-	"""
-	Pictures a second.
-	"""
-	refreshHz: Float!
 }
 
 """
@@ -1273,10 +1231,6 @@ What one frame cost an encoder at one picture size, in the startup encoder test.
 type EncoderTiming {
 	width: Int!
 	height: Int!
-	"""
-	Frames timed.
-	"""
-	frames: Int!
 	"""
 	Milliseconds a frame, on average: colour conversion, any upload to a GPU, and the encode.
 	"""
@@ -1454,10 +1408,6 @@ type Game {
 	How many discs (1 for most games): a multi-disc game is one entry, its discs changed in play.
 	"""
 	discs: Int!
-	"""
-	The artwork and video it has.
-	"""
-	media: [MediaKind!]!
 	"""
 	Where to load a kind of artwork from, if the game has it: a URL signed for this user
 	(valid `SovEmu__Assets__UrlHours`; ask again for a fresh one). With `width` (the box it is
@@ -1864,8 +1814,6 @@ enum JobOutcome {
 One run of a background job.
 """
 type JobRun {
-	id: ID!
-	job: JobName!
 	trigger: JobTrigger!
 	outcome: JobOutcome!
 	"""
@@ -1903,10 +1851,6 @@ type JobState {
 	"""
 	nextRunAt: Float
 	running: Boolean!
-	"""
-	What started the run under way.
-	"""
-	runningTrigger: JobTrigger
 	"""
 	When the run under way started (Unix seconds).
 	"""
@@ -2327,10 +2271,6 @@ type MusicTrack {
 	"""
 	id: String!
 	"""
-	The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
-	"""
-	filename: String!
-	"""
 	From the file's name: "Green Hill Zone" from `Green Hill Zone(Masato Nakamura).mp3`,
 	underscores read as spaces. Without the brackets, the name as it is: `title-theme.mp3`
 	is "title-theme".
@@ -2344,10 +2284,6 @@ type MusicTrack {
 	The track (MP3 or M4A): a URL signed for this user, served with range requests.
 	"""
 	url: String!
-	"""
-	One SovEmu ships, rather than the admin's own.
-	"""
-	builtin: Boolean!
 }
 
 type Mutation {
@@ -2410,16 +2346,11 @@ type Mutation {
 	Creates a collection (CONFLICT if this user already has one by that name).
 	"""
 	createCollection(name: String!): Collection!
-	renameCollection(id: Int!, name: String!): Boolean!
 	deleteCollection(id: Int!): Boolean!
 	"""
 	Puts a game in one of this user's collections, or takes it out.
 	"""
 	setInCollection(collectionId: Int!, gameId: Int!, member: Boolean!): Boolean!
-	"""
-	Deletes a save state (and its screenshot).
-	"""
-	deleteSave(gameId: Int!, slot: Int!): Boolean!
 	"""
 	Adds a cheat (on) for a game; returns the game's cheats. A running session gets it.
 	"""
@@ -2548,11 +2479,10 @@ type Mutation {
 	reportClientEvents(client: String!, events: [ClientEventInput!]!): Int!
 	"""
 	Admins: looks up game information in the background, one system's or all: the games
-	missing it, or every game, or (with `staleAfterDays`) also those last looked up longer
-	ago. Where their media are comes too, for kinds not asked yet. `CONFLICT` while a lookup
-	runs.
+	missing it, or every game. Where their media are comes too, for kinds not asked yet.
+	`CONFLICT` while a lookup runs.
 	"""
-	lookUpInformation(system: ID, scope: LookupScope! = MISSING, staleAfterDays: Int): MetadataStatus!
+	lookUpInformation(system: ID, scope: LookupScope! = MISSING): MetadataStatus!
 	"""
 	Admins: looks up where games' media are, of `kinds` (empty: every kind), one system's or
 	all: the games no source was asked about for a kind yet (skipping those whose source has
@@ -2566,11 +2496,6 @@ type Mutation {
 	every one again. Returns how many are queued.
 	"""
 	downloadMedia(system: ID, kinds: [ArtworkKind!]! = [], scope: DownloadScope! = MISSING): Int!
-	"""
-	Admins: looks one game up again (its information and where its media are), as a
-	background job, whether or not it has them already. `CONFLICT` while a lookup runs.
-	"""
-	lookUpGame(gameId: Int!): MetadataStatus!
 	"""
 	Admins: tries the failures again, one system's or all, of one step or both, of one kind of
 	media or all, or only `gameIds`': a failed lookup is asked again (in the background,
@@ -2683,7 +2608,6 @@ type Notice {
 	SPDX (`MIT`).
 	"""
 	id: String!
-	name: String!
 	packages: [NoticePackage!]!
 	text: String!
 }
@@ -2958,16 +2882,12 @@ type Query {
 	home: Home!
 	"""
 	Games from every system matching every word of `text` (title, file title, developer,
-	publisher or genre; case and accents ignored), best first: titles starting with it,
-	then titles holding every word, then the rest. At most `limit` (default 48, up to 200).
+	publisher or genre; case and accents ignored), a group per system for a search page's
+	rows: each the system's best 20, best first (titles starting with it, then titles holding
+	every word, then the rest), and the systems in the order of their best match. No group
+	for a system with no match; none for a blank query.
 	"""
-	search(text: String!, limit: Int): [Game!]!
-	"""
-	The same matches as `search`, a group per system for a search page's rows: each the
-	system's best `perSystem` (default 20, up to 50), best first, and the systems in the
-	order of their best match. No group for a system with no match; none for a blank query.
-	"""
-	searchBySystem(text: String!, perSystem: Int): [SearchGroup!]!
+	searchBySystem(text: String!): [SearchGroup!]!
 	"""
 	This user's collections, by name.
 	"""
@@ -2982,10 +2902,6 @@ type Query {
 	systems: [System!]!
 	system(id: ID!): System
 	game(id: Int!): Game!
-	"""
-	This user's running game, if any.
-	"""
-	currentSession: GameSession
 	"""
 	How far the start `startId` (given to `beginSession`) has got: poll it every 250 ms
 	until it is `READY`, with its `session`, or `FAILED`. Kept a minute after it finishes.
@@ -3131,10 +3047,9 @@ type Query {
 	"""
 	clientEventGroups(days: Int! = 7): [ClientEventGroup!]!
 	"""
-	Admins: one group's client errors in the last `days` days, newest first (at most
-	`limit`, up to 200).
+	Admins: one group's client errors in the last `days` days, newest first (at most [`EVENTS`]).
 	"""
-	clientEvents(kind: ClientEventKind!, client: String!, days: Int! = 7, limit: Int! = 50): [ClientEvent!]!
+	clientEvents(kind: ClientEventKind!, client: String!, days: Int! = 7): [ClientEvent!]!
 	"""
 	Admins: the activity log, newest first: one account's (`userId`), one kind of thing
 	(`category`), or all. Up to `limit` (500 at most) a page; pass a page's `next` as `after`
@@ -3148,9 +3063,9 @@ type Query {
 	playStatistics(range: StatsRange!): PlayStatistics!
 	"""
 	Admins: the games (or files) of one kind needing attention, one system's or all, by
-	system and title (at most `limit`, up to 1000).
+	system and title (at most [`MAX_ITEMS`]).
 	"""
-	gamesNeedingAttention(kind: AttentionKind!, system: ID, limit: Int! = 200): [AttentionItem!]!
+	gamesNeedingAttention(kind: AttentionKind!, system: ID): [AttentionItem!]!
 	"""
 	Admins: how many games (or files) of each kind need attention, per system.
 	"""
@@ -3162,9 +3077,9 @@ type Query {
 	gameInformation: GameInformation!
 	"""
 	Admins: failed lookups and downloads (failing or given up), newest first: one system's
-	or all, one step's or both, one kind of media's or all (at most `limit`, up to 1000).
+	or all, one step's or both, one kind of media's or all (at most 200).
 	"""
-	informationFailures(system: ID, step: FailureStep, kind: ArtworkKind, limit: Int! = 200): [InformationFailure!]!
+	informationFailures(system: ID, step: FailureStep, kind: ArtworkKind): [InformationFailure!]!
 	"""
 	Admins: the backups kept, and how they are made.
 	"""
@@ -3499,11 +3414,6 @@ type SignInNode {
 	said.
 	"""
 	device: String
-	"""
-	What its device says it can decode and show, from its latest `sessionOffer`; null until
-	it has started a stream with one, or if what is kept is of another version.
-	"""
-	capabilities: ClientCapabilities
 }
 
 """
@@ -4108,26 +4018,6 @@ enum VideoCodec {
 """
 How a client decodes one codec: the decoder it would use for a game's stream.
 """
-type VideoDecoder {
-	codec: VideoCodec!
-	"""
-	The device's hardware decodes it; false for a decoder that runs on the CPU.
-	"""
-	hardware: Boolean!
-	"""
-	The decoder hands over each frame as soon as it is decoded, holding none back.
-	"""
-	lowLatency: Boolean!
-	"""
-	The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs and the admin's
-	view: nothing is decided from it. Kept to 80 characters.
-	"""
-	name: String
-}
-
-"""
-How a client decodes one codec: the decoder it would use for a game's stream.
-"""
 input VideoDecoderInput {
 	codec: VideoCodec!
 	"""
@@ -4139,8 +4029,8 @@ input VideoDecoderInput {
 	"""
 	lowLatency: Boolean!
 	"""
-	The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs and the admin's
-	view: nothing is decided from it. Kept to 80 characters.
+	The decoder's own name (`c2.amlogic.avc.decoder`, `libvpx`), for logs: nothing is decided
+	from it. Kept to 80 characters.
 	"""
 	name: String
 }

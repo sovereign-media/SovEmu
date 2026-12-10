@@ -1,10 +1,8 @@
-//! Search across every system, for Home's search: the same matching as the clients' per-system
-//! search (every word of the query, folded for case and accents, in the title, the file's title,
-//! the developer, the publisher or the genre), ranked so that titles that start with the query
-//! come first, then titles that hold every word, then the rest, each by title.
-//!
-//! `search_by_system` is the same ranking cut per system, for the clients' search pages: a row
-//! per system, the system with the best match first, as Sovereign's search shows a row per kind.
+//! Search across every system, for the clients' search pages: every word of the query, folded
+//! for case and accents, in the title, the file's title, the developer, the publisher or the
+//! genre, ranked so that titles that start with the query come first, then titles that hold every
+//! word, then the rest, each by title; then cut into a row per system, the system with the best
+//! match first.
 //!
 //! The matching runs here, over a light projection of every game, rather than in SQL: SQLite's
 //! `LIKE` folds ASCII case only, so "pokemon" would never find "Pokémon".
@@ -19,12 +17,8 @@ use crate::games::Game;
 use crate::home;
 use sovemu_identity::User;
 
-/// Results when the caller does not say; and the most it may ask for.
-pub const DEFAULT_LIMIT: u32 = 48;
-pub const MAX_LIMIT: u32 = 200;
-/// Games per system in `search_by_system` when the caller does not say; and the most it may ask.
-pub const DEFAULT_PER_SYSTEM: u32 = 20;
-pub const MAX_PER_SYSTEM: u32 = 50;
+/// Games in each system's row.
+const PER_SYSTEM: usize = 20;
 /// Words past this many are ignored (a pasted paragraph is not a search).
 const MAX_WORDS: usize = 8;
 
@@ -42,28 +36,14 @@ struct Candidate {
 /// A game that matched: how well (lower is better), its folded title for ties, its id and system.
 type Hit = (u8, String, i64, String);
 
-/// The games matching every word of `text`, best first; nothing for a blank query.
-pub async fn search(
-    state: &Catalog,
-    user: &User,
-    text: &str,
-    limit: u32,
-) -> crate::Result<Vec<Game>> {
-    let mut hits = ranked(state, text).await?;
-    hits.truncate(limit.clamp(1, MAX_LIMIT) as usize);
-    let ids: Vec<i64> = hits.iter().map(|h| h.2).collect();
-    games(state, user, &ids).await
-}
-
-/// The games matching every word of `text`, a group per system: each its best `per_system`,
+/// The games matching every word of `text`, a group per system: each its best [`PER_SYSTEM`],
 /// best first, and the groups in the order of their best match. Nothing for a blank query.
 pub async fn search_by_system(
     state: &Catalog,
     user: &User,
     text: &str,
-    per_system: u32,
 ) -> crate::Result<Vec<(String, Vec<Game>)>> {
-    let groups = group(ranked(state, text).await?, per_system.clamp(1, MAX_PER_SYSTEM) as usize);
+    let groups = group(ranked(state, text).await?, PER_SYSTEM);
     let ids: Vec<i64> = groups.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
     let mut by_id: HashMap<i64, Game> =
         games(state, user, &ids).await?.into_iter().map(|g| (g.id, g)).collect();

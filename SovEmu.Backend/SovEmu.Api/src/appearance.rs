@@ -40,8 +40,6 @@ impl Background {
 pub(super) struct MusicTrack {
     /// Its id in URLs, from its file's name: `guitar-skanks-sovemu`, `green-hill-zone-masato-nakamura`.
     pub(super) id: String,
-    /// The file's own name: `Green Hill Zone(Masato Nakamura).mp3`.
-    pub(super) filename: String,
     /// From the file's name: "Green Hill Zone" from `Green Hill Zone(Masato Nakamura).mp3`,
     /// underscores read as spaces. Without the brackets, the name as it is: `title-theme.mp3`
     /// is "title-theme".
@@ -50,8 +48,6 @@ pub(super) struct MusicTrack {
     pub(super) artist: Option<String>,
     /// The track (MP3 or M4A): a URL signed for this user, served with range requests.
     pub(super) url: String,
-    /// One SovEmu ships, rather than the admin's own.
-    pub(super) builtin: bool,
 }
 
 /// The backgrounds there are, and the one chosen.
@@ -93,11 +89,9 @@ impl AppearanceQuery {
             .iter()
             .map(|t| MusicTrack {
                 id: t.id.clone(),
-                filename: t.filename.clone(),
                 title: t.title.clone(),
                 artist: t.artist.clone(),
                 url: assets.sign(user.id, &format!("/media/music/{}", t.id)),
-                builtin: t.builtin,
             })
             .collect())
     }

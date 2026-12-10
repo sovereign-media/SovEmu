@@ -39,7 +39,7 @@ pub async fn keep(
     sqlx::query(
         "INSERT INTO device_decode_times (family_id, codec, decode_ms, samples) VALUES (?, ?, ?, ?)
          ON CONFLICT (family_id, codec) DO UPDATE SET decode_ms = excluded.decode_ms,
-           samples = excluded.samples, measured_at = datetime('now')",
+           samples = excluded.samples",
     )
     .bind(device)
     .bind(codec)

@@ -250,7 +250,6 @@ pub async fn set_disc(state: &Play, user: &User, id: &str, disc: u32) -> crate::
 #[derive(Debug)]
 pub struct ActiveSession {
     pub info: SessionInfo,
-    pub user_id: i64,
     /// The player's name; none if the account has gone.
     pub username: Option<String>,
     pub started_at: f64,
@@ -268,7 +267,6 @@ pub async fn active_sessions(state: &Play) -> crate::Result<Vec<ActiveSession>> 
         .into_iter()
         .map(|s| ActiveSession {
             info: s.info(),
-            user_id: s.user_id,
             username: names.get(&s.user_id).cloned(),
             started_at: s.started_at(),
             live: s.live(),
@@ -300,8 +298,9 @@ pub struct Offer {
     pub capabilities: Option<ClientCapabilities>,
 }
 
-/// Answers a client's offer. Its capabilities are checked first and kept against the sign-in
-/// that `headers`' token belongs to, so a document the server cannot read stops the offer.
+/// Answers a client's offer. Its capabilities are checked first, so a document the server cannot
+/// read stops the offer; the codec is chosen from them, and from what the decoder of the device
+/// behind `headers`' sign-in has measured.
 pub async fn offer(
     state: &Play,
     user: &User,
@@ -313,10 +312,10 @@ pub async fn offer(
     let session = owned_session(state, user.id, id)?;
     let capabilities =
         capabilities.map(ClientCapabilities::checked).transpose().map_err(Error::bad_request)?;
-    // The sign-in the document is kept under: the device its decoder's measurements belong to.
+    // The sign-in its decoder's measurements belong to.
     let mut device = None;
     if let Some(capabilities) = &capabilities {
-        device = state.identity.keep_capabilities(headers, &capabilities.to_json()).await?;
+        device = state.identity.device_of(headers).await?;
         tracing::info!(
             session.id = id,
             client = client.as_deref().unwrap_or_default(),
@@ -324,7 +323,7 @@ pub async fn offer(
             display.width = capabilities.display.width,
             display.height = capabilities.display.height,
             display.refresh_hz = capabilities.display.refresh_hz,
-            kept = device.is_some(),
+            device = device.is_some(),
             "client capabilities"
         );
     }
@@ -440,19 +439,6 @@ fn screenshot_aspect(system: &str, png: &std::path::Path) -> Option<f64> {
     systems::by_id(system)
         .and_then(|s| s.screen_aspect())
         .or_else(|| sovemu_library::artwork::aspect(png))
-}
-
-pub async fn delete_state(state: &Play, user: &User, id: i64, slot: u32) -> crate::Result<()> {
-    check_slot(slot)?;
-    let game = fetch_game(&state.catalog, user.id, id).await?;
-    let (_, dir) = save_dirs(state, user.id, &game);
-    let state_file = dir.join(format!("slot{slot}.state"));
-    if !state_file.is_file() {
-        return Err(Error::not_found("save state"));
-    }
-    let _ = tokio::fs::remove_file(&state_file).await;
-    let _ = tokio::fs::remove_file(dir.join(format!("slot{slot}.png"))).await;
-    Ok(())
 }
 
 async fn session_request(

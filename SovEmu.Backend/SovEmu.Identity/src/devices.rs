@@ -1,7 +1,6 @@
 //! What each app sign-in calls its device, by refresh family (`sign_in_devices`): the app names
-//! it once signed in, and the admin's lists of sign-ins show it. Beside it, what a sign-in's
-//! device says it can decode (`sign_in_capabilities`): a document the server writes and reads,
-//! kept here as text. SovEmu's own tables beside oauth-as's records, which it never changes.
+//! it once signed in, and the admin's lists of sign-ins show it. SovEmu's own table beside
+//! oauth-as's records, which it never changes.
 
 use std::collections::HashMap;
 
@@ -30,7 +29,7 @@ pub(crate) fn clean(name: &str) -> Result<String> {
 pub(crate) async fn name(db: &SqlitePool, family_id: &str, name: &str) -> Result<()> {
     sqlx::query(
         "INSERT INTO sign_in_devices (family_id, name) VALUES (?, ?)
-         ON CONFLICT (family_id) DO UPDATE SET name = excluded.name, named_at = datetime('now')",
+         ON CONFLICT (family_id) DO UPDATE SET name = excluded.name",
     )
     .bind(family_id)
     .bind(name)
@@ -49,45 +48,9 @@ pub(crate) async fn names(db: &SqlitePool) -> Result<HashMap<String, String>> {
     Ok(rows.into_iter().collect())
 }
 
-/// Keeps the sign-in `family_id`'s capabilities document, replacing any it had.
-pub(crate) async fn keep_capabilities(
-    db: &SqlitePool,
-    family_id: &str,
-    document: &str,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO sign_in_capabilities (family_id, document) VALUES (?, ?)
-         ON CONFLICT (family_id) DO UPDATE
-           SET document = excluded.document, reported_at = datetime('now')",
-    )
-    .bind(family_id)
-    .bind(document)
-    .execute(db)
-    .await
-    .map_err(Error::internal)?;
-    Ok(())
-}
-
-/// Every sign-in's capabilities document, by family.
-pub(crate) async fn capabilities(db: &SqlitePool) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT family_id, document FROM sign_in_capabilities")
-            .fetch_all(db)
-            .await
-            .map_err(Error::internal)?;
-    Ok(rows.into_iter().collect())
-}
-
-/// Forgets the names and capabilities of sign-ins that have ended (no refresh token is left
-/// in their family). Returns how many names went.
+/// Forgets the names of sign-ins that have ended (no refresh token is left in their family).
+/// Returns how many went.
 pub(crate) async fn prune(db: &SqlitePool) -> Result<u64> {
-    sqlx::query(
-        "DELETE FROM sign_in_capabilities WHERE family_id NOT IN
-           (SELECT family_id FROM oauth_refresh_tokens)",
-    )
-    .execute(db)
-    .await
-    .map_err(Error::internal)?;
     Ok(sqlx::query(
         "DELETE FROM sign_in_devices WHERE family_id NOT IN
            (SELECT family_id FROM oauth_refresh_tokens)",
