@@ -48,9 +48,6 @@ impl ActiveSessionNode {
     async fn id(&self) -> ID {
         ID::from(&self.0.info.id)
     }
-    async fn user_id(&self) -> i64 {
-        self.0.user_id
-    }
     /// The player; null if the account has been deleted since.
     async fn username(&self) -> Option<&str> {
         self.0.username.as_deref()
@@ -232,7 +229,6 @@ pub(super) struct ClientStreamStats {
     pub(super) input_rtt_ms: Option<f64>,
     pub(super) input_rtt_p95_ms: Option<f64>,
     pub(super) net_rtt_ms: Option<f64>,
-    pub(super) jitter_ms: Option<f64>,
     pub(super) decode_ms: Option<f64>,
     pub(super) fps: Option<f64>,
     pub(super) kbps: Option<f64>,
@@ -260,7 +256,6 @@ impl From<(&sovemu_protocol::ClientStats, &sovemu_protocol::ClientFacts)> for Cl
             input_rtt_ms: s.input_rtt_p50_ms,
             input_rtt_p95_ms: s.input_rtt_p95_ms,
             net_rtt_ms: s.net_rtt_ms,
-            jitter_ms: s.jitter_ms,
             decode_ms: s.decode_ms,
             fps: s.fps,
             kbps: s.kbps,
@@ -439,12 +434,6 @@ pub(super) struct SessionsQuery;
 
 #[Object]
 impl SessionsQuery {
-    /// This user's running game, if any.
-    async fn current_session(&self, ctx: &Context<'_>) -> Result<Option<SessionNode>> {
-        let user = user(ctx).await?;
-        Ok(sovemu_play::sessions::current_session(&state(ctx).play, &user).map(SessionNode))
-    }
-
     /// How far the start `startId` (given to `beginSession`) has got: poll it every 250 ms
     /// until it is `READY`, with its `session`, or `FAILED`. Kept a minute after it finishes.
     async fn start_progress(&self, ctx: &Context<'_>, start_id: String) -> Result<StartStatus> {

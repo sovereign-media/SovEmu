@@ -35,7 +35,7 @@ impl sovemu_sessions::Observer for PlayLog {
             system: ended.system.to_owned(),
             core: ended.core.to_owned(),
             started_at: now - seconds,
-            ended_at: now,
+            seconds,
             end_reason: ended.reason.as_str(),
         };
         let db = self.db.clone();
@@ -51,7 +51,7 @@ struct Played {
     system: String,
     core: String,
     started_at: i64,
-    ended_at: i64,
+    seconds: i64,
     end_reason: &'static str,
 }
 
@@ -60,8 +60,8 @@ impl Played {
         // The game may have left the library while it was played: its row keeps title and system.
         sqlx::query(
             "INSERT INTO play_sessions
-               (user_id, game_id, title, system, core, started_at, ended_at, seconds, end_reason)
-             VALUES (?, (SELECT id FROM library_games WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)",
+               (user_id, game_id, title, system, core, started_at, seconds, end_reason)
+             VALUES (?, (SELECT id FROM library_games WHERE id = ?), ?, ?, ?, ?, ?, ?)",
         )
         .bind(self.user_id)
         .bind(self.game_id)
@@ -69,8 +69,7 @@ impl Played {
         .bind(&self.system)
         .bind(&self.core)
         .bind(self.started_at)
-        .bind(self.ended_at)
-        .bind(self.ended_at - self.started_at)
+        .bind(self.seconds)
         .bind(self.end_reason)
         .execute(db)
         .await?;
@@ -196,7 +195,7 @@ mod tests {
             system: system.into(),
             core: "core".into(),
             started_at,
-            ended_at: started_at + seconds,
+            seconds,
             end_reason: "stopped",
         }
     }

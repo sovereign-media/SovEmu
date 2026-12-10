@@ -72,7 +72,7 @@ held 59.93 fps over 300 frames with no resyncs.
 - [x] Games needing attention (`/admin/attention/`): games without information or box art,
       duplicates (the same title and tags twice in a system), games missing a disc (the scan
       keeps `games.missing_parts`) and the files no system plays (`scan_skipped`, migration
-      0025), each counted per system, and a game looked up again on its own (`lookUpGame`)
+      0025), each counted per system
 - [x] Shared collections (`/admin/collections/`): an admin's collections for everyone, on every
       Home beside each user's own (`sharedCollections`; one table, `collections.user_id` null),
       filled from a game's panel; declared as `SovEmu__Collections__<n>__Name`

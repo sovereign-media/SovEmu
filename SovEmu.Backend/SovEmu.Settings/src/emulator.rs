@@ -129,7 +129,7 @@ pub async fn remember(
     let result = sqlx::query(
         "INSERT INTO core_options (core, options, categories) VALUES (?, ?, ?)
          ON CONFLICT(core) DO UPDATE SET options = excluded.options,
-           categories = excluded.categories, updated_at = datetime('now')",
+           categories = excluded.categories",
     )
     .bind(core_name(core))
     .bind(serde_json::to_string(options).unwrap_or_default())
@@ -332,8 +332,7 @@ pub async fn set_run_ahead(
             }
             sqlx::query(
                 "INSERT INTO system_run_ahead (system, frames) VALUES (?, ?)
-                 ON CONFLICT(system) DO UPDATE SET frames = excluded.frames,
-                   updated_at = datetime('now')",
+                 ON CONFLICT(system) DO UPDATE SET frames = excluded.frames",
             )
             .bind(system.id)
             .bind(i64::from(frames))
@@ -467,8 +466,7 @@ pub async fn put_settings(
             Some(v) => {
                 sqlx::query(
                     "INSERT INTO system_settings (system, key, value) VALUES (?, ?, ?)
-                     ON CONFLICT(system, key) DO UPDATE SET value = excluded.value,
-                       updated_at = datetime('now')",
+                     ON CONFLICT(system, key) DO UPDATE SET value = excluded.value",
                 )
                 .bind(system.id)
                 .bind(key)

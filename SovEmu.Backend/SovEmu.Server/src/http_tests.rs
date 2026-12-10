@@ -404,8 +404,10 @@ const SETUP: &str = "mutation($u: String!, $p: String!) { setup(username: $u, pa
 const VIEWER: &str = "{ viewer { setupRequired user { username isAdmin } } }";
 const SYSTEMS: &str = "{ systems { id name gameCount playable rendering } }";
 const GAMES: &str = "query($id: ID!) { system(id: $id) { games {
-    id title fileTitle tags lastPlayedAt playCount media mediaUrl(kind: THUMB) description
-    developer releaseDate rating players patch } } }";
+    id title fileTitle tags lastPlayedAt playCount mediaUrl(kind: THUMB) description
+    developer releaseDate rating players patch
+    image: mediaUrl(kind: IMAGE) marquee: mediaUrl(kind: MARQUEE) video: mediaUrl(kind: VIDEO)
+    } } }";
 const BEGIN: &str = "mutation($game: Int!, $start: String!, $slot: Int) {
     beginSession(gameId: $game, startId: $start, slot: $slot) { phase } }";
 const PROGRESS: &str =
@@ -638,15 +640,18 @@ async fn browses_the_library() {
     );
 
     let games = h.games("nes").await;
-    assert_eq!(games[0]["media"], json!([]), "the artwork beside the ROM is not read");
-    assert_eq!(games[0]["mediaUrl"], Value::Null);
+    assert_eq!(games[0]["mediaUrl"], Value::Null, "the artwork beside the ROM is not read");
     h.give_box_art(&[0u8; 2048]).await;
     let games = h.games("nes").await;
     assert_eq!(games[0]["title"], "Test Game");
     assert_eq!(games[0]["tags"], json!(["USA"]));
     assert_eq!(games[0]["lastPlayedAt"], Value::Null);
     assert_eq!(games[0]["playCount"], 0);
-    assert_eq!(games[0]["media"], json!(["THUMB"]));
+    assert_eq!(
+        ["image", "marquee", "video"].map(|k| games[0][k].is_null()),
+        [true; 3],
+        "the box art alone"
+    );
     let id = games[0]["id"].as_i64().unwrap();
     // Files are at signed URLs (assets.rs): for this user, for a while, no cookie needed.
     let url = games[0]["mediaUrl"].as_str().unwrap().to_owned();
@@ -726,9 +731,6 @@ async fn runs_a_game_session_in_a_worker() {
     assert!(core.starts_with("fceumm_libretro."), "{core}");
     assert!(options.contains("sovemu_test_pattern"), "{options}");
 
-    let current = h.ok("{ currentSession { id connected } }", json!({})).await;
-    assert_eq!(current["currentSession"]["id"], sid.as_str());
-
     // Admins see it on the sessions page; nothing is streamed yet, so no pipeline or health.
     let active = "{ activeSessions { id username title system core connected startedAt client pipeline { videoCodec } health { fps } clientStats { fps } } }";
     let listed = h.ok(active, json!({})).await["activeSessions"].clone();
@@ -746,8 +748,8 @@ async fn runs_a_game_session_in_a_worker() {
     let offer = "mutation($id: ID!) { sessionOffer(id: $id, sdp: \"not sdp\") }";
     assert_eq!(h.err(offer, json!({"id": sid})).await.0, "BAD_REQUEST");
 
-    // An offer carries what the client can decode: the whole document, checked before the SDP
-    // and kept against the sign-in. One of another version asks the player to update.
+    // An offer carries what the client can decode: the whole document, checked before the SDP.
+    // One of another version asks the player to update.
     let offer = "mutation($id: ID!, $c: ClientCapabilitiesInput) { sessionOffer(id: $id, sdp: \"not sdp\", client: \"android 1.4.0 (Mi TV)\", capabilities: $c) }";
     let document = json!({
         "version": 1,
@@ -758,29 +760,19 @@ async fn runs_a_game_session_in_a_worker() {
         ],
         "display": {"width": 3840, "height": 2160, "refreshHz": 59.94},
     });
-    let kept = "{ signIns { capabilities { version videoDecoders { codec hardware lowLatency name } display { width height refreshHz } } } }";
-    let stored = |v: Value| v["signIns"][0]["capabilities"].clone();
-    assert_eq!(stored(h.ok(kept, json!({})).await), Value::Null, "nothing reported yet");
     let mut newer = document.clone();
     newer["version"] = json!(2);
     let (code, message) = h.err(offer, json!({"id": sid, "c": newer})).await;
     assert_eq!(code, "BAD_REQUEST");
     assert!(message.contains("version 2") && message.ends_with("Update the app."), "{message}");
-    assert_eq!(stored(h.ok(kept, json!({})).await), Value::Null, "a refused document is not kept");
     let (code, message) = h.err(offer, json!({"id": sid, "c": document})).await;
     assert_eq!(code, "BAD_REQUEST");
     assert!(!message.contains("capabilities"), "the SDP is what is wrong now: {message}");
-    let mut expected = document.clone();
-    expected["videoDecoders"][1]["name"] = json!("c2.amlogic.avc.decoder");
-    expected["videoDecoders"][2]["name"] = Value::Null;
-    assert_eq!(stored(h.ok(kept, json!({})).await), expected);
 
     // What a device's decoder measures is kept by sign-in and codec, the latest replacing the
     // last, and read back for the next offer's choice of codec.
-    let family: String = sqlx::query_scalar("SELECT family_id FROM sign_in_capabilities")
-        .fetch_one(&h.state.db)
-        .await
-        .unwrap();
+    let sign_ins = h.ok("{ signIns { id } }", json!({})).await;
+    let family = sign_ins["signIns"][0]["id"].as_str().unwrap().to_owned();
     sovemu_play::decode_times::keep(&h.state.db, &family, "h264", 23.0, 20).await.unwrap();
     sovemu_play::decode_times::keep(&h.state.db, &family, "h264", 21.5, 40).await.unwrap();
     sovemu_play::decode_times::keep(&h.state.db, &family, "vp8", 7.0, 20).await.unwrap();
@@ -798,7 +790,6 @@ async fn runs_a_game_session_in_a_worker() {
     let saves = "query($id: Int!) { game(id: $id) { saves { slot savedAt screenshotUrl } autoSave { slot } } }";
     let save = "mutation($s: ID!, $slot: Int!) { saveState(sessionId: $s, slot: $slot) }";
     let load = "mutation($s: ID!, $slot: Int!) { loadState(sessionId: $s, slot: $slot) }";
-    let delete = "mutation($g: Int!, $slot: Int!) { deleteSave(gameId: $g, slot: $slot) }";
     assert_eq!(h.ok(saves, json!({"id": id})).await["game"]["saves"], json!([]));
     h.ok(save, json!({"s": sid, "slot": 2})).await;
     let game = h.ok(saves, json!({"id": id})).await["game"].clone();
@@ -816,9 +807,6 @@ async fn runs_a_game_session_in_a_worker() {
     let screenshot = h.signed(1, &format!("/media/games/{id}/saves/2"));
     assert_eq!(h.call("GET", &screenshot, None).await.0, StatusCode::NOT_FOUND);
     assert!(h.dir.join("saves/1/nes/states/Test Game (USA)/slot2.state").is_file());
-    h.ok(delete, json!({"g": id, "slot": 2})).await;
-    assert_eq!(h.ok(saves, json!({"id": id})).await["game"]["saves"], json!([]));
-    assert_eq!(h.err(delete, json!({"g": id, "slot": 2})).await.0, "NOT_FOUND");
 
     // Cheats: added, toggled and removed while the game runs (each change reaches the worker).
     let add = "mutation($g: Int!, $c: String!, $d: String!) { addCheat(gameId: $g, code: $c, description: $d) { id code enabled } }";
@@ -855,7 +843,6 @@ async fn runs_a_game_session_in_a_worker() {
     let stop = "mutation($id: ID!) { stopSession(id: $id) }";
     h.ok(stop, json!({"id": second})).await;
     assert_eq!(h.state.workers.count(), 0);
-    assert_eq!(h.ok("{ currentSession { id } }", json!({})).await["currentSession"], Value::Null);
     assert_eq!(h.err(stop, json!({"id": sid})).await.0, "NOT_FOUND");
 }
 
@@ -896,8 +883,7 @@ async fn begins_a_game_and_names_it_once_ready() {
     let session = &status["session"];
     assert_eq!(session["core"], "SovEmu Test Core");
     assert_eq!((session["width"].clone(), session["height"].clone()), (json!(256), json!(224)));
-    let current = h.ok("{ currentSession { id } }", json!({})).await;
-    assert_eq!(current["currentSession"]["id"], session["id"]);
+    assert!(h.state.workers.get(session["id"].as_str().unwrap()).is_some());
 
     // A start id clients cannot use, and a slot out of range, are refused before anything starts.
     assert_eq!(h.err(begin, json!({"game": id, "start": "short"})).await.0, "BAD_REQUEST");
@@ -1149,7 +1135,7 @@ async fn asks_again_about_games_not_found_once_a_service_is_added() {
 
 /// Runs the downloads as an admin asks, and waits for the run to end: the downloads' progress.
 async fn run_downloads(h: &mut Harness) -> Value {
-    let runs = "{ jobRuns(job: DOWNLOADS) { id outcome } }";
+    let runs = "{ jobRuns(job: DOWNLOADS) { outcome } }";
     let before = h.ok(runs, json!({})).await["jobRuns"].as_array().map_or(0, Vec::len);
     h.ok("mutation { runJob(job: DOWNLOADS) { name } }", json!({})).await;
     for _ in 0..200 {
@@ -1358,7 +1344,12 @@ async fn fetches_metadata_from_screenscraper_with_detailed_progress() {
     assert_eq!(gba[0]["description"], "From ScreenScraper");
     assert_eq!(gba[0]["developer"], "Dev Co");
     assert_eq!(gba[0]["players"], "2");
-    assert_eq!(gba[0]["media"], json!(["IMAGE", "THUMB", "MARQUEE", "VIDEO"]));
+    assert_eq!(
+        ["mediaUrl", "image", "marquee", "video"].map(|k| gba[0][k].is_string()),
+        [true; 4],
+        "{}",
+        gba[0]
+    );
     let gba_id = gba[0]["id"].as_i64().unwrap();
     for picture in ["box", "shot", "marquee"] {
         let kept = std::fs::read(h.dir.join(format!("artwork/games/{gba_id}/{picture}.webp")));
@@ -2658,7 +2649,7 @@ async fn favourites_and_collections() {
     let home = h.ok("{ home { favourites { id } } }", json!({})).await;
     assert_eq!(home["home"]["favourites"], json!([]));
 
-    // A collection: created, named once, filled, renamed, emptied, deleted.
+    // A collection: created, named once, filled, emptied, deleted.
     let made = h
         .ok(
             r#"mutation { createCollection(name: "  Co-op   night ") { id name gameCount } }"#,
@@ -2683,15 +2674,13 @@ async fn favourites_and_collections() {
     let game =
         h.ok("query($id: Int!) { game(id: $id) { collectionIds } }", json!({"id": id})).await;
     assert_eq!(game["game"]["collectionIds"], json!([cid]));
-    h.ok(r#"mutation($c: Int!) { renameCollection(id: $c, name: "Weekend") }"#, json!({"c": cid}))
-        .await;
     h.ok(
         "mutation($c: Int!, $g: Int!) { setInCollection(collectionId: $c, gameId: $g, member: false) }",
         json!({"c": cid, "g": id}),
     )
     .await;
     let list = h.ok("{ collections { name gameCount } }", json!({})).await;
-    assert_eq!(list["collections"], json!([{"name": "Weekend", "gameCount": 0}]));
+    assert_eq!(list["collections"], json!([{"name": "Co-op night", "gameCount": 0}]));
     h.ok("mutation($c: Int!) { deleteCollection(id: $c) }", json!({"c": cid})).await;
     assert_eq!(h.ok("{ collections { id } }", json!({})).await["collections"], json!([]));
     let (code, _) =
@@ -2700,44 +2689,31 @@ async fn favourites_and_collections() {
 }
 
 #[tokio::test]
-async fn search_spans_every_system() {
-    let mut h = Harness::new("search", false).await;
-    h.sign_up_admin().await;
-    h.games("nes").await;
-
-    let q = r#"query($t: String!) { search(text: $t) { title system favourite } }"#;
-    let found = h.ok(q, json!({"t": "  TEST  game "})).await;
-    assert_eq!(
-        found["search"],
-        json!([{"title": "Test Game", "system": "nes", "favourite": false}])
-    );
-    let found = h.ok(q, json!({"t": "other"})).await;
-    assert_eq!(found["search"][0]["system"], "gba", "another system's games too");
-    assert_eq!(h.ok(q, json!({"t": "test zelda"})).await["search"], json!([]), "every word");
-    assert_eq!(h.ok(q, json!({"t": "   "})).await["search"], json!([]), "blank");
-}
-
-#[tokio::test]
 async fn search_by_system_gives_a_row_per_system_best_first() {
     let mut h = Harness::new("search-by-system", false).await;
     h.sign_up_admin().await;
     h.games("nes").await;
 
-    let q = r#"query($t: String!, $n: Int) {
-        searchBySystem(text: $t, perSystem: $n) { system games { title system } }
+    let q = r#"query($t: String!) {
+        searchBySystem(text: $t) { system games { title system favourite } }
     }"#;
     // "Other" and "Test Game" both hold the word; at the same rank, by title.
     assert_eq!(
-        h.ok(q, json!({"t": "e", "n": 1})).await["searchBySystem"],
+        h.ok(q, json!({"t": "e"})).await["searchBySystem"],
         json!([
-            {"system": "gba", "games": [{"title": "Other", "system": "gba"}]},
-            {"system": "nes", "games": [{"title": "Test Game", "system": "nes"}]},
+            {"system": "gba", "games": [{"title": "Other", "system": "gba", "favourite": false}]},
+            {"system": "nes", "games": [{"title": "Test Game", "system": "nes", "favourite": false}]},
         ])
     );
-    // A system with no match has no row.
-    let found = h.ok(q, json!({"t": "test game"})).await;
+    // A system with no match has no row; case and spacing do not matter.
+    let found = h.ok(q, json!({"t": "  TEST  game "})).await;
     assert_eq!(found["searchBySystem"].as_array().unwrap().len(), 1);
     assert_eq!(found["searchBySystem"][0]["system"], "nes");
+    assert_eq!(
+        h.ok(q, json!({"t": "test zelda"})).await["searchBySystem"],
+        json!([]),
+        "every word"
+    );
     assert_eq!(h.ok(q, json!({"t": "   "})).await["searchBySystem"], json!([]), "blank");
 }
 
@@ -3060,7 +3036,7 @@ async fn backgrounds_and_system_photos_are_served_and_the_admin_chooses() {
 async fn menu_music_is_served_signed_and_streams_by_range() {
     let mut h = Harness::new("music", false).await;
     h.sign_up_admin().await;
-    let music = "{ menuMusic { id filename title artist url builtin } }";
+    let music = "{ menuMusic { id title artist url } }";
 
     // None until the built-in artwork folder holds one (the harness's starts empty).
     assert_eq!(h.ok(music, json!({})).await["menuMusic"], json!([]));
@@ -3075,10 +3051,7 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
     h.ok("mutation { scanLibrary { found } }", json!({})).await;
     let tracks = h.ok(music, json!({})).await["menuMusic"].clone();
     assert_eq!(tracks.as_array().unwrap().len(), 6);
-    assert_eq!(
-        (tracks[2]["id"].clone(), tracks[2]["builtin"].clone()),
-        (json!("guitar-skanks-sovemu"), json!(true))
-    );
+    assert_eq!(tracks[2]["id"], "guitar-skanks-sovemu");
     let url = tracks[2]["url"].as_str().unwrap().to_owned();
     assert!(
         url.starts_with("/media/music/guitar-skanks-sovemu?") && url.contains("Sov-Signature=")
@@ -3119,23 +3092,13 @@ async fn menu_music_is_served_signed_and_streams_by_range() {
         .unwrap()
         .iter()
         .skip(5)
-        .map(|t| (t["id"].clone(), t["filename"].clone(), t["title"].clone(), t["artist"].clone()))
+        .map(|t| (t["id"].clone(), t["title"].clone(), t["artist"].clone()))
         .collect();
     assert_eq!(
         playlist,
         [
-            (
-                json!("shadowed-sovemu"),
-                json!("Shadowed(SovEmu).mp3"),
-                json!("Shadowed"),
-                json!("SovEmu")
-            ),
-            (
-                json!("title-theme-ann-lee"),
-                json!("Title_Theme(Ann Lee).m4a"),
-                json!("Title Theme"),
-                json!("Ann Lee")
-            ),
+            (json!("shadowed-sovemu"), json!("Shadowed"), json!("SovEmu")),
+            (json!("title-theme-ann-lee"), json!("Title Theme"), json!("Ann Lee")),
         ]
     );
     let (status, body, _) = h.get_raw(tracks[6]["url"].as_str().unwrap()).await;
@@ -3257,7 +3220,7 @@ async fn decorations_come_from_the_chosen_set_and_are_served() {
     }
     h.state.catalog.reload_decorations();
 
-    let q = "query($id: Int!) { game(id: $id) { decoration { url set width height left right top bottom } } }";
+    let q = "query($id: Int!) { game(id: $id) { decoration { url width height left right top bottom } } }";
     let id = h.games("nes").await[0]["id"].as_i64().unwrap();
     let decoration = h.ok(q, json!({"id": id})).await["game"]["decoration"].clone();
     let url = decoration["url"].as_str().unwrap();
@@ -3265,9 +3228,8 @@ async fn decorations_come_from_the_chosen_set_and_are_served() {
         url.starts_with(
             "/media/decorations/arcade/games/nes/Test%20Game%20%28USA%29.png?Sov-UserId=1&"
         ),
-        "signed: {url}"
+        "signed, from the chosen set: {url}"
     );
-    assert_eq!(decoration["set"], "arcade");
     // No .info of its own: the image's largest centred 4:3 window.
     assert_eq!((decoration["width"].clone(), decoration["left"].clone()), (json!(1280), json!(0)));
     assert_eq!(h.call("GET", decoration["url"].as_str().unwrap(), None).await.0, StatusCode::OK);
@@ -3285,7 +3247,7 @@ async fn decorations_come_from_the_chosen_set_and_are_served() {
     let report = h
         .ok(
             "{ decorations { default folders sets { name builtin hasDefault systems games } \
-             systems { system { id } set perSystem preview { set url } } } }",
+             systems { system { id } set perSystem preview { url } } } }",
             json!({}),
         )
         .await["decorations"]
@@ -3370,7 +3332,6 @@ const ADMIN_ONLY: &[&str] = &[
     "{ logs { enabled } }",
     "{ gamesNeedingAttention(kind: DUPLICATE) { path } }",
     "{ attentionCounts { count } }",
-    "mutation { lookUpGame(gameId: 1) { running } }",
     "mutation { retryFailures }",
     "{ backups { dir } }",
     "{ thirdPartyNotices { server { id } } }",
@@ -3478,13 +3439,7 @@ async fn one_users_sessions_saves_and_lists_are_not_anothers() {
         h.ok("{ home { recent { id } favourites { id } } }", json!({})).await["home"],
         json!({"recent": [], "favourites": []})
     );
-    let delete_save = "mutation($g: Int!) { deleteSave(gameId: $g, slot: 2) }";
-    assert_eq!(h.err(delete_save, json!({"g": game})).await.0, "NOT_FOUND");
     for (doc, vars) in [
-        (
-            "mutation($c: Int!) { renameCollection(id: $c, name: \"Ours\") }",
-            json!({"c": collection}),
-        ),
         ("mutation($c: Int!) { deleteCollection(id: $c) }", json!({"c": collection})),
         (set_in, json!({"c": collection, "g": game, "m": false})),
         (
@@ -3598,7 +3553,7 @@ async fn admins_see_the_streaming_settings_and_test_a_connection() {
     // could use is listed, as it would run, working or with why not.
     let test = h
         .ok(
-            "{ streaming { encoderTest { tookMs budgetMs note testedAt encoders { codec encoder hardware threads works error timings { width height frames meanMs p95Ms } } } } }",
+            "{ streaming { encoderTest { tookMs budgetMs note testedAt encoders { codec encoder hardware threads works error timings { width height meanMs p95Ms } } } } }",
             json!({}),
         )
         .await["streaming"]["encoderTest"]
@@ -3702,8 +3657,6 @@ async fn save_slots_are_checked() {
         );
     }
     assert_eq!(h.err(load, json!({"s": sid, "slot": 10})).await.0, "BAD_REQUEST");
-    let delete = "mutation($g: Int!, $slot: Int!) { deleteSave(gameId: $g, slot: $slot) }";
-    assert_eq!(h.err(delete, json!({"g": game, "slot": 10})).await.0, "BAD_REQUEST");
     h.ok(save, json!({"s": sid, "slot": 9})).await;
 }
 
@@ -4033,7 +3986,7 @@ async fn a_tv_sends_people_to_the_web_clients_page_to_approve_its_code() {
 async fn apps_learn_where_to_sign_in_from_the_api() {
     let mut h = Harness::new("bootstrap", false).await;
     let query = "{ bootstrapConfig { signInAvailable address issuer webClientId deviceClientId \
-                 mobileClientId mobileRedirectUri nativeClientId tokenEndpoint revocationEndpoint \
+                 mobileClientId mobileRedirectUri tokenEndpoint revocationEndpoint \
                  deviceAuthorizationEndpoint verificationUri passwordEndpoint } }";
     let body = json!({"query": query});
     let ask = |h: &Harness, host: &'static str| {
@@ -4063,8 +4016,6 @@ async fn apps_learn_where_to_sign_in_from_the_api() {
             "deviceClientId": "sovemu-native",
             "mobileClientId": "sovemu-mobile",
             "mobileRedirectUri": "media.sovereign.sovemu:/oauth2redirect",
-            // The device client's id by its old name, for apps from before.
-            "nativeClientId": "sovemu-native",
             "tokenEndpoint": "http://sovemu.test/oauth/token",
             "revocationEndpoint": "http://sovemu.test/oauth/revoke",
             "deviceAuthorizationEndpoint": "http://sovemu.test/oauth/device_authorization",
@@ -4314,24 +4265,6 @@ async fn admins_see_the_games_needing_attention_and_look_one_up_again() {
             .contains(&json!({"kind": "DUPLICATE", "system": "gba", "count": 2})),
         "{counts}"
     );
-
-    let game = duplicates[0]["gameId"].as_i64().unwrap();
-    // The scan started a lookup in the background, and another is refused (CONFLICT) while it
-    // runs. On a loaded machine it may not even have started yet, so ask until it is let in
-    // rather than guessing how long it takes.
-    let look_up = "mutation ($id: Int!) { lookUpGame(gameId: $id) { total } }";
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        let (_, errors) = h.gql(look_up, json!({"id": game})).await;
-        if errors.is_null() {
-            break;
-        }
-        let busy = errors[0]["extensions"]["code"] == "CONFLICT";
-        assert!(busy && std::time::Instant::now() < deadline, "{look_up}: {errors}");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let (code, _) = h.err(look_up, json!({"id": 99_999})).await;
-    assert_eq!(code, "NOT_FOUND");
 }
 
 #[tokio::test]

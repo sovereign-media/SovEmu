@@ -332,32 +332,43 @@ fn every_query_names_only_its_own_crates_tables() {
 
 #[test]
 fn every_table_has_an_owner() {
-    let migrations = workspace().join("SovEmu.Db/migrations");
-    let owners: BTreeSet<&str> =
-        sovemu_db::OWNERS.iter().chain(sovemu_db::VIEWS).map(|(t, _)| *t).collect();
-    let mut missing = Vec::new();
-    for entry in std::fs::read_dir(&migrations).unwrap().flatten() {
-        let sql = std::fs::read_to_string(entry.path()).unwrap();
+    let mut files: Vec<_> = std::fs::read_dir(workspace().join("SovEmu.Db/migrations"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    // The tables and views the migrations leave, in the order they run.
+    let mut tables = BTreeSet::new();
+    for path in files {
+        let sql = std::fs::read_to_string(path).unwrap();
         let words: Vec<&str> = sql
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .filter(|w| !w.is_empty())
             .collect();
-        for w in words.windows(3) {
-            let table = match w {
-                ["CREATE", "TABLE" | "VIEW", t] if *t != "IF" => *t,
-                _ => continue,
+        for (i, w) in words.windows(2).enumerate() {
+            // The name after `CREATE TABLE` or `DROP TABLE`, past `IF NOT EXISTS` / `IF EXISTS`.
+            let rest = &words[i + 2..];
+            let name = match rest {
+                ["IF", "NOT", "EXISTS", t, ..] | ["IF", "EXISTS", t, ..] | [t, ..] => t.to_string(),
+                [] => continue,
             };
-            if !owners.contains(table) {
-                missing.push(table.to_owned());
-            }
-        }
-        for w in words.windows(6) {
-            if let ["CREATE", "TABLE", "IF", "NOT", "EXISTS", t] = w
-                && !owners.contains(t)
-            {
-                missing.push((*t).to_owned());
+            match w {
+                ["CREATE", "TABLE" | "VIEW"] => {
+                    tables.insert(name);
+                }
+                ["DROP", "TABLE" | "VIEW"] => {
+                    tables.remove(&name);
+                }
+                _ => {}
             }
         }
     }
+    let owners: BTreeSet<&str> =
+        sovemu_db::OWNERS.iter().chain(sovemu_db::VIEWS).map(|(t, _)| *t).collect();
+    let tables: BTreeSet<&str> = tables.iter().map(String::as_str).collect();
+    let missing: Vec<_> = tables.difference(&owners).collect();
     assert!(missing.is_empty(), "tables without an owner in sovemu_db::OWNERS: {missing:?}");
+    let gone: Vec<_> = owners.difference(&tables).collect();
+    assert!(gone.is_empty(), "sovemu_db::OWNERS names tables no migration leaves: {gone:?}");
 }

@@ -63,7 +63,6 @@ pub const OWNERS: &[(&str, &str)] = &[
     ("oauth_device_grants", "sovemu-identity"),
     ("oauth_revocation_barriers", "sovemu-identity"),
     ("sign_in_devices", "sovemu-identity"),
-    ("sign_in_capabilities", "sovemu-identity"),
     // The library as players see it.
     ("games", "sovemu-catalog"),
     ("game_discs", "sovemu-catalog"),

@@ -312,9 +312,6 @@ impl MediaKind {
             Self::Video => "video",
         }
     }
-    fn parse(s: &str) -> Option<Self> {
-        [Self::Image, Self::Thumb, Self::Marquee, Self::Video].into_iter().find(|k| k.name() == s)
-    }
 }
 
 /// A game in the library, with this user's play history and saves.
@@ -420,10 +417,6 @@ impl GameNode {
     /// How many discs (1 for most games): a multi-disc game is one entry, its discs changed in play.
     async fn discs(&self) -> i32 {
         self.0.discs as i32
-    }
-    /// The artwork and video it has.
-    async fn media(&self) -> Vec<MediaKind> {
-        self.0.media.split(',').filter_map(MediaKind::parse).collect()
     }
     /// Where to load a kind of artwork from, if the game has it: a URL signed for this user
     /// (valid `SovEmu__Assets__UrlHours`; ask again for a fresh one). With `width` (the box it is
@@ -685,10 +678,6 @@ impl DecorationNode {
     async fn right(&self) -> u32 {
         self.0.window.right
     }
-    /// The set it comes from (`sovemu` is the built-in one).
-    async fn set(&self) -> &str {
-        &self.0.set
-    }
 }
 
 #[Object(name = "Collection")]
@@ -765,36 +754,13 @@ impl LibraryQuery {
     }
 
     /// Games from every system matching every word of `text` (title, file title, developer,
-    /// publisher or genre; case and accents ignored), best first: titles starting with it,
-    /// then titles holding every word, then the rest. At most `limit` (default 48, up to 200).
-    async fn search(
-        &self,
-        ctx: &Context<'_>,
-        text: String,
-        limit: Option<i32>,
-    ) -> Result<Vec<GameNode>> {
+    /// publisher or genre; case and accents ignored), a group per system for a search page's
+    /// rows: each the system's best 20, best first (titles starting with it, then titles holding
+    /// every word, then the rest), and the systems in the order of their best match. No group
+    /// for a system with no match; none for a blank query.
+    async fn search_by_system(&self, ctx: &Context<'_>, text: String) -> Result<Vec<SearchGroup>> {
         let user = user(ctx).await?;
-        let limit = limit.map_or(sovemu_catalog::search::DEFAULT_LIMIT, |n| n.max(1) as u32);
-        Ok(sovemu_catalog::search::search(&state(ctx).catalog, &user, &text, limit)
-            .await
-            .api()?
-            .into_iter()
-            .map(GameNode)
-            .collect())
-    }
-    /// The same matches as `search`, a group per system for a search page's rows: each the
-    /// system's best `perSystem` (default 20, up to 50), best first, and the systems in the
-    /// order of their best match. No group for a system with no match; none for a blank query.
-    async fn search_by_system(
-        &self,
-        ctx: &Context<'_>,
-        text: String,
-        per_system: Option<i32>,
-    ) -> Result<Vec<SearchGroup>> {
-        let user = user(ctx).await?;
-        let per_system =
-            per_system.map_or(sovemu_catalog::search::DEFAULT_PER_SYSTEM, |n| n.max(1) as u32);
-        Ok(sovemu_catalog::search::search_by_system(&state(ctx).catalog, &user, &text, per_system)
+        Ok(sovemu_catalog::search::search_by_system(&state(ctx).catalog, &user, &text)
             .await
             .api()?
             .into_iter()
@@ -877,14 +843,6 @@ impl LibraryMutation {
             .map(|c| CollectionNode(c, None))
     }
 
-    async fn rename_collection(&self, ctx: &Context<'_>, id: i64, name: String) -> Result<bool> {
-        let user = user(ctx).await?;
-        sovemu_catalog::collections::rename(&state(ctx).catalog, Owner::User(user.id), id, &name)
-            .await
-            .api()?;
-        Ok(true)
-    }
-
     async fn delete_collection(&self, ctx: &Context<'_>, id: i64) -> Result<bool> {
         let user = user(ctx).await?;
         sovemu_catalog::collections::delete(&state(ctx).catalog, Owner::User(user.id), id)
@@ -912,13 +870,6 @@ impl LibraryMutation {
         .await
         .api()?;
         Ok(member)
-    }
-
-    /// Deletes a save state (and its screenshot).
-    async fn delete_save(&self, ctx: &Context<'_>, game_id: i64, slot: u32) -> Result<bool> {
-        let user = user(ctx).await?;
-        sovemu_play::sessions::delete_state(&state(ctx).play, &user, game_id, slot).await.api()?;
-        Ok(true)
     }
 
     /// Adds a cheat (on) for a game; returns the game's cheats. A running session gets it.

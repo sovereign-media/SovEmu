@@ -69,9 +69,6 @@ pub(super) struct SignInNode {
     /// What the app calls its device (`nameDevice`); null for a browser, or an app that has not
     /// said.
     pub(super) device: Option<String>,
-    /// What its device says it can decode and show, from its latest `sessionOffer`; null until
-    /// it has started a stream with one, or if what is kept is of another version.
-    pub(super) capabilities: Option<sovemu_play::capabilities::ClientCapabilities>,
 }
 
 fn unix(t: std::time::SystemTime) -> f64 {
@@ -100,10 +97,6 @@ impl SignInNode {
             last_used_at: unix(s.last_used_at),
             expires_at: s.expires_at.map(unix),
             device: s.device,
-            capabilities: s
-                .capabilities
-                .as_deref()
-                .and_then(sovemu_play::capabilities::ClientCapabilities::from_json),
         }
     }
 }
@@ -149,9 +142,6 @@ pub(super) struct BootstrapConfig {
     pub(super) mobile_client_id: Option<String>,
     /// Where the mobile client's sign-in comes back to, the apps' own scheme.
     pub(super) mobile_redirect_uri: Option<String>,
-    /// The device client's id, by its old name.
-    #[graphql(deprecation = "Use deviceClientId.")]
-    pub(super) native_client_id: Option<String>,
     pub(super) authorization_endpoint: Option<String>,
     pub(super) token_endpoint: Option<String>,
     pub(super) revocation_endpoint: Option<String>,
@@ -235,7 +225,6 @@ impl AccountsQuery {
             device_client_id: config.as_ref().map(|c| c.device_client_id.clone()),
             mobile_client_id: config.as_ref().map(|c| c.mobile_client_id.clone()),
             mobile_redirect_uri: config.as_ref().map(|c| c.mobile_redirect_uri.clone()),
-            native_client_id: config.as_ref().map(|c| c.device_client_id.clone()),
             authorization_endpoint: config.as_ref().map(|c| c.authorization_endpoint.clone()),
             token_endpoint: config.as_ref().map(|c| c.token_endpoint.clone()),
             revocation_endpoint: config.as_ref().map(|c| c.revocation_endpoint.clone()),

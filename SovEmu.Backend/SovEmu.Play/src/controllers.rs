@@ -190,7 +190,7 @@ pub async fn save_default(
     sqlx::query(
         "INSERT INTO controller_defaults (controller, system, name, bindings) VALUES (?, ?, ?, ?)
          ON CONFLICT(controller, system) DO UPDATE SET name = excluded.name,
-           bindings = excluded.bindings, updated_at = datetime('now')",
+           bindings = excluded.bindings",
     )
     .bind(controller)
     .bind(&system)
@@ -255,7 +255,7 @@ pub async fn save(
         "INSERT INTO controller_mappings (user_id, controller, system, name, bindings)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(user_id, controller, system) DO UPDATE SET name = excluded.name,
-           bindings = excluded.bindings, updated_at = datetime('now')",
+           bindings = excluded.bindings",
     )
     .bind(user.id)
     .bind(controller)

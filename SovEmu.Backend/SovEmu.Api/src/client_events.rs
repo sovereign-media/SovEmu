@@ -107,7 +107,7 @@ pub(super) struct ClientEvent {
 /// Errors older than this many days are not asked for: the window is a day, a week or a month.
 const MAX_DAYS: i32 = 90;
 /// A group's events, at most.
-const MAX_EVENTS: i32 = 200;
+const EVENTS: u32 = 50;
 
 /// The start of the last `days` days, as Unix seconds.
 fn since(days: i32) -> Result<i64> {
@@ -147,24 +147,26 @@ impl ClientEventsQuery {
             .collect())
     }
 
-    /// Admins: one group's client errors in the last `days` days, newest first (at most
-    /// `limit`, up to 200).
+    /// Admins: one group's client errors in the last `days` days, newest first (at most [`EVENTS`]).
     async fn client_events(
         &self,
         ctx: &Context<'_>,
         kind: ClientEventKind,
         client: String,
         #[graphql(default = 7)] days: i32,
-        #[graphql(default = 50)] limit: i32,
     ) -> Result<Vec<ClientEvent>> {
         admin(ctx).await?;
         let state = state(ctx);
-        let limit = limit.clamp(1, MAX_EVENTS) as u32;
-        let rows =
-            sovemu_ops::client_events::events(&state.db, kind.into(), &client, since(days)?, limit)
-                .await
-                .map_err(ApiError::from)
-                .api()?;
+        let rows = sovemu_ops::client_events::events(
+            &state.db,
+            kind.into(),
+            &client,
+            since(days)?,
+            EVENTS,
+        )
+        .await
+        .map_err(ApiError::from)
+        .api()?;
         let names = sovemu_play::usernames(&state.play).await.api()?;
         Ok(rows
             .into_iter()

@@ -293,14 +293,13 @@ impl InformationQuery {
     }
 
     /// Admins: failed lookups and downloads (failing or given up), newest first: one system's
-    /// or all, one step's or both, one kind of media's or all (at most `limit`, up to 1000).
+    /// or all, one step's or both, one kind of media's or all (at most 200).
     async fn information_failures(
         &self,
         ctx: &Context<'_>,
         system: Option<ID>,
         step: Option<FailureStep>,
         kind: Option<ArtworkKind>,
-        #[graphql(default = 200)] limit: i32,
     ) -> Result<Vec<InformationFailure>> {
         admin(ctx).await?;
         let failures = media::failures(
@@ -308,7 +307,7 @@ impl InformationQuery {
             system.as_ref().map(|s| s.as_str()),
             step.map(Into::into),
             kind.map(Into::into),
-            limit.clamp(1, 1000) as u32,
+            200,
         )
         .await
         .map_err(ApiError::from)
@@ -337,20 +336,15 @@ pub(super) struct InformationMutation;
 #[Object]
 impl InformationMutation {
     /// Admins: looks up game information in the background, one system's or all: the games
-    /// missing it, or every game, or (with `staleAfterDays`) also those last looked up longer
-    /// ago. Where their media are comes too, for kinds not asked yet. `CONFLICT` while a lookup
-    /// runs.
+    /// missing it, or every game. Where their media are comes too, for kinds not asked yet.
+    /// `CONFLICT` while a lookup runs.
     async fn look_up_information(
         &self,
         ctx: &Context<'_>,
         system: Option<ID>,
         #[graphql(default)] scope: LookupScope,
-        stale_after_days: Option<i32>,
     ) -> Result<MetadataStatus> {
         let me = admin(ctx).await?;
-        if stale_after_days.is_some_and(|d| d < 1) {
-            return Err(ApiError::bad_request("staleAfterDays must be 1 or more")).api();
-        }
         let detail =
             scope_detail(&system, if scope == LookupScope::All { "every game" } else { "missing" });
         let status = sovemu_catalog::admin::metadata_fetch(
@@ -358,9 +352,7 @@ impl InformationMutation {
             Scope {
                 system: system.map(|s| s.to_string()),
                 which: match scope {
-                    LookupScope::Missing => {
-                        Which::Missing { stale_after_days: stale_after_days.map(|d| d as u32) }
-                    }
+                    LookupScope::Missing => Which::Missing { stale_after_days: None },
                     LookupScope::All => Which::All,
                 },
                 information: true,
@@ -434,22 +426,6 @@ impl InformationMutation {
             .detail(scope_detail(&system, &format!("{queued} queued")));
         record(ctx, &me, entry);
         Ok(queued as i32)
-    }
-
-    /// Admins: looks one game up again (its information and where its media are), as a
-    /// background job, whether or not it has them already. `CONFLICT` while a lookup runs.
-    async fn look_up_game(&self, ctx: &Context<'_>, game_id: i64) -> Result<MetadataStatus> {
-        let me = admin(ctx).await?;
-        let state = state(ctx);
-        sovemu_catalog::games::require_game(&state.catalog, game_id).await.api()?;
-        let scope = Scope { games: vec![game_id], which: Which::All, ..Scope::default() };
-        let status = sovemu_catalog::admin::metadata_fetch(&state.catalog, scope).api()?;
-        let title = sovemu_catalog::games::title(&state.catalog, game_id).await.ok().flatten();
-        let entry = Entry::new(Activity::JobRun)
-            .about(sovemu_jobs::Job::Metadata.label())
-            .detail(title.unwrap_or_else(|| format!("game {game_id}")));
-        record(ctx, &me, entry);
-        Ok(status.into())
     }
 
     /// Admins: tries the failures again, one system's or all, of one step or both, of one kind of

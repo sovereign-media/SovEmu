@@ -52,9 +52,6 @@ pub struct SignIn {
     /// What the app calls its device ([`Identity::name_device`]); none for a browser, or an app
     /// that has not said.
     pub device: Option<String>,
-    /// What its device says it can decode ([`Identity::keep_capabilities`]), as the server
-    /// wrote it; none until it has started a stream.
-    pub capabilities: Option<String>,
 }
 
 /// The OAuth clients SovEmu signs in, by id. Each is per install (kept in `server.json` by the
@@ -532,15 +529,13 @@ impl Identity {
         Ok(self.described(stored.into_iter().collect()).await?.into_iter().next())
     }
 
-    /// Stored sign-ins with the names and capabilities their devices gave.
+    /// Stored sign-ins with the names their devices gave.
     async fn described(&self, stored: Vec<store::StoredSignIn>) -> Result<Vec<SignIn>> {
         let mut names = devices::names(&self.inner.db).await?;
-        let mut capabilities = devices::capabilities(&self.inner.db).await?;
         Ok(stored
             .into_iter()
             .map(|s| SignIn {
                 device: names.remove(&s.family_id),
-                capabilities: capabilities.remove(&s.family_id),
                 id: s.family_id,
                 user_id: s.subject.and_then(|s| s.parse().ok()),
                 client_id: s.client_id,
@@ -619,19 +614,11 @@ impl Identity {
         devices::name(&self.inner.db, &family, &name).await
     }
 
-    /// Keeps what the device behind the sign-in that `headers`' access token belongs to says
-    /// it can decode: `document`, which the caller wrote and will read (JSON to the server,
-    /// text here), replacing any it had. Returns the sign-in it was kept under (a
-    /// [`SignIn::id`]); none for a sign-in that does not last, which has nowhere to keep one.
+    /// The sign-in that `headers`' access token belongs to (a [`SignIn::id`]): the device a
+    /// decoder's measurements are kept under. None for a sign-in that does not last.
     /// `Unauthorized` without a live token.
-    pub async fn keep_capabilities(
-        &self,
-        headers: &HeaderMap,
-        document: &str,
-    ) -> Result<Option<String>> {
-        let Some(family) = self.family(headers).await? else { return Ok(None) };
-        devices::keep_capabilities(&self.inner.db, &family, document).await?;
-        Ok(Some(family))
+    pub async fn device_of(&self, headers: &HeaderMap) -> Result<Option<String>> {
+        self.family(headers).await
     }
 
     /// The refresh family of the sign-in `headers`' access token belongs to; none for a token

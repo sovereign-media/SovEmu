@@ -101,8 +101,6 @@ impl From<sovemu_jobs::Outcome> for JobOutcome {
 /// One run of a background job.
 #[derive(SimpleObject)]
 pub(super) struct JobRun {
-    pub(super) id: ID,
-    pub(super) job: JobName,
     pub(super) trigger: JobTrigger,
     pub(super) outcome: JobOutcome,
     /// Unix seconds.
@@ -117,8 +115,6 @@ pub(super) struct JobRun {
 impl From<sovemu_jobs::JobRun> for JobRun {
     fn from(r: sovemu_jobs::JobRun) -> Self {
         Self {
-            id: ID(r.id.to_string()),
-            job: r.job.into(),
             trigger: r.trigger.into(),
             outcome: r.outcome.into(),
             started_at: r.started_at as f64,
@@ -142,8 +138,6 @@ pub(super) struct JobState {
     /// When it next runs on its own (Unix seconds); none while it runs or if it does not.
     pub(super) next_run_at: Option<f64>,
     pub(super) running: bool,
-    /// What started the run under way.
-    pub(super) running_trigger: Option<JobTrigger>,
     /// When the run under way started (Unix seconds).
     pub(super) running_since: Option<f64>,
     /// Its latest run (the one under way, if it is running).
@@ -166,7 +160,6 @@ pub(super) async fn job_states(state: &AppState) -> Result<Vec<JobState>> {
             interval_minutes: i.every.map(|d| d.as_secs_f64() / 60.0),
             next_run_at: i.next_at.map(unix),
             running: i.running.is_some(),
-            running_trigger: i.running.map(|(t, _)| t.into()),
             running_since: i.running.map(|(_, at)| unix(at)),
             last_run: last.remove(&i.job).map(Into::into),
         })

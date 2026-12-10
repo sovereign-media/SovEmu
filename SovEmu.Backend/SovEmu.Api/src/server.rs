@@ -416,7 +416,6 @@ pub(super) struct NoticePackage {
 pub(super) struct Notice {
     /// SPDX (`MIT`).
     pub(super) id: String,
-    pub(super) name: String,
     pub(super) packages: Vec<NoticePackage>,
     pub(super) text: String,
 }
@@ -425,7 +424,6 @@ impl From<&sovemu_ops::notices::Notice> for Notice {
     fn from(n: &sovemu_ops::notices::Notice) -> Self {
         Self {
             id: n.id.clone(),
-            name: n.name.clone(),
             packages: n
                 .crates
                 .iter()

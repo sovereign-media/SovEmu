@@ -59,7 +59,8 @@ pub(super) struct AttentionCount {
     pub(super) count: i32,
 }
 
-const MAX_ITEMS: i32 = 1000;
+/// The items of one kind listed, at most.
+const MAX_ITEMS: u32 = 200;
 
 #[derive(Default)]
 pub(super) struct AttentionQuery;
@@ -67,21 +68,19 @@ pub(super) struct AttentionQuery;
 #[Object]
 impl AttentionQuery {
     /// Admins: the games (or files) of one kind needing attention, one system's or all, by
-    /// system and title (at most `limit`, up to 1000).
+    /// system and title (at most [`MAX_ITEMS`]).
     async fn games_needing_attention(
         &self,
         ctx: &Context<'_>,
         kind: AttentionKind,
         system: Option<ID>,
-        #[graphql(default = 200)] limit: i32,
     ) -> Result<Vec<AttentionItem>> {
         admin(ctx).await?;
-        let limit = limit.clamp(1, MAX_ITEMS) as u32;
         let items = sovemu_catalog::attention::items(
             &state(ctx).db,
             kind.into(),
             system.as_ref().map(|s| s.as_str()),
-            limit,
+            MAX_ITEMS,
         )
         .await
         .map_err(ApiError::from)
