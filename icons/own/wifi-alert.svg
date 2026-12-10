@@ -1,0 +1,20 @@
+<!-- SovEmu's own, drawn in Lucide's style: Lucide has no wifi-alert. -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M7.5 15.5h.01" />
+  <path d="M1.5 8.8a9 9 0 0 1 12 0" />
+  <path d="M3.3 11.2a6 6 0 0 1 8.4 0" />
+  <path d="M5.4 13.4a3 3 0 0 1 4.2 0" />
+  <path d="M16.75 9.5l6.25 12h-12.5z" />
+  <path d="M16.75 13.75v3" />
+  <path d="M16.75 19.25h.01" />
+</svg>

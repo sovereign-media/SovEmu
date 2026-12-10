@@ -1,0 +1,13 @@
+{
+  "icons": [
+     "tv", "smartphone", "house", "gamepad-2", "history", "info", "sparkles", "star", "library",
+     "play", "layout-grid", "chevron-left", "chevron-down", "chevron-right", "arrow-down-a-z",
+     "sliders-horizontal", "book-a", "user-plus", "trash-2", "users", "circle-check", "microchip",
+     "x", "search", "check", "calendar-days", "building-2", "tag", "rotate-ccw", "log-out", "log-in",
+     "circle-alert", "menu", "server", "music", "volume-2", "vibrate", "disc-3", "heart",
+     "list-plus", "folder-plus", "folder-heart", "file-diff", "save", "cassette-tape", "monitor",
+     "layers", "activity", "gauge", "wifi-alert", "wifi-up", "arrow-left-right", "globe", "timer",
+     "circle-user"
+  ],
+  "filled": ["play"]
+}

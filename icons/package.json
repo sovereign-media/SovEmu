@@ -1,0 +1,12 @@
+{
+  "name": "sovemu-icons",
+  "private": true,
+  "type": "module",
+  "description": "The Lucide icons the apps draw, at the web client's version, and the generator that writes each app's copy",
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "devDependencies": {
+    "lucide-static": "1.80.0"
+  }
+}
