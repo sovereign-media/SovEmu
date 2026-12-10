@@ -1,6 +1,6 @@
 //! Search across every system, for the clients' search pages: every word of the query, folded
-//! for case and accents, in the title, the file's title, the developer, the publisher or the
-//! genre, ranked so that titles that start with the query come first, then titles that hold every
+//! for case and accents, in the title, the file's title, the developer, the publisher, the genre,
+//! the file's tags, the series or the themes (the fields a system page's filter matches), ranked so that titles that start with the query come first, then titles that hold every
 //! word, then the rest, each by title; then cut into a row per system, the system with the best
 //! match first.
 //!
@@ -31,6 +31,9 @@ struct Candidate {
     developer: Option<String>,
     publisher: Option<String>,
     genre: Option<String>,
+    tags: String,
+    series: Option<String>,
+    themes: Option<String>,
 }
 
 /// A game that matched: how well (lower is better), its folded title for ties, its id and system.
@@ -64,7 +67,7 @@ async fn ranked(state: &Catalog, text: &str) -> crate::Result<Vec<Hit>> {
     let (hidden, hidden_ids) = home::hidden_systems(state);
     let sql = format!(
         "SELECT g.id, g.system, COALESCE(m.title, g.title) AS title, g.title AS file_title,
-                m.developer, m.publisher, m.genre
+                m.developer, m.publisher, m.genre, g.tags, m.series, m.themes
          FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id
          WHERE 1{hidden}"
     );
@@ -112,11 +115,14 @@ async fn games(state: &Catalog, user: &User, ids: &[i64]) -> crate::Result<Vec<G
 fn rank(c: &Candidate, words: &[&str], phrase: &str) -> Option<u8> {
     let title = fold(&c.title);
     let rest = fold(&format!(
-        "{} {} {} {}",
+        "{} {} {} {} {} {} {}",
         c.file_title,
         c.developer.as_deref().unwrap_or(""),
         c.publisher.as_deref().unwrap_or(""),
         c.genre.as_deref().unwrap_or(""),
+        c.tags,
+        c.series.as_deref().unwrap_or(""),
+        c.themes.as_deref().unwrap_or(""),
     ));
     if !words.iter().all(|w| title.contains(w) || rest.contains(w)) {
         return None;
@@ -143,6 +149,9 @@ mod tests {
             developer: developer.map(Into::into),
             publisher: None,
             genre: None,
+            tags: String::new(),
+            series: None,
+            themes: None,
         }
     }
 
@@ -157,6 +166,25 @@ mod tests {
         assert_eq!(rank_of("Mega Man 2", Some("Capcom"), "mega capcom"), Some(2));
         assert_eq!(rank_of("Mega Man 2", None, "mega zelda"), None);
         assert_eq!(rank_of("Pokémon Red", None, "pokemon"), Some(0));
+    }
+
+    #[test]
+    fn matches_what_a_system_pages_filter_matches() {
+        let c = Candidate {
+            tags: "Translation".into(),
+            series: Some("Mega Man".into()),
+            themes: Some("Science Fiction, Robots".into()),
+            ..candidate("Rockman 3", None)
+        };
+        let rank_of = |q: &str| {
+            let words: Vec<&str> = q.split_whitespace().collect();
+            rank(&c, &words, &words.join(" "))
+        };
+        assert_eq!(rank_of("mega man"), Some(2));
+        assert_eq!(rank_of("robots"), Some(2));
+        assert_eq!(rank_of("translation"), Some(2));
+        assert_eq!(rank_of("rockman science"), Some(2));
+        assert_eq!(rank_of("rockman sports"), None);
     }
 
     #[test]
