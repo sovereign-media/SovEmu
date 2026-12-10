@@ -108,6 +108,8 @@ fn shader_cache() -> Option<PathBuf> {
 /// How much of the sandbox the kernel enforces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+// Only Linux has Landlock: elsewhere nothing is ever enforced.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum Enforced {
     /// Everything this module asks for.
     Full,

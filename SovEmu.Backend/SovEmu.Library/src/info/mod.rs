@@ -639,7 +639,9 @@ mod tests {
 
     /// Without a CA certificate (`SSL_CERT_FILE` and `SSL_CERT_DIR` naming missing ones), no source is built and
     /// a note says why, where building the client used to panic and stop the server. Run in a
-    /// child process, so the variable is set only there.
+    /// child process, so the variable is set only there. Linux only, as the image is: macOS reads
+    /// its certificates from the Keychain whatever the variables say.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn without_ca_certificates_no_source_is_built() {
         if std::env::var_os("SOVEMU_TEST_NO_CA").is_some() {
@@ -668,6 +670,7 @@ mod tests {
         assert!(text.contains("1 passed"), "the child ran no test: {text}");
     }
 
+    #[cfg(target_os = "linux")]
     fn sources_none() -> Sources {
         Sources { ids: Vec::new(), fbneo_dir: std::env::temp_dir(), screenscraper: None }
     }
