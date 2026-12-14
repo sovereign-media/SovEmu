@@ -62,7 +62,7 @@ start l3 r3 up down left right`. This follows the W3C standard gamepad's buttons
 client maps its platform's own names onto these:
 
 - **Web**: the standard mapping's button index *n* is the *n*th name above.
-- **Android**: `BUTTON_A` south, `BUTTON_B` east, `BUTTON_X` west, `BUTTON_Y` north, `L1`, `R1`, `L2`, `R2` (and the trigger axes), `SELECT`, `START`, `THUMBL`, `THUMBR`, `DPAD_*` (and the hat axes).
+- **Android**: `BUTTON_A` south, `BUTTON_B` east, `BUTTON_X` west, `BUTTON_Y` north, `L1`, `R1`, `L2`, `R2` (and the trigger axes), `SELECT`, `START`, `THUMBL`, `THUMBR`, `DPAD_*` (and the hat axes). While a game is played, `BACK` from a controller (never a TV remote, nor Android's fallback Back for an unhandled B) is `select`: many pads send it for their Select, View or − button.
 - **iOS**: `GCExtendedGamepad` `buttonA` south, `buttonB` east, `buttonX` west, `buttonY` north, the shoulders, triggers, `buttonOptions` select, `buttonMenu` start, the thumbstick buttons and the D-pad.
 
 A controller's **stick directions** are inputs too: `ls_up ls_down ls_left ls_right` (the left
