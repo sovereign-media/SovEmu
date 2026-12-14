@@ -117,8 +117,9 @@ it: a lost packet is replaced by the next, and nothing waits for a resend.
   port's sticks. Without bit 2 the sticks are centred. Sticks run from −32768 to 32767, x to the
   right and y **down**; triggers from 0 to 32767. Apply a dead zone (0.15 of the range) before
   sending.
-- Send on every change, and a heartbeat every 100 ms. Send each change twice more, about 16 ms
-  apart, with the same `seq`.
+- Send on every change, and a heartbeat every 100 ms. Send each change of buttons or hotkeys
+  (and sticks coming to rest) twice more, about 16 ms apart, with the same `seq`; a stick that
+  merely moves may go once, as often as every 4 ms, its next movement replacing a lost one.
 - `seq` goes up by one for each new state or heartbeat, wrapping. The worker applies a packet
   only if its `seq` is newer than the last it applied (newer: less than half the number space
   ahead). A new connection may start again from any number.
