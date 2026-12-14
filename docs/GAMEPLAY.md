@@ -123,6 +123,9 @@ it: a lost packet is replaced by the next, and nothing waits for a resend.
 - `seq` goes up by one for each new state or heartbeat, wrapping. The worker applies a packet
   only if its `seq` is newer than the last it applied (newer: less than half the number space
   ahead). A new connection may start again from any number.
+- The game reads the state once a frame. A button pressed in any state the worker takes reaches
+  the next frame even if a later state lets it go first, so a press and its release that arrive
+  together still act for one frame. A client sends every press it sees in at least one state.
 - `client_time_ms` is a monotonic clock in milliseconds, modulo 2³²: the time of the input
   event that made the change when that is under 100 ms old, else the time of sending. The worker
   only echoes it.
