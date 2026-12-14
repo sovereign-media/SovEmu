@@ -58,6 +58,9 @@ pub(crate) struct Client {
     input_seq: Newest,
     buttons: Vec<u16>,
     buttons_at: Instant,
+    /// Each port's buttons pressed in any state taken since the last frame read them
+    /// ([`Client::controls`]): a press whose release arrives before that frame still reaches it.
+    pressed: Vec<u16>,
     analog: Vec<AnalogSticks>,
     /// When the sticks last arrived off-centre (none: centred, nothing to lapse).
     analog_at: Option<Instant>,
@@ -82,6 +85,7 @@ impl Client {
             input_seq: Newest::default(),
             buttons: Vec::new(),
             buttons_at: Instant::now(),
+            pressed: Vec::new(),
             analog: Vec::new(),
             analog_at: None,
             fast_forward: false,
@@ -163,6 +167,7 @@ impl Client {
         if !self.input_seq.take(state.seq) {
             return Heard::Nothing;
         }
+        latch(&mut self.pressed, &state.buttons);
         self.buttons = state.buttons;
         self.buttons_at = now;
         (self.fast_forward, self.rewind) = (state.fast_forward, state.rewind);
@@ -191,8 +196,11 @@ impl Client {
         Heard::Nothing
     }
 
-    /// What the client holds now. Held input it has stopped refreshing is let go first, and
-    /// logged: a client that goes quiet while holding something is a fault worth seeing.
+    /// What the client holds now, for the frame about to run: every button held now, and every
+    /// one pressed since the last frame though let go already, so a short press (or a press and
+    /// its release arriving together) acts for one frame instead of being missed. Held input it
+    /// has stopped refreshing is let go first, and logged: a client that goes quiet while
+    /// holding something is a fault worth seeing.
     pub(crate) fn controls(&mut self, now: Instant) -> Controls {
         let held = self.buttons.iter().any(|b| *b != 0);
         if input_lapsed(self.lapse, held, self.buttons_at, self.analog_at, now) {
@@ -204,8 +212,10 @@ impl Client {
             self.release();
         }
         let hotkeys = self.hotkeys_at.is_some_and(|at| now.duration_since(at) < HOTKEY_LAPSE);
+        let mut buttons = std::mem::take(&mut self.pressed);
+        latch(&mut buttons, &self.buttons);
         Controls {
-            buttons: self.buttons.clone(),
+            buttons,
             analog: self.analog.clone(),
             fast_forward: hotkeys && self.fast_forward,
             rewind: hotkeys && self.rewind,
@@ -217,6 +227,7 @@ impl Client {
     /// pause holds until the client clears it or its control channel closes.
     fn release(&mut self) {
         self.buttons.clear();
+        self.pressed.clear();
         self.analog.clear();
         self.analog_at = None;
     }
@@ -289,6 +300,16 @@ fn input_lapsed(
 ) -> bool {
     let stale = |at: Instant| now.duration_since(at) >= lapse;
     (held && stale(buttons_at)) || analog_at.is_some_and(stale)
+}
+
+/// Adds each port's `buttons` to `pressed`, growing it to as many ports.
+fn latch(pressed: &mut Vec<u16>, buttons: &[u16]) {
+    if pressed.len() < buttons.len() {
+        pressed.resize(buttons.len(), 0);
+    }
+    for (p, b) in pressed.iter_mut().zip(buttons) {
+        *p |= b;
+    }
 }
 
 /// The newest sequence number taken from a client's packets: the input channel is unordered,
@@ -367,6 +388,32 @@ mod tests {
             analog,
         }
         .encode()
+    }
+
+    #[test]
+    fn a_press_let_go_before_the_frame_still_acts_for_that_frame() {
+        let mut client = Client::new(Duration::from_millis(500));
+        let t = Instant::now();
+        // B pressed and let go, both heard before the frame reads them.
+        client.on_input(&state(1, vec![1], None), t);
+        client.on_input(&state(2, vec![0], None), t);
+        assert_eq!(client.controls(t).buttons, [1]);
+        // The next frame sees it let go.
+        assert_eq!(client.controls(t).buttons, [0]);
+        // A press on a port that has since gone still reaches its frame; a held button stays.
+        client.on_input(&state(3, vec![2, 1 << 3], None), t);
+        client.on_input(&state(4, vec![2], None), t);
+        assert_eq!(client.controls(t).buttons, [2, 1 << 3]);
+        assert_eq!(client.controls(t).buttons, [2]);
+    }
+
+    #[test]
+    fn a_press_held_past_the_lapse_is_let_go_latched_or_not() {
+        let lapse = Duration::from_millis(500);
+        let mut client = Client::new(lapse);
+        let t = Instant::now();
+        client.on_input(&state(1, vec![1], None), t);
+        assert!(client.controls(t + lapse).buttons.is_empty());
     }
 
     #[test]
