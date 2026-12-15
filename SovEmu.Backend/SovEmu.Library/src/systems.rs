@@ -83,7 +83,7 @@ impl System {
     }
 
     /// The frames its games run ahead when neither the environment nor an admin says:
-    /// [`DEFAULT_RUN_AHEAD`] (off) where it can run ahead, else 0.
+    /// [`DEFAULT_RUN_AHEAD`] (one frame) where it can run ahead, else 0.
     pub fn default_run_ahead(&self) -> u32 {
         if self.run_ahead() { DEFAULT_RUN_AHEAD } else { 0 }
     }
@@ -151,11 +151,13 @@ impl System {
     }
 }
 
-/// Run-ahead's default on the systems that support it: off. The stream's own lag is now small
-/// enough that the frame it hides rarely matters, and it costs a frame of emulation and a save
-/// state each frame, and puts the picture ahead of the sound (which stays the real frame's). An
-/// admin or `SovEmu__Systems__<id>__RunAhead` turns it on: one frame hides most games' own lag.
-const DEFAULT_RUN_AHEAD: u32 = 0;
+/// Run-ahead's default on the systems that support it: one frame. Filmed on a Fire TV Stick
+/// (docs/research/button-to-photon-firetv-2026-11.md), it took 25 ms off a press reaching the
+/// screen, more than anything else SovEmu can change there. The sound stays the real frame's, a
+/// frame (17 ms) behind the picture, which is well inside what anyone notices. The worker runs
+/// fewer frames ahead if a core cannot keep up, and none if it cannot save its state. Two would
+/// hide more in some games but skips ahead visibly in others.
+const DEFAULT_RUN_AHEAD: u32 = 1;
 
 pub const SYSTEMS: &[System] = &[
     System {
